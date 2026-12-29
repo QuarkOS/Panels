@@ -160,14 +160,18 @@ export function extractContoursAtThreshold(
   widthMm: number,
   heightMm: number,
   threshold: number,
-  options: { smoothIterations?: number; simplifyToleranceMm?: number } = {}
+  options: {
+    smoothIterations?: number;
+    simplifyToleranceMm?: number;
+    xCoords?: number[];
+    yCoords?: number[];
+  } = {}
 ): VectorLayerContours {
   const smoothIterations = options.smoothIterations ?? 2;
   const simplifyTol = options.simplifyToleranceMm ?? 0.08;
   const cellW = widthMm / Math.max(1, cols - 1);
   const cellH = heightMm / Math.max(1, rows - 1);
 
-  // Pad field by 1 cell of value 0 on all 4 sides so every iso-contour closes strictly
   const pCols = cols + 2;
   const pRows = rows + 2;
   const padded = new Float32Array(pCols * pRows);
@@ -177,9 +181,12 @@ export function extractContoursAtThreshold(
     }
   }
 
-  // Convert padded vertex coordinate (pr, pc) -> clamped physical mm (x, y)
-  const clampX = (pc: number) => Math.max(0, Math.min(widthMm, (pc - 1) * cellW));
-  const clampY = (pr: number) => Math.max(0, Math.min(heightMm, (rows - pr) * cellH));
+  const customX = options.xCoords && options.xCoords.length === cols ? options.xCoords : null;
+  const customY = options.yCoords && options.yCoords.length === rows ? options.yCoords : null;
+  const clampX = (pc: number) =>
+    customX ? customX[Math.max(0, Math.min(cols - 1, pc - 1))] : Math.max(0, Math.min(widthMm, (pc - 1) * cellW));
+  const clampY = (pr: number) =>
+    customY ? customY[Math.max(0, Math.min(rows - 1, pr - 1))] : Math.max(0, Math.min(heightMm, (rows - pr) * cellH));
 
   // Marching squares directed edge segments (right-hand rule: inside >= threshold is on LEFT)
   interface Seg {

@@ -1088,7 +1088,7 @@ function triangulateLoopWithExactBoundary(
 
   const getCollinearMids = (u: number, v: number): number[] | null => {
     const dist = (v - u + n) % n;
-    if (dist <= 1 || dist > 16) return null;
+    if (dist <= 1 || dist > 64) return null;
     const pu = outer[u];
     const pv = outer[v];
     const dx = pv.x - pu.x;
@@ -1112,7 +1112,7 @@ function triangulateLoopWithExactBoundary(
 
   let changed = true;
   let guard = 0;
-  while (changed && guard++ < 12) {
+  while (changed && guard++ < 32) {
     changed = false;
     const nextTris: number[] = [];
     for (let t = 0; t < tris.length; t += 3) {
@@ -1324,16 +1324,25 @@ class MeshAccumulator {
 
     const enableShiplap = Boolean(opts.enableShiplap) && slabThickness >= 0.45;
     const lapClearance = SEAM_SHIPLAP_CLEARANCE_MM;
+    const minSeamScale = Math.min(
+      1,
+      ((opts.hasBot || opts.hasTop) ? widthMm : 28) / 28,
+      ((opts.hasLeft || opts.hasRight) ? heightMm : 28) / 28
+    );
+    const maxLapDepth = Math.max(0.2, CONNECTOR_NECK_U_MM * minSeamScale - lapClearance - 0.15);
     const lapDepth = enableShiplap
       ? Math.min(
           opts.shiplapDepthMm ?? DEFAULT_SEAM_SHIPLAP_DEPTH_MM,
-          Math.max(0.25, (slabThickness - lapClearance) * 0.65)
+          maxLapDepth,
+          Math.max(0.25, (slabThickness - lapClearance) * 0.6)
         )
       : 0;
     const zMaleStart = slabBottomZ + lapClearance;
     const zMaleEnd = Math.min(slabTopZ, zMaleStart + lapDepth);
     const zFemaleStart = slabBottomZ;
     const zFemaleEnd = Math.min(slabTopZ, slabBottomZ + lapDepth + lapClearance);
+    const vLugExtra = enableShiplap ? Math.min(0.32, Math.max(0, slabTopZ - zMaleEnd)) : 0;
+    const zLugEnd = Math.min(slabTopZ, zMaleEnd + vLugExtra);
     const lapUAtZ = (z: number, isMale: boolean): number => {
       if (!enableShiplap || lapDepth <= 1e-5) return 0;
       if (isMale) {
@@ -1344,6 +1353,34 @@ class MeshAccumulator {
       if (z <= zFemaleStart + 1e-6) return 0;
       if (z >= zFemaleEnd - 1e-6) return lapDepth + lapClearance;
       return (lapDepth + lapClearance) * ((z - zFemaleStart) / Math.max(1e-6, zFemaleEnd - zFemaleStart));
+    };
+    const lapLugUAtZ = (z: number, isLug: boolean): number => {
+      if (!enableShiplap || lapDepth <= 1e-5) return vRegUAtZ(z, isLug);
+      if (isLug) {
+        const maxMale = lapDepth + vLugExtra;
+        if (z <= zMaleStart + 1e-6) return 0;
+        if (z >= zLugEnd - 1e-6) return -maxMale;
+        return -maxMale * ((z - zMaleStart) / Math.max(1e-6, zLugEnd - zMaleStart));
+      }
+      const maxFemale = lapDepth + lapClearance + vLugExtra;
+      if (z <= zFemaleStart + 1e-6) return 0;
+      if (z >= zLugEnd - 1e-6) return maxFemale;
+      return maxFemale * ((z - zFemaleStart) / Math.max(1e-6, zLugEnd - zFemaleStart));
+    };
+    const hasSeamOnSide = (side: 'bot' | 'right' | 'top' | 'left'): boolean =>
+      (side === 'bot' && opts.hasBot) ||
+      (side === 'top' && opts.hasTop) ||
+      (side === 'left' && opts.hasLeft) ||
+      (side === 'right' && opts.hasRight);
+    const edgeLapU = (side: 'bot' | 'right' | 'top' | 'left', z: number): number => {
+      if (!enableShiplap || !hasSeamOnSide(side)) return 0;
+      return lapUAtZ(z, side === 'bot' || side === 'right');
+    };
+    const cornerAtZ = (ei: number, z: number): Point2D => {
+      if (ei === 0) return { x: edgeLapU('left', z), y: edgeLapU('bot', z) };
+      if (ei === 1) return { x: widthMm - edgeLapU('right', z), y: edgeLapU('bot', z) };
+      if (ei === 2) return { x: widthMm - edgeLapU('right', z), y: heightMm - edgeLapU('top', z) };
+      return { x: edgeLapU('left', z), y: heightMm - edgeLapU('top', z) };
     };
 
     const tol = opts.pocketToleranceOffsetMm ?? 0;
@@ -1357,14 +1394,11 @@ class MeshAccumulator {
     };
 
     type EdgeFeature = {
-      kind: 'pocket' | 'lug' | 'socket' | 'notch' | 'shiplap';
+      kind: 'pocket' | 'lug' | 'socket' | 'notch';
       pos: number;
       spanPerp: number;
       seamLen: number;
       hasOppSeam: boolean;
-      s0?: number;
-      s1?: number;
-      isMale?: boolean;
     };
 
     const minSpan = Math.min(widthMm, heightMm);
@@ -1394,11 +1428,7 @@ class MeshAccumulator {
     const buildEdgeFeatures = (side: 'bot' | 'right' | 'top' | 'left'): EdgeFeature[] => {
       const seamLen = side === 'bot' || side === 'top' ? widthMm : heightMm;
       const spanPerp = side === 'bot' || side === 'top' ? heightMm : widthMm;
-      const hasSeam =
-        (side === 'bot' && opts.hasBot) ||
-        (side === 'top' && opts.hasTop) ||
-        (side === 'left' && opts.hasLeft) ||
-        (side === 'right' && opts.hasRight);
+      const hasSeam = hasSeamOnSide(side);
       const hasOppSeam =
         (side === 'bot' && opts.hasTop) ||
         (side === 'top' && opts.hasBot) ||
@@ -1435,58 +1465,11 @@ class MeshAccumulator {
           }
         }
         const regPos = getRegistrationPositionsAlongSeam(seamLen);
-        const placedRegs: number[] = [];
         for (const pos of regPos) {
-          if (pos < (adjStart ? 3.5 : 2.5) || pos > seamLen - (adjEnd ? 3.5 : 2.5)) continue;
+          if (pos < (adjStart ? 4.0 : 2.5) || pos > seamLen - (adjEnd ? 4.0 : 2.5)) continue;
           const clear = placedPockets.every((p) => Math.abs(pos - p) >= halfKeep + 3.5);
           if (clear) {
-            placedRegs.push(pos);
             feats.push({ kind: isMale ? 'lug' : 'socket', pos, spanPerp, seamLen, hasOppSeam });
-          }
-        }
-
-        if (enableShiplap) {
-          const lapStartBound = adjStart ? 3.5 : 1.5;
-          const lapEndBound = seamLen - (adjEnd ? 3.5 : 1.5);
-          const blocked: Array<[number, number]> = [];
-          for (const p of placedPockets) {
-            blocked.push([p - halfKeep - 1.0, p + halfKeep + 1.0]);
-          }
-          for (const r of placedRegs) {
-            blocked.push([r - 3.75, r + 3.75]);
-          }
-          blocked.sort((a, b) => a[0] - b[0]);
-          let cursor = lapStartBound;
-          for (const [b0, b1] of blocked) {
-            if (b0 - cursor >= 4.0) {
-              const g0 = cursor;
-              const g1 = Math.min(lapEndBound, b0);
-              if (g1 - g0 >= 4.0) {
-                feats.push({
-                  kind: 'shiplap',
-                  pos: (g0 + g1) * 0.5,
-                  spanPerp,
-                  seamLen,
-                  hasOppSeam,
-                  s0: g0,
-                  s1: g1,
-                  isMale,
-                });
-              }
-            }
-            if (b1 > cursor) cursor = b1;
-          }
-          if (lapEndBound - cursor >= 4.0) {
-            feats.push({
-              kind: 'shiplap',
-              pos: (cursor + lapEndBound) * 0.5,
-              spanPerp,
-              seamLen,
-              hasOppSeam,
-              s0: cursor,
-              s1: lapEndBound,
-              isMale,
-            });
           }
         }
       } else if (opts.edgeNotches && opts.edgeNotches.side === side && opts.edgeNotches.count > 0) {
@@ -1514,12 +1497,6 @@ class MeshAccumulator {
     };
 
     const edges: Array<'bot' | 'right' | 'top' | 'left'> = ['bot', 'right', 'top', 'left'];
-    const corners: Point2D[] = [
-      { x: 0, y: 0 },
-      { x: widthMm, y: 0 },
-      { x: widthMm, y: heightMm },
-      { x: 0, y: heightMm },
-    ];
     const edgeFeats = edges.map((e) => buildEdgeFeatures(e));
     const pocketRefs: Array<{ side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }> = [];
     for (let ei = 0; ei < 4; ei++) {
@@ -1532,27 +1509,6 @@ class MeshAccumulator {
       }
     }
 
-    const pushShiplapPts = (
-      pts: Point2D[],
-      side: 'bot' | 'right' | 'top' | 'left',
-      dir: number,
-      feat: EdgeFeature,
-      z: number
-    ) => {
-      const s0 = feat.s0!;
-      const s1 = feat.s1!;
-      const a = dir > 0 ? s0 : s1;
-      const b = dir > 0 ? s1 : s0;
-      const bevelS = Math.min(1.0, (s1 - s0) * 0.25);
-      const u = lapUAtZ(z, Boolean(feat.isMale));
-      pts.push(
-        toXY(side, a, 0),
-        toXY(side, a + dir * bevelS, u),
-        toXY(side, b - dir * bevelS, u),
-        toXY(side, b, 0)
-      );
-    };
-
     const buildLoop = (includePockets: boolean, z: number): Point2D[] => {
       const pts: Point2D[] = [];
       const dz = Math.max(0, Math.min(pocketDepthMm, z - pocketFloorZ));
@@ -1560,15 +1516,16 @@ class MeshAccumulator {
       for (let ei = 0; ei < 4; ei++) {
         const side = edges[ei];
         const dir = side === 'bot' || side === 'right' ? 1 : -1;
-        pts.push(corners[ei]);
+        const uEdge = edgeLapU(side, z);
+        pts.push(cornerAtZ(ei, z));
 
         for (const feat of edgeFeats[ei]) {
           if (feat.kind === 'pocket') {
             const { wMouth, wEnd, uNeck, uEnd, bossHalfW } = pocketHalfProfile(feat, dz);
-            const m0 = toXY(side, feat.pos - dir * wMouth, 0);
-            const m1 = toXY(side, feat.pos + dir * wMouth, 0);
+            const m0 = toXY(side, feat.pos - dir * wMouth, uEdge);
+            const m1 = toXY(side, feat.pos + dir * wMouth, uEdge);
             if (hasBoss) {
-              pts.push(toXY(side, feat.pos - dir * bossHalfW, 0));
+              pts.push(toXY(side, feat.pos - dir * bossHalfW, uEdge));
             }
             if (!includePockets) {
               pts.push(m0, m1);
@@ -1580,22 +1537,23 @@ class MeshAccumulator {
               pts.push(m0, n0, b0, b1, n1, m1);
             }
             if (hasBoss) {
-              pts.push(toXY(side, feat.pos + dir * bossHalfW, 0));
+              pts.push(toXY(side, feat.pos + dir * bossHalfW, uEdge));
             }
           } else if (feat.kind === 'lug' || feat.kind === 'socket') {
             const isLug = feat.kind === 'lug';
             const wBase = isLug ? 2.6 : 2.75;
-            const depth = isLug ? pLug : pSocket;
-            const wTip = Math.max(0.8, wBase - depth);
-            const uTip = vRegUAtZ(z, isLug);
+            const wTip = enableShiplap
+              ? isLug
+                ? 2.15
+                : 2.25
+              : Math.max(0.8, wBase - (isLug ? pLug : pSocket));
+            const uTip = lapLugUAtZ(z, isLug);
             pts.push(
-              toXY(side, feat.pos - dir * wBase, 0),
+              toXY(side, feat.pos - dir * wBase, uEdge),
               toXY(side, feat.pos - dir * wTip, uTip),
               toXY(side, feat.pos + dir * wTip, uTip),
-              toXY(side, feat.pos + dir * wBase, 0)
+              toXY(side, feat.pos + dir * wBase, uEdge)
             );
-          } else if (feat.kind === 'shiplap') {
-            pushShiplapPts(pts, side, dir, feat, z);
           } else {
             const halfW = 0.9;
             pts.push(
@@ -1614,30 +1572,32 @@ class MeshAccumulator {
       for (let ei = 0; ei < 4; ei++) {
         const side = edges[ei];
         const dir = side === 'bot' || side === 'right' ? 1 : -1;
-        pts.push(corners[ei]);
+        const uEdge = edgeLapU(side, z);
+        pts.push(cornerAtZ(ei, z));
         for (const feat of edgeFeats[ei]) {
           if (feat.kind === 'pocket') {
             const { bossHalfW, bossDepthU } = pocketHalfProfile(feat, Math.max(0, z - pocketFloorZ));
             pts.push(
-              toXY(side, feat.pos - dir * bossHalfW, 0),
+              toXY(side, feat.pos - dir * bossHalfW, uEdge),
               toXY(side, feat.pos - dir * bossHalfW, bossDepthU),
               toXY(side, feat.pos + dir * bossHalfW, bossDepthU),
-              toXY(side, feat.pos + dir * bossHalfW, 0)
+              toXY(side, feat.pos + dir * bossHalfW, uEdge)
             );
           } else if (feat.kind === 'lug' || feat.kind === 'socket') {
             const isLug = feat.kind === 'lug';
             const wBase = isLug ? 2.6 : 2.75;
-            const depth = isLug ? pLug : pSocket;
-            const wTip = Math.max(0.8, wBase - depth);
-            const uTip = vRegUAtZ(z, isLug);
+            const wTip = enableShiplap
+              ? isLug
+                ? 2.15
+                : 2.25
+              : Math.max(0.8, wBase - (isLug ? pLug : pSocket));
+            const uTip = lapLugUAtZ(z, isLug);
             pts.push(
-              toXY(side, feat.pos - dir * wBase, 0),
+              toXY(side, feat.pos - dir * wBase, uEdge),
               toXY(side, feat.pos - dir * wTip, uTip),
               toXY(side, feat.pos + dir * wTip, uTip),
-              toXY(side, feat.pos + dir * wBase, 0)
+              toXY(side, feat.pos + dir * wBase, uEdge)
             );
-          } else if (feat.kind === 'shiplap') {
-            pushShiplapPts(pts, side, dir, feat, z);
           } else {
             const halfW = 0.9;
             pts.push(
@@ -1653,12 +1613,13 @@ class MeshAccumulator {
 
     const buildPocketFloorLoop = (ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }): Point2D[] => {
       const { wMouth, wEnd, uNeck, uEnd } = pocketHalfProfile(ref.feat, 0);
-      const m0 = toXY(ref.side, ref.feat.pos - ref.dir * wMouth, 0);
+      const uFront = edgeLapU(ref.side, Math.min(slabTopZ, pocketFloorZ));
+      const m0 = toXY(ref.side, ref.feat.pos - ref.dir * wMouth, uFront);
       const n0 = toXY(ref.side, ref.feat.pos - ref.dir * wMouth, uNeck);
       const b0 = toXY(ref.side, ref.feat.pos - ref.dir * wEnd, uEnd);
       const b1 = toXY(ref.side, ref.feat.pos + ref.dir * wEnd, uEnd);
       const n1 = toXY(ref.side, ref.feat.pos + ref.dir * wMouth, uNeck);
-      const m1 = toXY(ref.side, ref.feat.pos + ref.dir * wMouth, 0);
+      const m1 = toXY(ref.side, ref.feat.pos + ref.dir * wMouth, uFront);
       return ensureWinding([m0, m1, n1, b1, b0, n0], true);
     };
 
@@ -1666,11 +1627,12 @@ class MeshAccumulator {
       ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }
     ): Point2D[] => {
       const { wMouth, bossHalfW, bossDepthU } = pocketHalfProfile(ref.feat, 0);
+      const uFront = edgeLapU(ref.side, slabTopZ);
       return [
-        toXY(ref.side, ref.feat.pos - ref.dir * bossHalfW, 0),
-        toXY(ref.side, ref.feat.pos - ref.dir * wMouth, 0),
-        toXY(ref.side, ref.feat.pos + ref.dir * wMouth, 0),
-        toXY(ref.side, ref.feat.pos + ref.dir * bossHalfW, 0),
+        toXY(ref.side, ref.feat.pos - ref.dir * bossHalfW, uFront),
+        toXY(ref.side, ref.feat.pos - ref.dir * wMouth, uFront),
+        toXY(ref.side, ref.feat.pos + ref.dir * wMouth, uFront),
+        toXY(ref.side, ref.feat.pos + ref.dir * bossHalfW, uFront),
         toXY(ref.side, ref.feat.pos + ref.dir * bossHalfW, bossDepthU),
         toXY(ref.side, ref.feat.pos - ref.dir * bossHalfW, bossDepthU),
       ];
@@ -1681,15 +1643,16 @@ class MeshAccumulator {
       dz: number
     ): Point2D[] => {
       const { wMouth, wEnd, uNeck, uEnd, bossHalfW, bossDepthU } = pocketHalfProfile(ref.feat, dz);
+      const uFront = edgeLapU(ref.side, slabTopZ);
       return [
-        toXY(ref.side, ref.feat.pos - ref.dir * bossHalfW, 0),
-        toXY(ref.side, ref.feat.pos - ref.dir * wMouth, 0),
+        toXY(ref.side, ref.feat.pos - ref.dir * bossHalfW, uFront),
+        toXY(ref.side, ref.feat.pos - ref.dir * wMouth, uFront),
         toXY(ref.side, ref.feat.pos - ref.dir * wMouth, uNeck),
         toXY(ref.side, ref.feat.pos - ref.dir * wEnd, uEnd),
         toXY(ref.side, ref.feat.pos + ref.dir * wEnd, uEnd),
         toXY(ref.side, ref.feat.pos + ref.dir * wMouth, uNeck),
-        toXY(ref.side, ref.feat.pos + ref.dir * wMouth, 0),
-        toXY(ref.side, ref.feat.pos + ref.dir * bossHalfW, 0),
+        toXY(ref.side, ref.feat.pos + ref.dir * wMouth, uFront),
+        toXY(ref.side, ref.feat.pos + ref.dir * bossHalfW, uFront),
         toXY(ref.side, ref.feat.pos + ref.dir * bossHalfW, bossDepthU),
         toXY(ref.side, ref.feat.pos - ref.dir * bossHalfW, bossDepthU),
       ];
@@ -1729,7 +1692,7 @@ class MeshAccumulator {
 
     const rawSlabZs = [slabBottomZ, slabTopZ, vRegBotZ, vRegMidZ];
     if (enableShiplap) {
-      rawSlabZs.push(zMaleStart, zMaleEnd, zFemaleStart, zFemaleEnd);
+      rawSlabZs.push(zMaleStart, zMaleEnd, zFemaleStart, zFemaleEnd, zLugEnd);
     }
     if (pocketFloorZ > slabBottomZ + 1e-5 && pocketFloorZ < slabTopZ - 1e-5) {
       rawSlabZs.push(pocketFloorZ);
@@ -1853,6 +1816,110 @@ function mapPolySeamInset(
   };
 }
 
+function buildDarkEdgeResampledField(
+  srcField: Float32Array,
+  sCols: number,
+  sRows: number,
+  widthMm: number,
+  heightMm: number,
+  maxStep: number,
+  seams: { top: boolean; bot: boolean; left: boolean; right: boolean },
+  bandWidthMm: number,
+  darknessThreshold: number
+): { field: Float32Array; cols: number; rows: number; xCoords: number[]; yCoords: number[] } {
+  const dedupSorted = (arr: number[], maxVal: number): number[] => {
+    const filtered = arr
+      .filter((v) => v >= -1e-6 && v <= maxVal + 1e-6)
+      .map((v) => Math.max(0, Math.min(maxVal, v)))
+      .sort((a, b) => a - b);
+    const out: number[] = [];
+    for (const v of filtered) {
+      if (out.length === 0 || v - out[out.length - 1] > 1e-4) {
+        out.push(v);
+      }
+    }
+    if (out.length === 0 || out[0] > 1e-4) out.unshift(0);
+    if (out[out.length - 1] < maxVal - 1e-4) out.push(maxVal);
+    else out[out.length - 1] = maxVal;
+    return out;
+  };
+
+  const xRaw: number[] = [];
+  for (let c = 0; c < sCols; c++) {
+    xRaw.push((c / Math.max(1, sCols - 1)) * widthMm);
+  }
+  const yRaw: number[] = [];
+  for (let r = 0; r < sRows; r++) {
+    yRaw.push((r / Math.max(1, sRows - 1)) * heightMm);
+  }
+
+  const eps = Math.min(0.02, bandWidthMm * 0.1);
+  const effBandX = Math.min(bandWidthMm, widthMm * 0.25);
+  const effBandY = Math.min(bandWidthMm, heightMm * 0.25);
+
+  if (seams.left) {
+    xRaw.push(effBandX, effBandX + eps);
+  }
+  if (seams.right) {
+    xRaw.push(widthMm - effBandX, widthMm - effBandX - eps);
+  }
+  if (seams.bot) {
+    yRaw.push(effBandY, effBandY + eps);
+  }
+  if (seams.top) {
+    yRaw.push(heightMm - effBandY, heightMm - effBandY - eps);
+  }
+
+  const xCoords = dedupSorted(xRaw, widthMm);
+  const yAsc = dedupSorted(yRaw, heightMm);
+  const yCoords = [...yAsc].reverse();
+
+  const sampleSrc = (x: number, y: number): number => {
+    const fx = Math.max(0, Math.min(sCols - 1, (x / Math.max(1e-6, widthMm)) * (sCols - 1)));
+    const fy = Math.max(0, Math.min(sRows - 1, ((heightMm - y) / Math.max(1e-6, heightMm)) * (sRows - 1)));
+    const c0 = Math.floor(fx);
+    const c1 = Math.min(sCols - 1, c0 + 1);
+    const r0 = Math.floor(fy);
+    const r1 = Math.min(sRows - 1, r0 + 1);
+    const tx = fx - c0;
+    const ty = fy - r0;
+    const v00 = srcField[r0 * sCols + c0] ?? 0;
+    const v10 = srcField[r0 * sCols + c1] ?? 0;
+    const v01 = srcField[r1 * sCols + c0] ?? 0;
+    const v11 = srcField[r1 * sCols + c1] ?? 0;
+    return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+  };
+
+  const cols = xCoords.length;
+  const rows = yCoords.length;
+  const field = new Float32Array(cols * rows);
+  for (let nr = 0; nr < rows; nr++) {
+    const y = yCoords[nr];
+    const nearBot = seams.bot && y <= effBandY + 1e-5;
+    const nearTop = seams.top && heightMm - y <= effBandY + 1e-5;
+    for (let nc = 0; nc < cols; nc++) {
+      const x = xCoords[nc];
+      let val = sampleSrc(x, y);
+      if (nearBot && sampleSrc(x, 0) / maxStep <= darknessThreshold + 1e-6) {
+        val = 0;
+      } else if (nearTop && sampleSrc(x, heightMm) / maxStep <= darknessThreshold + 1e-6) {
+        val = 0;
+      } else if (seams.left && x <= effBandX + 1e-5 && sampleSrc(0, y) / maxStep <= darknessThreshold + 1e-6) {
+        val = 0;
+      } else if (
+        seams.right &&
+        widthMm - x <= effBandX + 1e-5 &&
+        sampleSrc(widthMm, y) / maxStep <= darknessThreshold + 1e-6
+      ) {
+        val = 0;
+      }
+      field[nr * cols + nc] = val;
+    }
+  }
+
+  return { field, cols, rows, xCoords, yCoords };
+}
+
 function buildSeamChamferedVoxelColumnMesh(
   widthMm: number,
   heightMm: number,
@@ -1864,9 +1931,11 @@ function buildSeamChamferedVoxelColumnMesh(
   zLevels: number[],
   efMm: number,
   efZ: number,
-  seams: { top: boolean; bot: boolean; left: boolean; right: boolean }
+  seams: { top: boolean; bot: boolean; left: boolean; right: boolean },
+  xEdges?: number[],
+  yEdges?: number[]
 ): MeshData {
-  if (efMm <= 1e-6 || efZ <= 1e-6) {
+  if (efMm <= 1e-6 && !xEdges && !yEdges) {
     return buildVoxelColumnMesh(widthMm, heightMm, cols, rows, layerHeightMm, loLayers, hiLayers, zLevels);
   }
   const cellCount = cols * rows;
@@ -1877,13 +1946,15 @@ function buildSeamChamferedVoxelColumnMesh(
   const cellH = heightMm / rows;
   const zAt = (layerIdx: number): number =>
     layerIdx < zLevels.length ? zLevels[layerIdx] : layerIdx * layerHeightMm;
-  const insetAt = (z: number): number => (z < efZ - 1e-6 ? efMm * (1 - z / efZ) : 0);
+  const insetAt = (z: number): number => (efMm > 1e-6 && efZ > 1e-6 && z < efZ - 1e-6 ? efMm * (1 - z / efZ) : 0);
 
   let efLayer = 0;
-  for (let i = 0; i < zLevels.length; i++) {
-    if (zLevels[i] >= efZ - 1e-5) {
-      efLayer = i;
-      break;
+  if (efMm > 1e-6 && efZ > 1e-6) {
+    for (let i = 0; i < zLevels.length; i++) {
+      if (zLevels[i] >= efZ - 1e-5) {
+        efLayer = i;
+        break;
+      }
     }
   }
 
@@ -1926,15 +1997,15 @@ function buildSeamChamferedVoxelColumnMesh(
   };
 
   for (let r = 0; r < rows; r++) {
+    const y1 = yEdges ? yEdges[r] : (rows - r) * cellH;
+    const y0 = yEdges ? yEdges[r + 1] : (rows - (r + 1)) * cellH;
     for (let c = 0; c < cols; c++) {
       const idx = r * cols + c;
       const lo = loLayers[idx];
       const hi = hiLayers[idx];
       if (hi <= lo) continue;
-      const x0 = c * cellW;
-      const x1 = (c + 1) * cellW;
-      const y0 = (rows - (r + 1)) * cellH;
-      const y1 = (rows - r) * cellH;
+      const x0 = xEdges ? xEdges[c] : c * cellW;
+      const x1 = xEdges ? xEdges[c + 1] : (c + 1) * cellW;
       if (efLayer > lo && efLayer < hi) {
         emitPrism(x0, y0, x1, y1, zAt(lo), zAt(efLayer));
         emitPrism(x0, y0, x1, y1, zAt(efLayer), zAt(hi));
@@ -2119,22 +2190,66 @@ export function buildPanelMultiMaterialParts(
     const bufferTopLayer = Math.min(totalLayers - 1, totalDetail + geom.grayBufferLayers);
     const bufferTopZ = schedule.allZLevels[bufferTopLayer] ?? detailZ;
 
-    const vCols = Math.max(1, sCols - 1);
-    const vRows = Math.max(1, sRows - 1);
+    const baseVCols = Math.max(1, sCols - 1);
+    const baseVRows = Math.max(1, sRows - 1);
+    const baseCellW = sectionWidthMm / baseVCols;
+    const baseCellH = sectionHeightMm / baseVRows;
+
+    const buildEdgeStops = (count: number, span: number, startBand: number, endBand: number): number[] => {
+      const raw: number[] = [];
+      for (let i = 0; i <= count; i++) raw.push((i / count) * span);
+      if (startBand > 0) raw.push(startBand);
+      if (endBand > 0) raw.push(span - endBand);
+      raw.sort((a, b) => a - b);
+      const out: number[] = [];
+      for (const v of raw) {
+        const cv = Math.max(0, Math.min(span, v));
+        if (out.length === 0 || cv - out[out.length - 1] > 1e-4) out.push(cv);
+      }
+      out[0] = 0;
+      out[out.length - 1] = span;
+      return out;
+    };
+
+    const effBandX = darkEdgeEnabled && darkEdgeWidthMm > 0 ? Math.min(darkEdgeWidthMm, sectionWidthMm * 0.25) : 0;
+    const effBandY = darkEdgeEnabled && darkEdgeWidthMm > 0 ? Math.min(darkEdgeWidthMm, sectionHeightMm * 0.25) : 0;
+    const xEdges =
+      effBandX > 0 && (hasLeftSeam || hasRightSeam)
+        ? buildEdgeStops(baseVCols, sectionWidthMm, hasLeftSeam ? effBandX : 0, hasRightSeam ? effBandX : 0)
+        : undefined;
+    const yEdgesAsc =
+      effBandY > 0 && (hasTopSeam || hasBottomSeam)
+        ? buildEdgeStops(baseVRows, sectionHeightMm, hasBottomSeam ? effBandY : 0, hasTopSeam ? effBandY : 0)
+        : undefined;
+    const yEdges = yEdgesAsc ? [...yEdgesAsc].reverse() : undefined;
+
+    const vCols = xEdges ? xEdges.length - 1 : baseVCols;
+    const vRows = yEdges ? yEdges.length - 1 : baseVRows;
     const cellCount = vCols * vRows;
-    const cellW = sectionWidthMm / vCols;
-    const cellH = sectionHeightMm / vRows;
 
     const loByColor = [new Uint8Array(cellCount), new Uint8Array(cellCount), new Uint8Array(cellCount)];
     const hiByColor = [new Uint8Array(cellCount), new Uint8Array(cellCount), new Uint8Array(cellCount)];
 
+    const readLayerAt = (sr: number, localC: number): number => {
+      const cr = Math.max(0, Math.min(processed.rows - 1, sr));
+      const srcC = Math.max(0, Math.min(processed.cols - 1, processed.cols - 1 - localC));
+      return Math.max(0, Math.min(totalDetail, Math.round(processed.layerGrid[cr * processed.cols + srcC] ?? 0)));
+    };
+
     for (let r = 0; r < vRows; r++) {
-      const srcR = Math.max(0, Math.min(processed.rows - 1, rStart + r));
-      const yTopDist = hasTopSeam ? (r + 0.5) * cellH : Infinity;
-      const yBotDist = hasBottomSeam ? (vRows - 1 - r + 0.5) * cellH : Infinity;
-      const yDist = Math.min(yTopDist, yBotDist);
+      const y1 = yEdges ? yEdges[r] : (vRows - r) * baseCellH;
+      const y0 = yEdges ? yEdges[r + 1] : (vRows - (r + 1)) * baseCellH;
+      const yMid = 0.5 * (y0 + y1);
+      const baseR = Math.max(0, Math.min(baseVRows - 1, Math.floor((sectionHeightMm - yMid) / baseCellH)));
+      const srcR = Math.max(0, Math.min(processed.rows - 1, rStart + baseR));
+      const yTopDist = hasTopSeam ? sectionHeightMm - yMid : Infinity;
+      const yBotDist = hasBottomSeam ? yMid : Infinity;
       for (let c = 0; c < vCols; c++) {
-        const localC = cStart + c;
+        const x0 = xEdges ? xEdges[c] : c * baseCellW;
+        const x1 = xEdges ? xEdges[c + 1] : (c + 1) * baseCellW;
+        const xMid = 0.5 * (x0 + x1);
+        const baseC = Math.max(0, Math.min(baseVCols - 1, Math.floor(xMid / baseCellW)));
+        const localC = cStart + baseC;
         const srcC = Math.max(0, Math.min(processed.cols - 1, processed.cols - 1 - localC));
         const srcIdx = srcR * processed.cols + srcC;
         const idx = r * vCols + c;
@@ -2147,10 +2262,20 @@ export function buildPanelMultiMaterialParts(
             : 0;
 
         if (darkEdgeEnabled && darkEdgeWidthMm > 0) {
-          const xLeftDist = hasLeftSeam ? (c + 0.5) * cellW : Infinity;
-          const xRightDist = hasRightSeam ? (vCols - 1 - c + 0.5) * cellW : Infinity;
-          const dist = Math.min(yDist, xLeftDist, xRightDist);
-          if (dist <= darkEdgeWidthMm + 1e-6 && w / Math.max(1, totalDetail) <= darkEdgeThreshold + 1e-6) {
+          const xLeftDist = hasLeftSeam ? xMid : Infinity;
+          const xRightDist = hasRightSeam ? sectionWidthMm - xMid : Infinity;
+          const thresh = darkEdgeThreshold + 1e-6;
+          const denom = Math.max(1, totalDetail);
+          if (yBotDist <= effBandY + 1e-5 && readLayerAt(rStart + baseVRows, localC) / denom <= thresh) {
+            w = 0;
+            bgCode = 0;
+          } else if (yTopDist <= effBandY + 1e-5 && readLayerAt(rStart, localC) / denom <= thresh) {
+            w = 0;
+            bgCode = 0;
+          } else if (xLeftDist <= effBandX + 1e-5 && readLayerAt(srcR, cStart) / denom <= thresh) {
+            w = 0;
+            bgCode = 0;
+          } else if (xRightDist <= effBandX + 1e-5 && readLayerAt(srcR, cStart + baseVCols) / denom <= thresh) {
             w = 0;
             bgCode = 0;
           }
@@ -2168,9 +2293,9 @@ export function buildPanelMultiMaterialParts(
       }
     }
 
-    const blackDetailMesh = buildSeamChamferedVoxelColumnMesh(sectionWidthMm, sectionHeightMm, vCols, vRows, filament.layerHeightMm, loByColor[0], hiByColor[0], schedule.allZLevels, efMm, efZ, seamFlags);
-    const grayMesh = buildSeamChamferedVoxelColumnMesh(sectionWidthMm, sectionHeightMm, vCols, vRows, filament.layerHeightMm, loByColor[1], hiByColor[1], schedule.allZLevels, efMm, efZ, seamFlags);
-    const whiteMesh = buildSeamChamferedVoxelColumnMesh(sectionWidthMm, sectionHeightMm, vCols, vRows, filament.layerHeightMm, loByColor[2], hiByColor[2], schedule.allZLevels, efMm, efZ, seamFlags);
+    const blackDetailMesh = buildSeamChamferedVoxelColumnMesh(sectionWidthMm, sectionHeightMm, vCols, vRows, filament.layerHeightMm, loByColor[0], hiByColor[0], schedule.allZLevels, efMm, efZ, seamFlags, xEdges, yEdges);
+    const grayMesh = buildSeamChamferedVoxelColumnMesh(sectionWidthMm, sectionHeightMm, vCols, vRows, filament.layerHeightMm, loByColor[1], hiByColor[1], schedule.allZLevels, efMm, efZ, seamFlags, xEdges, yEdges);
+    const whiteMesh = buildSeamChamferedVoxelColumnMesh(sectionWidthMm, sectionHeightMm, vCols, vRows, filament.layerHeightMm, loByColor[2], hiByColor[2], schedule.allZLevels, efMm, efZ, seamFlags, xEdges, yEdges);
 
     const upperBlackAcc = new MeshAccumulator();
     let pocketCount = 0;
@@ -2240,8 +2365,14 @@ export function buildPanelMultiMaterialParts(
     }
   }
 
+  let contourField: Float32Array = segField;
+  let contourCols = sCols;
+  let contourRows = sRows;
+  let contourXCoords: number[] | undefined;
+  let contourYCoords: number[] | undefined;
+
   if (darkEdgeEnabled && darkEdgeWidthMm > 0) {
-    applySeamDarkEdgeToField(
+    const resampled = buildDarkEdgeResampledField(
       segField,
       sCols,
       sRows,
@@ -2252,6 +2383,11 @@ export function buildPanelMultiMaterialParts(
       darkEdgeWidthMm,
       darkEdgeThreshold
     );
+    contourField = resampled.field;
+    contourCols = resampled.cols;
+    contourRows = resampled.rows;
+    contourXCoords = resampled.xCoords;
+    contourYCoords = resampled.yCoords;
   }
 
   const smoothIterations = filament.curveSmoothing ?? 2;
@@ -2265,13 +2401,18 @@ export function buildPanelMultiMaterialParts(
       const z0 = schedule.detailZBoundaries[k - 1];
       const z1 = schedule.detailZBoundaries[k];
       const contours = extractContoursAtThreshold(
-        segField,
-        sCols,
-        sRows,
+        contourField,
+        contourCols,
+        contourRows,
         sectionWidthMm,
         sectionHeightMm,
         k - 0.5,
-        { smoothIterations, simplifyToleranceMm }
+        {
+          smoothIterations,
+          simplifyToleranceMm,
+          xCoords: contourXCoords,
+          yCoords: contourYCoords,
+        }
       );
 
       const inset0 = efMm > 0 && efZ > 0 && z0 < efZ - 1e-6 ? efMm * (1 - z0 / efZ) : 0;
