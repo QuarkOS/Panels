@@ -140,10 +140,10 @@ export function PlatesPreview({
   // Connector key grid matching buildMultiPlateProject3mf
   const keyCols = Math.min(10, Math.max(1, Math.ceil(Math.sqrt(Math.max(1, keyCount)))));
   const keyRows = Math.ceil(keyCount / keyCols);
-  const stepX = 12;
-  const stepY = 22;
-  const gridW = (keyCols - 1) * stepX + 8.4;
-  const gridH = (keyRows - 1) * stepY + 18;
+  const stepX = 16;
+  const stepY = 27;
+  const gridW = (keyCols - 1) * stepX + 12;
+  const gridH = (keyRows - 1) * stepY + 23;
 
   return (
     <div className="plates-stage">
@@ -279,12 +279,12 @@ export function PlatesPreview({
                   {Array.from({ length: keyCount }, (_, i) => {
                     const col = i % keyCols;
                     const row = Math.floor(i / keyCols);
-                    const cx = (layout.plateWidthMm - gridW) / 2 + 4.2 + col * stepX;
-                    const cy = (layout.plateHeightMm - gridH) / 2 + 9 + row * stepY;
+                    const cx = (layout.plateWidthMm - gridW) / 2 + 6 + col * stepX;
+                    const cy = (layout.plateHeightMm - gridH) / 2 + 11.5 + row * stepY;
                     return (
                       <polygon
                         key={i}
-                        points={`${cx - 4.1},${cy - 8.9} ${cx + 4.1},${cy - 8.9} ${cx + 2.4},${cy} ${cx + 4.1},${cy + 8.9} ${cx - 4.1},${cy + 8.9} ${cx - 2.4},${cy}`}
+                        points={`${cx - 5.6},${cy - 11.5} ${cx + 5.6},${cy - 11.5} ${cx + 2.8},${cy} ${cx + 5.6},${cy + 11.5} ${cx - 5.6},${cy + 11.5} ${cx - 2.8},${cy}`}
                         fill="#e5e7eb"
                         stroke="#60a5fa"
                         strokeWidth="0.6"

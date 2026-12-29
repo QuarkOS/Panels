@@ -108,11 +108,19 @@ export function parseProjectConfig(jsonText: string): ProjectConfigFile {
     activeRamps: rawFilament.activeRamps,
   };
 
+  const rawLayout = obj.layout;
+  const layout: LayoutConfig = {
+    ...rawLayout,
+    connectorDrawMm: rawLayout.connectorDrawMm ?? 0.15,
+    connectorRibHeightMm: rawLayout.connectorRibHeightMm ?? 3.0,
+    connectorElephantFootMm: rawLayout.connectorElephantFootMm ?? 0.15,
+  };
+
   return {
     version: 1,
     savedAt: typeof obj.savedAt === 'string' ? obj.savedAt : new Date().toISOString(),
     imageDataUrl: obj.imageDataUrl ?? null,
-    layout: obj.layout,
+    layout,
     panels: obj.panels,
     filament,
     tone: obj.tone,

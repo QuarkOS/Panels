@@ -54,6 +54,7 @@ interface InspectorProps {
   onExportSelectedPanel: () => void;
   onExportSelectedSvg: () => void;
   onExportAllZip: () => void;
+  onExportConnectorCoupon: () => void;
 }
 
 const PLATE_PRESETS = [
@@ -85,6 +86,7 @@ export function Inspector({
   onExportSelectedPanel,
   onExportSelectedSvg,
   onExportAllZip,
+  onExportConnectorCoupon,
 }: InspectorProps) {
   const [toneOpen, setToneOpen] = useState(false);
 
@@ -449,25 +451,92 @@ export function Inspector({
                 </div>
               </div>
 
-              {totalKeys > 0 && (
-                <div className="field">
-                  <div className="field-row">
-                    <span className="field-label">Key fit clearance</span>
-                    <span className="field-value tabular">
-                      {layout.connectorClearanceMm.toFixed(2)} mm
-                    </span>
+              {filament.orientation === 'face-down' && layout.connectorStyle === 'back-keys' && (
+                <>
+                  <div className="field">
+                    <div className="field-row">
+                      <span className="field-label">Key fit clearance</span>
+                      <span className="field-value tabular">
+                        {layout.connectorClearanceMm.toFixed(2)} mm
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={0.35}
+                      step={0.05}
+                      value={layout.connectorClearanceMm}
+                      onChange={(e) =>
+                        onLayoutChange({ connectorClearanceMm: Number(e.target.value) })
+                      }
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={0.05}
-                    max={0.35}
-                    step={0.05}
-                    value={layout.connectorClearanceMm}
-                    onChange={(e) =>
-                      onLayoutChange({ connectorClearanceMm: Number(e.target.value) })
-                    }
-                  />
-                </div>
+                  <div className="field">
+                    <div className="field-row">
+                      <span className="field-label">Seam draw preload</span>
+                      <span className="field-value tabular">
+                        {(layout.connectorDrawMm ?? 0.15).toFixed(2)} mm
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={0.3}
+                      step={0.05}
+                      value={layout.connectorDrawMm ?? 0.15}
+                      onChange={(e) =>
+                        onLayoutChange({ connectorDrawMm: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <div className="field-row">
+                      <span className="field-label">Key rib height</span>
+                      <span className="field-value tabular">
+                        {(layout.connectorRibHeightMm ?? 3.0).toFixed(1)} mm
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1.0}
+                      max={5.0}
+                      step={0.2}
+                      value={layout.connectorRibHeightMm ?? 3.0}
+                      onChange={(e) =>
+                        onLayoutChange({ connectorRibHeightMm: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <div className="field-row">
+                      <span className="field-label">Seam elephant-foot comp</span>
+                      <span className="field-value tabular">
+                        {(layout.connectorElephantFootMm ?? 0.15).toFixed(2)} mm
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={0.3}
+                      step={0.05}
+                      value={layout.connectorElephantFootMm ?? 0.15}
+                      onChange={(e) =>
+                        onLayoutChange({ connectorElephantFootMm: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <button
+                      type="button"
+                      className="btn btn-full"
+                      onClick={onExportConnectorCoupon}
+                      disabled={isExporting}
+                    >
+                      <Download size={13} />
+                      <span>Connector test coupon (.3mf)</span>
+                    </button>
+                  </div>
+                </>
               )}
 
               <div className="summary-box tabular" style={{ padding: '8px 10px' }}>

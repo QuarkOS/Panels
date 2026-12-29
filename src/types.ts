@@ -50,6 +50,9 @@ export interface LayoutConfig {
   sectionsPerPanel: number; // 0 = Auto fit plate, 1..4 = manual vertical sections
   connectorStyle: ConnectorStyle;
   connectorClearanceMm: number; // X/Y shrink clearance for snap-in bowtie keys
+  connectorDrawMm?: number;
+  connectorRibHeightMm?: number;
+  connectorElephantFootMm?: number;
   mappingMode: MappingMode;
   imageScale: number;
   imagePanX: number; // -1 to 1

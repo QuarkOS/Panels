@@ -3,16 +3,24 @@ import JSZip from 'jszip';
 import {
   buildCalibrationSwatchMesh,
   buildCalibrationSwatchParts,
+  buildConnectorCouponVariantMeshes,
   buildConnectorKeyMesh,
+  buildConnectorTestCoupon3mf,
   buildHeightmapMesh,
   buildMultiPlateProject3mf,
   buildPanelMultiMaterialParts,
   buildVoxelColumnMesh,
+  COUPON_VARIANTS,
+  computeConnectorCompliance,
   computePanelSections,
+  CONNECTOR_COUPON_TOLERANCE_SWEEP_MM,
   exportPerPanelMultiPlateZip,
   generate3mfBlob,
   generateMultiMaterial3mfBlob,
   getConnectorPocketDepthLayers,
+  getPocketPositionsAlongSeam,
+  getRegistrationPositionsAlongSeam,
+  meshToBinaryStl,
 } from '../mesh3mf';
 import {
   buildDualBackingPalette,
@@ -1399,5 +1407,402 @@ describe('White-on-Gray calibration & 3-color dual-backing .3mf export', () => {
     const zMatches = [...keysXml.matchAll(/\sz="([^"]+)"/g)].map((m) => parseFloat(m[1]));
     expect(zMatches.length).toBeGreaterThan(0);
     expect(Math.max(...zMatches)).toBeCloseTo(1.0, 3);
+  });
+});
+
+describe('Connectors v2: compliant wedge, draw, V-registration, elephant-foot & test coupon', () => {
+  const baseFilament: FilamentConfig = {
+    orientation: 'face-down',
+    layerHeightMm: 0.08,
+    initialLayerHeightMm: 0.08,
+    variableLayerHeights: true,
+    earlyLayerHeightMm: 0.06,
+    backingLayerHeightMm: 0.2,
+    baseLayers: 6,
+    whiteLayers: 10,
+    whiteTDMm: 4.5,
+    useGrayFilament: false,
+    grayLayers: 0,
+    grayTDMm: 2.5,
+    calibrationMode: 'td',
+    measuredSteps: [],
+    measuredGraySteps: [],
+    resolutionMm: 1.0,
+    curveSmoothing: 0,
+    dithering: 'none',
+    profileName: 'ConnectorsV2Test',
+  };
+
+  const baseLayout: LayoutConfig = {
+    panelCount: 2,
+    panelWidthMm: 80,
+    panelHeightMm: 120,
+    gapMm: 10,
+    plateWidthMm: 256,
+    plateHeightMm: 256,
+    sectionsPerPanel: 2,
+    connectorStyle: 'back-keys',
+    connectorClearanceMm: 0.1,
+    connectorDrawMm: 0.15,
+    connectorRibHeightMm: 3.0,
+    connectorElephantFootMm: 0.15,
+    mappingMode: 'wall',
+    imageScale: 1,
+    imagePanX: 0,
+    imagePanY: 0,
+  };
+
+  const makeFixturePanel = (widthMm: number, heightMm: number, withGray = false): ProcessedPanel => {
+    const cols = 9;
+    const rows = 13;
+    const layerGrid = new Uint8Array(cols * rows);
+    const floatLayerGrid = new Float32Array(cols * rows);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c;
+        const val = Math.max(0, Math.min(10, Math.round(((c + r) / (cols + rows - 2)) * 10)));
+        layerGrid[idx] = val;
+        floatLayerGrid[idx] = ((c + r) / (cols + rows - 2)) * 10;
+      }
+    }
+    const empty = { width: cols, height: rows, data: new Uint8ClampedArray(cols * rows * 4) } as ImageData;
+    const schedule = getLayerHeightSchedule(baseFilament);
+    const panel: ProcessedPanel = {
+      id: 1,
+      widthMm,
+      heightMm,
+      yOffsetMm: 0,
+      cols,
+      rows,
+      layerGrid,
+      floatLayerGrid,
+      simulatedData: empty,
+      sourceData: empty,
+      layerMapData: empty,
+      maxZMm: schedule.totalZMm,
+      baseZMm: schedule.backingZMm,
+      triangleCount: 0,
+    };
+    if (withGray) {
+      const fgGrid = new Uint8Array(cols * rows);
+      const bgGrid = new Uint8Array(cols * rows);
+      for (let i = 0; i < cols * rows; i++) {
+        fgGrid[i] = 2;
+        bgGrid[i] = i % 2 === 0 ? 0 : 1;
+      }
+      panel.fgGrid = fgGrid;
+      panel.bgGrid = bgGrid;
+    }
+    return panel;
+  };
+
+  const getMaxPocketEndDistance = (mesh: MeshData, totalZ: number, seamSide: 'bot' | 'top', sectionH: number): number => {
+    const { vertices } = mesh;
+    let maxDist = 0;
+    for (let i = 0; i < vertices.length; i += 3) {
+      const y = vertices[i + 1];
+      const z = vertices[i + 2];
+      if (Math.abs(z - totalZ) > 0.01) continue;
+      if (seamSide === 'bot' && y > 5 && y < 20) {
+        maxDist = Math.max(maxDist, y);
+      } else if (seamSide === 'top' && y < sectionH - 5 && y > sectionH - 20) {
+        maxDist = Math.max(maxDist, sectionH - y);
+      }
+    }
+    return maxDist;
+  };
+
+  const getPocketHalfWidthAtMouth = (mesh: MeshData, totalZ: number, pocketCenterX: number, seamY: number, dirY: number): number => {
+    const { vertices } = mesh;
+    let best = 0;
+    for (let i = 0; i < vertices.length; i += 3) {
+      const x = vertices[i];
+      const y = vertices[i + 1];
+      const z = vertices[i + 2];
+      if (Math.abs(z - totalZ) > 0.01) continue;
+      const u = (y - seamY) * dirY;
+      if (u >= 0.8 && u <= 1.6 && Math.abs(x - pocketCenterX) < 5.0) {
+        best = Math.max(best, Math.abs(x - pocketCenterX));
+      }
+    }
+    return best;
+  };
+
+  it('increases locking-flank separation between mating pockets by exact connectorDrawMm', () => {
+    const panel = makeFixturePanel(80, 120);
+    const schedule = getLayerHeightSchedule(baseFilament);
+    const measureSpan = (drawMm: number) => {
+      const topHalf = buildPanelMultiMaterialParts(panel, baseFilament, {
+        segCol: 0,
+        segRow: 0,
+        segCols: 1,
+        segRows: 2,
+        connectorStyle: 'back-keys',
+        connectorDrawMm: drawMm,
+      });
+      const botHalf = buildPanelMultiMaterialParts(panel, baseFilament, {
+        segCol: 0,
+        segRow: 1,
+        segCols: 1,
+        segRows: 2,
+        connectorStyle: 'back-keys',
+        connectorDrawMm: drawMm,
+      });
+      const blackA = topHalf.parts.find((p) => p.name === 'Black')!.mesh;
+      const blackB = botHalf.parts.find((p) => p.name === 'Black')!.mesh;
+      return (
+        getMaxPocketEndDistance(blackA, schedule.totalZMm, 'bot', topHalf.sectionHeightMm) +
+        getMaxPocketEndDistance(blackB, schedule.totalZMm, 'top', botHalf.sectionHeightMm)
+      );
+    };
+
+    const span0 = measureSpan(0);
+    const span15 = measureSpan(0.15);
+    const span25 = measureSpan(0.25);
+    expect(span15 - span0).toBeCloseTo(0.15, 3);
+    expect(span25 - span0).toBeCloseTo(0.25, 3);
+  });
+
+  it('maintains positive interference, non-bottoming seating, and safe PLA strain across -0.2 to +0.2 mm', () => {
+    const keyMesh = buildConnectorKeyMesh(3.0, 0.1, { pocketDepthMm: 1.0, drawMm: 0.15 });
+    let keyPadHalfWAtMouth = 0;
+    for (let i = 0; i < keyMesh.vertices.length; i += 3) {
+      const x = Math.abs(keyMesh.vertices[i]);
+      const y = Math.abs(keyMesh.vertices[i + 1]);
+      const z = keyMesh.vertices[i + 2];
+      if (Math.abs(z - 2.0) < 0.01 && Math.abs(y - 10.8) < 0.05) {
+        keyPadHalfWAtMouth = Math.max(keyPadHalfWAtMouth, x);
+      }
+    }
+    expect(keyPadHalfWAtMouth).toBeGreaterThan(5.6);
+
+    for (const tolErr of CONNECTOR_COUPON_TOLERANCE_SWEEP_MM) {
+      const res = computeConnectorCompliance({
+        clearanceMm: 0.1,
+        drawMm: 0.15,
+        pocketDepthMm: 1.0,
+        keyTotalHeightMm: 3.0,
+        toleranceErrorMm: tolErr,
+      });
+      expect(res.radialInterferenceAtFullSeatMm).toBeGreaterThan(0);
+      expect(res.radialInterferenceAtSeatMm).toBeGreaterThan(0);
+      expect(res.bottomsOutBeforeContact).toBe(false);
+      expect(res.maxBendingStrain).toBeLessThan(0.02);
+
+      const variant = COUPON_VARIANTS.find((v) => v.toleranceErrorMm === tolErr)!;
+      const coupon = buildConnectorCouponVariantMeshes(variant, baseLayout, baseFilament);
+      const blackA = coupon.sideAParts.find((p) => p.name === 'Black')!.mesh;
+      const pocketPositions = getPocketPositionsAlongSeam(60);
+      const px = pocketPositions[0];
+      const mouthW = getPocketHalfWidthAtMouth(blackA, coupon.totalZMm, px, 0, 1);
+      expect(mouthW).toBeCloseTo(3.0 - tolErr, 2);
+      const endU = getMaxPocketEndDistance(blackA, coupon.totalZMm, 'bot', 40);
+      expect(endU).toBeCloseTo(12.0 + 0.15 * 0.5, 2);
+      let endW = 0;
+      for (let i = 0; i < blackA.vertices.length; i += 3) {
+        const x = blackA.vertices[i];
+        const y = blackA.vertices[i + 1];
+        const z = blackA.vertices[i + 2];
+        if (Math.abs(z - coupon.totalZMm) < 0.01 && Math.abs(y - endU) < 0.02 && Math.abs(x - px) < 7) {
+          endW = Math.max(endW, Math.abs(x - px));
+        }
+      }
+      const neckU = 1.0 + 0.15 * 0.5;
+      const pocketFlankAt108 = mouthW + ((endW - mouthW) / (endU - neckU)) * (10.8 - neckU);
+      expect(keyPadHalfWAtMouth - pocketFlankAt108).toBeGreaterThan(0);
+    }
+  });
+
+  it('builds watertight proud compliant keys with configured rib height', () => {
+    for (const h of [1.0, 3.0, 4.0]) {
+      const mesh = buildConnectorKeyMesh(h, 0.1, { pocketDepthMm: 1.0, drawMm: 0.15 });
+      assertWatertightAndPositiveVolume(mesh);
+      let maxZ = -Infinity;
+      for (let i = 2; i < mesh.vertices.length; i += 3) {
+        maxZ = Math.max(maxZ, mesh.vertices[i]);
+      }
+      expect(maxZ).toBeCloseTo(h, 4);
+      const stl = meshToBinaryStl(mesh);
+      expect(stl.byteLength).toBe(84 + (mesh.triangles.length / 3) * 50);
+    }
+  });
+
+  it('places V-registration lugs and sockets only in backing slab with <= 45 deg overhang', () => {
+    const panel = makeFixturePanel(80, 120);
+    const schedule = getLayerHeightSchedule(baseFilament);
+    const topHalf = buildPanelMultiMaterialParts(panel, baseFilament, {
+      segCol: 0,
+      segRow: 0,
+      segCols: 1,
+      segRows: 2,
+      connectorStyle: 'back-keys',
+    });
+    const botHalf = buildPanelMultiMaterialParts(panel, baseFilament, {
+      segCol: 0,
+      segRow: 1,
+      segCols: 1,
+      segRows: 2,
+      connectorStyle: 'back-keys',
+    });
+    const blackA = topHalf.parts.find((p) => p.name === 'Black')!.mesh;
+    const blackB = botHalf.parts.find((p) => p.name === 'Black')!.mesh;
+
+    expect(getRegistrationPositionsAlongSeam(80).length).toBeGreaterThanOrEqual(1);
+
+    let minYA = Infinity;
+    let lugMinZ = Infinity;
+    for (let i = 0; i < blackA.vertices.length; i += 3) {
+      const y = blackA.vertices[i + 1];
+      const z = blackA.vertices[i + 2];
+      if (y < minYA) minYA = y;
+      if (y < -0.05) lugMinZ = Math.min(lugMinZ, z);
+    }
+    expect(minYA).toBeLessThan(-0.2);
+    expect(lugMinZ).toBeGreaterThan(schedule.detailZMm);
+
+    const regPos = getRegistrationPositionsAlongSeam(80)[0];
+    let socketMaxDepth = 0;
+    let socketMinZ = Infinity;
+    for (let i = 0; i < blackB.vertices.length; i += 3) {
+      const x = blackB.vertices[i];
+      const y = blackB.vertices[i + 1];
+      const z = blackB.vertices[i + 2];
+      const u = botHalf.sectionHeightMm - y;
+      if (Math.abs(x - regPos) < 2.8 && u > 0.05 && u < 1.0) {
+        socketMaxDepth = Math.max(socketMaxDepth, u);
+        socketMinZ = Math.min(socketMinZ, z);
+      }
+    }
+    expect(socketMaxDepth).toBeGreaterThan(0.2);
+    expect(socketMinZ).toBeGreaterThan(schedule.detailZMm);
+  });
+
+  it('applies elephant-foot compensation on seam edges only and keeps walls vertical above efZ', () => {
+    for (const withGray of [false, true]) {
+      const panel = makeFixturePanel(60, 80, withGray);
+      const fil = withGray
+        ? { ...baseFilament, useGrayFilament: true }
+        : baseFilament;
+      const built = buildPanelMultiMaterialParts(panel, fil, {
+        segCol: 0,
+        segRow: 0,
+        segCols: 1,
+        segRows: 2,
+        connectorStyle: 'back-keys',
+        connectorElephantFootMm: 0.15,
+      });
+
+      const allVerts = built.parts.flatMap((p) => {
+        const arr: Array<[number, number, number]> = [];
+        for (let i = 0; i < p.mesh.vertices.length; i += 3) {
+          arr.push([p.mesh.vertices[i], p.mesh.vertices[i + 1], p.mesh.vertices[i + 2]]);
+        }
+        return arr;
+      });
+
+      const z0SeamYs = allVerts
+        .filter(([, y, z]) => Math.abs(z) < 1e-4 && y < 1.0)
+        .map(([, y]) => y);
+      expect(Math.min(...z0SeamYs)).toBeCloseTo(0.15, 3);
+
+      const z0OuterYs = allVerts
+        .filter(([, y, z]) => Math.abs(z) < 1e-4 && y > built.sectionHeightMm - 1.0)
+        .map(([, y]) => y);
+      expect(Math.max(...z0OuterYs)).toBeCloseTo(built.sectionHeightMm, 3);
+
+      const zAboveSeamYs = allVerts
+        .filter(([, y, z]) => z >= 0.3 && z <= 0.5 && y < 0.5)
+        .map(([, y]) => y);
+      expect(Math.min(...zAboveSeamYs)).toBeCloseTo(0, 3);
+    }
+  });
+
+  it('keeps sectioned 2-color, 3-color, face-up, and connector-none meshes watertight and manifold', () => {
+    const panel2 = makeFixturePanel(80, 120, false);
+    for (let sr = 0; sr < 2; sr++) {
+      for (let sc = 0; sc < 2; sc++) {
+        const built = buildPanelMultiMaterialParts(panel2, baseFilament, {
+          segCol: sc,
+          segRow: sr,
+          segCols: 2,
+          segRows: 2,
+          connectorStyle: 'back-keys',
+          connectorDrawMm: 0.15,
+          connectorElephantFootMm: 0.15,
+        });
+        for (const p of built.parts) {
+          assertWatertightAndPositiveVolume(p.mesh);
+        }
+      }
+    }
+
+    const panel3 = makeFixturePanel(80, 120, true);
+    const built3 = buildPanelMultiMaterialParts(panel3, { ...baseFilament, useGrayFilament: true }, {
+      segCol: 0,
+      segRow: 0,
+      segCols: 1,
+      segRows: 2,
+      connectorStyle: 'back-keys',
+      connectorDrawMm: 0.15,
+      connectorElephantFootMm: 0.15,
+    });
+    for (const p of built3.parts) {
+      assertWatertightAndPositiveVolume(p.mesh);
+    }
+
+    const faceUp = buildPanelMultiMaterialParts(panel2, { ...baseFilament, orientation: 'face-up' }, {
+      segCol: 0,
+      segRow: 0,
+      segCols: 1,
+      segRows: 2,
+      connectorStyle: 'back-keys',
+    });
+    for (const p of faceUp.parts) {
+      assertWatertightAndPositiveVolume(p.mesh);
+    }
+
+    const noConn = buildPanelMultiMaterialParts(panel2, baseFilament, {
+      segCol: 0,
+      segRow: 0,
+      segCols: 1,
+      segRows: 2,
+      connectorStyle: 'none',
+    });
+    expect(noConn.pocketCount).toBe(0);
+    for (const p of noConn.parts) {
+      assertWatertightAndPositiveVolume(p.mesh);
+    }
+  });
+
+  it('exports watertight 5-variant tolerance-sweep connector test coupon .3mf with embossed labels', async () => {
+    for (const variant of COUPON_VARIANTS) {
+      const built = buildConnectorCouponVariantMeshes(variant, baseLayout, baseFilament);
+      assertWatertightAndPositiveVolume(built.keyMesh);
+      let maxZA = -Infinity;
+      for (const p of built.sideAParts) {
+        assertWatertightAndPositiveVolume(p.mesh);
+        for (let i = 2; i < p.mesh.vertices.length; i += 3) {
+          maxZA = Math.max(maxZA, p.mesh.vertices[i]);
+        }
+      }
+      for (const p of built.sideBParts) {
+        assertWatertightAndPositiveVolume(p.mesh);
+      }
+      expect(maxZA).toBeGreaterThan(built.totalZMm + 0.3);
+    }
+
+    const result = await buildConnectorTestCoupon3mf(baseLayout, baseFilament);
+    expect(result.variants.length).toBe(5);
+    expect(result.objectNames.length).toBe(20);
+    expect(result.plateCount).toBe(1);
+
+    const zip = await JSZip.loadAsync(await result.blob.arrayBuffer());
+    expect(zip.file('3D/3dmodel.model')).not.toBeNull();
+    expect(zip.file('Metadata/model_settings.config')).not.toBeNull();
+    expect(zip.file('Metadata/project_settings.config')).not.toBeNull();
+    const ms = await zip.file('Metadata/model_settings.config')!.async('string');
+    for (const name of result.objectNames) {
+      expect(ms).toContain(`value="${name}"`);
+    }
   });
 });

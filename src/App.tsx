@@ -24,6 +24,7 @@ import {
   processPanel,
 } from './lib/imageProcessor';
 import {
+  buildConnectorTestCoupon3mf,
   buildMultiPlateProject3mf,
   buildPanelMultiMaterialParts,
   computePanelSections,
@@ -121,6 +122,9 @@ export function App() {
     sectionsPerPanel: 0, // Auto 2D fit build plate
     connectorStyle: 'back-keys',
     connectorClearanceMm: 0.1,
+    connectorDrawMm: 0.15,
+    connectorRibHeightMm: 3.0,
+    connectorElephantFootMm: 0.15,
     mappingMode: 'wall',
     imageScale: 1.0,
     imagePanX: 0,
@@ -466,6 +470,8 @@ export function App() {
           segRows: plan.segRows,
           connectorStyle: layout.connectorStyle,
           connectorClearanceMm: layout.connectorClearanceMm,
+          connectorDrawMm: layout.connectorDrawMm,
+          connectorElephantFootMm: layout.connectorElephantFootMm,
         });
         const label =
           plan.segCols > 1
@@ -579,6 +585,21 @@ export function App() {
     }
   };
 
+  const exportConnectorCoupon = async () => {
+    setIsExporting(true);
+    setExportMessage('Building connector test coupon .3MF...');
+    try {
+      await new Promise((r) => setTimeout(r, 20));
+      const { blob, filename, plateCount } = await buildConnectorTestCoupon3mf(layout, filament);
+      downloadBlob(blob, filename);
+      setExportMessage(`Exported ${filename} (${plateCount} plate${plateCount === 1 ? '' : 's'})`);
+    } catch (err) {
+      setExportMessage(`Coupon export failed: ${(err as Error).message}`);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const exportSelectedSvg = async () => {
     const idx = panels.findIndex((p) => p.id === selectedPanelId);
     const panel = panels[idx] ?? panels[0];
@@ -685,6 +706,7 @@ export function App() {
           onExportSelectedPanel={exportSelectedPanel}
           onExportSelectedSvg={exportSelectedSvg}
           onExportAllZip={exportAllZip}
+          onExportConnectorCoupon={() => void exportConnectorCoupon()}
         />
       </div>
 
