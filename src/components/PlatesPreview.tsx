@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FilamentConfig, LayoutConfig, PanelConfig, ProcessedPanel } from '../types';
+import { getTotalDetailLayers } from '../lib/calibration';
 import {
+  computeContentAwareSeamCuts,
   computePanelSections,
   countKeysForSectionPlan,
   getPocketPositionsAlongSeam,
@@ -107,12 +109,21 @@ export function PlatesPreview({
     hasRight: boolean;
   }> = [];
 
+  const seamCuts = computeContentAwareSeamCuts(panel, plan, {
+    enabled: layout.seamContentAware !== false,
+    searchWindowMm: layout.seamSearchWindowMm ?? 10,
+    maxStep: getTotalDetailLayers(filament),
+    orientation: filament.orientation,
+    plateWidthMm: layout.plateWidthMm,
+    plateHeightMm: layout.plateHeightMm,
+  });
+
   for (let sr = 0; sr < plan.segRows; sr++) {
     for (let sc = 0; sc < plan.segCols; sc++) {
-      const cStart = Math.floor((sc * panel.cols) / plan.segCols);
-      const cEnd = Math.floor(((sc + 1) * panel.cols) / plan.segCols);
-      const rStart = Math.floor((sr * panel.rows) / plan.segRows);
-      const rEnd = Math.floor(((sr + 1) * panel.rows) / plan.segRows);
+      const cStart = seamCuts.colCuts[sc];
+      const cEnd = seamCuts.colCuts[sc + 1] + 1;
+      const rStart = seamCuts.rowCuts[sr];
+      const rEnd = seamCuts.rowCuts[sr + 1] + 1;
       const label =
         plan.segCols > 1
           ? `R${sr + 1}C${sc + 1}`
@@ -140,9 +151,9 @@ export function PlatesPreview({
   // Connector key grid matching buildMultiPlateProject3mf
   const keyCols = Math.min(10, Math.max(1, Math.ceil(Math.sqrt(Math.max(1, keyCount)))));
   const keyRows = Math.ceil(keyCount / keyCols);
-  const stepX = 16;
+  const stepX = 18;
   const stepY = 27;
-  const gridW = (keyCols - 1) * stepX + 12;
+  const gridW = (keyCols - 1) * stepX + 14;
   const gridH = (keyRows - 1) * stepY + 23;
 
   return (
@@ -279,7 +290,7 @@ export function PlatesPreview({
                   {Array.from({ length: keyCount }, (_, i) => {
                     const col = i % keyCols;
                     const row = Math.floor(i / keyCols);
-                    const cx = (layout.plateWidthMm - gridW) / 2 + 6 + col * stepX;
+                    const cx = (layout.plateWidthMm - gridW) / 2 + 7 + col * stepX;
                     const cy = (layout.plateHeightMm - gridH) / 2 + 11.5 + row * stepY;
                     return (
                       <polygon

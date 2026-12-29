@@ -21,6 +21,10 @@ import {
   BAMBU_MAX_PLATES,
   computePanelSections,
   countKeysForSectionPlan,
+  DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
+  DEFAULT_CONNECTOR_PROUD_MM,
+  estimateConnectorFilamentImpact,
+  resolveConnectorGeometry,
 } from '../lib/mesh3mf';
 
 export type StaggerPresetId =
@@ -129,6 +133,12 @@ export function Inspector({
   const wallHeightCm = Math.round(bounds.totalHeightMm / 10);
 
   const firstPlan = plans[0]?.plan;
+  const connGeom = resolveConnectorGeometry(filament, {
+    connectorPocketDepthMm: layout.connectorPocketDepthMm,
+    connectorProudMm: layout.connectorProudMm,
+    isThreeColor: filament.useGrayFilament,
+  });
+  const filamentImpact = estimateConnectorFilamentImpact(panels, layout, filament);
 
   const setTotalWallWidthCm = (targetCm: number) => {
     const targetMm = Math.max(200, targetCm * 10);
@@ -491,20 +501,48 @@ export function Inspector({
                   </div>
                   <div className="field">
                     <div className="field-row">
-                      <span className="field-label">Key rib height</span>
+                      <span className="field-label">Pocket depth</span>
                       <span className="field-value tabular">
-                        {(layout.connectorRibHeightMm ?? 3.0).toFixed(1)} mm
+                        {connGeom.pocketDepthMm.toFixed(2)} mm ({connGeom.pocketDepthLayers}L)
                       </span>
                     </div>
                     <input
                       type="range"
-                      min={1.0}
-                      max={5.0}
+                      min={0.8}
+                      max={3.6}
                       step={0.2}
-                      value={layout.connectorRibHeightMm ?? 3.0}
-                      onChange={(e) =>
-                        onLayoutChange({ connectorRibHeightMm: Number(e.target.value) })
-                      }
+                      value={layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM}
+                      onChange={(e) => {
+                        const depth = Number(e.target.value);
+                        const proud = layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM;
+                        onLayoutChange({
+                          connectorPocketDepthMm: depth,
+                          connectorRibHeightMm: depth + proud,
+                        });
+                      }}
+                    />
+                  </div>
+                  <div className="field">
+                    <div className="field-row">
+                      <span className="field-label">Key proud height</span>
+                      <span className="field-value tabular">
+                        {connGeom.proudMm.toFixed(2)} mm
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={2.0}
+                      step={0.1}
+                      value={layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM}
+                      onChange={(e) => {
+                        const proud = Number(e.target.value);
+                        const depth = layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM;
+                        onLayoutChange({
+                          connectorProudMm: proud,
+                          connectorRibHeightMm: depth + proud,
+                        });
+                      }}
                     />
                   </div>
                   <div className="field">
@@ -525,6 +563,90 @@ export function Inspector({
                       }
                     />
                   </div>
+                  <label className="checkbox-row">
+                    <span>Content-aware seam placement</span>
+                    <input
+                      type="checkbox"
+                      checked={layout.seamContentAware ?? true}
+                      onChange={(e) => onLayoutChange({ seamContentAware: e.target.checked })}
+                    />
+                  </label>
+                  {(layout.seamContentAware ?? true) && (
+                    <div className="field">
+                      <div className="field-row">
+                        <span className="field-label">Seam search window</span>
+                        <span className="field-value tabular">
+                          ±{(layout.seamSearchWindowMm ?? 10).toFixed(0)} mm
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={20}
+                        step={1}
+                        value={layout.seamSearchWindowMm ?? 10}
+                        onChange={(e) =>
+                          onLayoutChange({ seamSearchWindowMm: Number(e.target.value) })
+                        }
+                      />
+                    </div>
+                  )}
+                  <label className="checkbox-row">
+                    <span>Backing shiplap overlap</span>
+                    <input
+                      type="checkbox"
+                      checked={layout.seamShiplap ?? true}
+                      onChange={(e) => onLayoutChange({ seamShiplap: e.target.checked })}
+                    />
+                  </label>
+                  <label className="checkbox-row">
+                    <span>Dark-edge seam mask</span>
+                    <input
+                      type="checkbox"
+                      checked={layout.seamDarkEdgeEnabled ?? true}
+                      onChange={(e) => onLayoutChange({ seamDarkEdgeEnabled: e.target.checked })}
+                    />
+                  </label>
+                  {(layout.seamDarkEdgeEnabled ?? true) && (
+                    <div className="grid-2 field">
+                      <div>
+                        <div className="field-row">
+                          <span className="field-label">Band</span>
+                          <span className="field-value tabular">
+                            {(layout.seamDarkEdgeWidthMm ?? 0.45).toFixed(2)} mm
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={0.8}
+                          step={0.05}
+                          value={layout.seamDarkEdgeWidthMm ?? 0.45}
+                          onChange={(e) =>
+                            onLayoutChange({ seamDarkEdgeWidthMm: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                      <div>
+                        <div className="field-row">
+                          <span className="field-label">Threshold</span>
+                          <span className="field-value tabular">
+                            {(layout.seamDarkEdgeThreshold ?? 0.35).toFixed(2)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.1}
+                          max={0.6}
+                          step={0.05}
+                          value={layout.seamDarkEdgeThreshold ?? 0.35}
+                          onChange={(e) =>
+                            onLayoutChange({ seamDarkEdgeThreshold: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                    </div>
+                  )}
                   <div className="field">
                     <button
                       type="button"
@@ -553,10 +675,39 @@ export function Inspector({
                   <strong>{totalFiles} total files</strong>
                 </div>
                 {totalKeys > 0 && (
-                  <div className="summary-line">
-                    <span>Connector keys</span>
-                    <strong>{totalKeys} beveled bowtie</strong>
-                  </div>
+                  <>
+                    <div className="summary-line">
+                      <span>Connector keys</span>
+                      <strong>{totalKeys} compliant wedge</strong>
+                    </div>
+                    <div className="summary-line">
+                      <span>Key total height</span>
+                      <strong>
+                        {connGeom.keyTotalHeightMm.toFixed(2)} mm ({Math.round(connGeom.engagementRatio * 100)}% seated)
+                      </strong>
+                    </div>
+                    <div className="summary-line">
+                      <span>Backing / boss</span>
+                      <strong>
+                        {connGeom.baseBackingMm.toFixed(2)} mm
+                        {connGeom.bossExtraHeightMm > 0
+                          ? ` + ${connGeom.bossExtraHeightMm.toFixed(2)} mm (${connGeom.bossTopZMm.toFixed(2)} mm)`
+                          : ' (flush)'}
+                      </strong>
+                    </div>
+                    <div className="summary-line">
+                      <span>Solid black floor</span>
+                      <strong>{connGeom.minBlackFloorMm.toFixed(2)} mm min</strong>
+                    </div>
+                    <div className="summary-line">
+                      <span>Filament impact (vs v2)</span>
+                      <strong>
+                        +{filamentImpact.bossExtraHeightMm.toFixed(2)} mm · {filamentImpact.localBossExtraGrams >= 0 ? '+' : ''}
+                        {filamentImpact.localBossExtraGrams.toFixed(1)} g ({filamentImpact.localBossExtraPct >= 0 ? '+' : ''}
+                        {filamentImpact.localBossExtraPct.toFixed(1)}%)
+                      </strong>
+                    </div>
+                  </>
                 )}
                 {firstEntry && (
                   <div className="summary-line">

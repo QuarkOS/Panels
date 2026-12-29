@@ -101,27 +101,61 @@ export function getPocketPositionsAlongSeam(seamLengthMm: number): number[] {
  * Count total bowtie connector keys required for a 2D segment grid.
  */
 export const DEFAULT_CONNECTOR_DRAW_MM = 0.15;
-export const DEFAULT_CONNECTOR_RIB_HEIGHT_MM = 3.0;
+export const DEFAULT_CONNECTOR_POCKET_DEPTH_MM = 2.2;
+export const DEFAULT_CONNECTOR_PROUD_MM = 0.6;
+export const DEFAULT_CONNECTOR_RIB_HEIGHT_MM = 2.8;
 export const DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM = 0.15;
+export const CONNECTOR_MIN_BLACK_FLOOR_MM = 0.6;
 export const CONNECTOR_POCKET_LEN_MM = 12.0;
 export const CONNECTOR_KEY_HALF_LEN_MM = 11.5;
 export const CONNECTOR_THROAT_HALF_W_MM = 3.0;
-export const CONNECTOR_LOBE_HALF_W_MM = 5.75;
 export const CONNECTOR_NECK_U_MM = 1.0;
-export const CONNECTOR_DOVETAIL_SLOPE = 0.25;
-export const CONNECTOR_Z_TAPER_SLOPE = 0.18;
-export const CONNECTOR_BASE_PRELOAD_MM = 0.38;
+export const CONNECTOR_DOVETAIL_SLOPE = 0.38;
+export const CONNECTOR_LOBE_HALF_W_MM = 7.18;
+export const CONNECTOR_Z_TAPER_SLOPE = 0.16;
+export const CONNECTOR_BASE_PRELOAD_MM = 0.4;
+export const CONNECTOR_PLA_FRICTION = 0.2;
 export const CONNECTOR_ARM_THICKNESS_MM = 1.2;
 export const CONNECTOR_ARM_ROOT_U_MM = 2.0;
 export const CONNECTOR_ARM_PAD_START_U_MM = 7.6;
 export const CONNECTOR_ARM_PAD_END_U_MM = 10.8;
 export const CONNECTOR_ARM_LEFF_MM = 7.2;
+export const DEFAULT_SEAM_SEARCH_WINDOW_MM = 10;
+export const DEFAULT_SEAM_SHIPLAP_DEPTH_MM = 0.6;
+export const SEAM_SHIPLAP_CLEARANCE_MM = 0.2;
+export const DEFAULT_SEAM_DARK_EDGE_WIDTH_MM = 0.45;
+export const DEFAULT_SEAM_DARK_EDGE_THRESHOLD = 0.35;
+export const PLA_DENSITY_G_PER_MM3 = 0.00124;
 export const CONNECTOR_COUPON_TOLERANCE_SWEEP_MM = [-0.2, -0.1, 0, 0.1, 0.2] as const;
 
 export interface ConnectorKeyOptions {
   pocketDepthMm?: number;
   drawMm?: number;
   toleranceOffsetMm?: number;
+}
+
+export interface ResolvedConnectorGeometry {
+  backingLayerHeightMm: number;
+  pocketDepthLayers: number;
+  pocketDepthMm: number;
+  minBlackFloorLayers: number;
+  minBlackFloorMm: number;
+  grayBufferLayers: number;
+  grayBufferMm: number;
+  baseBackingLayers: number;
+  baseBackingMm: number;
+  requiredBackingLayers: number;
+  requiredBackingMm: number;
+  bossExtraLayers: number;
+  bossExtraHeightMm: number;
+  detailZMm: number;
+  artTopZMm: number;
+  slabTopZMm: number;
+  bossTopZMm: number;
+  pocketFloorZMm: number;
+  proudMm: number;
+  keyTotalHeightMm: number;
+  engagementRatio: number;
 }
 
 export interface ConnectorComplianceResult {
@@ -134,8 +168,72 @@ export interface ConnectorComplianceResult {
   cantileverDeflectionMm: number;
   maxBendingStrain: number;
   normalForcePerArmN: number;
+  clampingForcePerKeyN: number;
+  activePullForcePerKeyN: number;
   totalInsertionForceN: number;
+  estimatedResidualSeamGapMm: number;
+  dovetailAngleDeg: number;
+  zTaperAngleDeg: number;
   bottomsOutBeforeContact: boolean;
+}
+
+export interface SeamGapAndClampingResult {
+  toleranceErrorMm: number;
+  seatingDepthMm: number;
+  bottomsOutBeforeContact: boolean;
+  radialInterferenceAtSeatMm: number;
+  maxBendingStrain: number;
+  clampingForcePerKeyN: number;
+  totalSeamClampingForceN: number;
+  activePullForcePerKeyN: number;
+  totalActivePullForceN: number;
+  totalInsertionForceN: number;
+  estimatedResidualSeamGapMm: number;
+  meetsGapTarget: boolean;
+  dovetailAngleDeg: number;
+  zTaperAngleDeg: number;
+}
+
+export interface ConnectorFilamentImpact {
+  baseBackingMm: number;
+  bossExtraHeightMm: number;
+  bossTopZMm: number;
+  pocketDepthMm: number;
+  keyTotalHeightMm: number;
+  minBlackFloorMm: number;
+  baselineV2Grams: number;
+  localBossExtraGrams: number;
+  localBossExtraPct: number;
+  wholeBackingExtraGrams: number;
+  wholeBackingExtraPct: number;
+  filamentSavingsGrams: number;
+  totalKeys: number;
+}
+
+export interface SeamVisibilityMetric {
+  axis: 'horizontal' | 'vertical';
+  seamIndex: number;
+  nominalCell: number;
+  chosenCell: number;
+  nominalPosMm: number;
+  chosenPosMm: number;
+  shiftMm: number;
+  nominalMeanLuminance: number;
+  chosenMeanLuminance: number;
+  nominalDetailEnergy: number;
+  chosenDetailEnergy: number;
+  nominalScore: number;
+  chosenScore: number;
+  darknessImprovementPct: number;
+}
+
+export interface ContentAwareSeamPlan {
+  rowCuts: number[];
+  colCuts: number[];
+  seams: SeamVisibilityMetric[];
+  avgNominalLuminance: number;
+  avgChosenLuminance: number;
+  avgDarknessImprovementPct: number;
 }
 
 export interface CouponVariantSpec {
@@ -153,6 +251,82 @@ export const COUPON_VARIANTS: readonly CouponVariantSpec[] = [
   { id: 'p02', label: '+0.2', toleranceErrorMm: 0.2, notchCount: 5 },
 ] as const;
 
+function round4(n: number): number {
+  return Math.round(n * 10000) / 10000;
+}
+
+export function resolveConnectorGeometry(
+  filament: Pick<
+    FilamentConfig,
+    'layerHeightMm' | 'whiteLayers' | 'useGrayFilament' | 'grayLayers'
+  > &
+    Partial<
+      Pick<
+        FilamentConfig,
+        | 'orientation'
+        | 'baseLayers'
+        | 'initialLayerHeightMm'
+        | 'variableLayerHeights'
+        | 'earlyLayerHeightMm'
+        | 'backingLayerHeightMm'
+      >
+    >,
+  opts?: {
+    connectorPocketDepthMm?: number;
+    connectorProudMm?: number;
+    isThreeColor?: boolean;
+  }
+): ResolvedConnectorGeometry {
+  const schedule = getLayerHeightSchedule(filament);
+  const backingLayerHeightMm = schedule.backingLayerHeightMm;
+  const targetPocket = Math.max(0.4, opts?.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM);
+  const pocketDepthLayers = Math.max(2, Math.round(targetPocket / backingLayerHeightMm));
+  const pocketDepthMm = round4(pocketDepthLayers * backingLayerHeightMm);
+  const minBlackFloorLayers = Math.max(2, Math.ceil(CONNECTOR_MIN_BLACK_FLOOR_MM / backingLayerHeightMm));
+  const minBlackFloorMm = round4(minBlackFloorLayers * backingLayerHeightMm);
+  const baseBackingLayers = Math.max(2, filament.baseLayers ?? 6);
+  const isThreeColor = Boolean(opts?.isThreeColor);
+  const grayBufferLayers = isThreeColor ? Math.min(2, Math.max(1, baseBackingLayers - 1)) : 0;
+  const grayBufferMm = round4(grayBufferLayers * backingLayerHeightMm);
+  const baseBackingMm = round4(baseBackingLayers * backingLayerHeightMm);
+  const requiredBackingLayers = grayBufferLayers + minBlackFloorLayers + pocketDepthLayers;
+  const requiredBackingMm = round4(requiredBackingLayers * backingLayerHeightMm);
+  const bossExtraLayers = Math.max(0, requiredBackingLayers - baseBackingLayers);
+  const bossExtraHeightMm = round4(bossExtraLayers * backingLayerHeightMm);
+  const detailZMm = schedule.detailZMm;
+  const artTopZMm = round4(detailZMm + grayBufferMm);
+  const slabTopZMm = schedule.totalZMm;
+  const bossTopZMm = round4(slabTopZMm + bossExtraHeightMm);
+  const pocketFloorZMm = round4(bossTopZMm - pocketDepthMm);
+  const proudMm = Math.max(0, opts?.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM);
+  const keyTotalHeightMm = round4(pocketDepthMm + proudMm);
+  const engagementRatio = pocketDepthMm / Math.max(1e-6, keyTotalHeightMm);
+
+  return {
+    backingLayerHeightMm,
+    pocketDepthLayers,
+    pocketDepthMm,
+    minBlackFloorLayers,
+    minBlackFloorMm,
+    grayBufferLayers,
+    grayBufferMm,
+    baseBackingLayers,
+    baseBackingMm,
+    requiredBackingLayers,
+    requiredBackingMm,
+    bossExtraLayers,
+    bossExtraHeightMm,
+    detailZMm,
+    artTopZMm,
+    slabTopZMm,
+    bossTopZMm,
+    pocketFloorZMm,
+    proudMm,
+    keyTotalHeightMm,
+    engagementRatio,
+  };
+}
+
 export function computeConnectorCompliance(params: {
   clearanceMm?: number;
   drawMm?: number;
@@ -162,8 +336,8 @@ export function computeConnectorCompliance(params: {
 }): ConnectorComplianceResult {
   const clearanceMm = Math.max(0, Math.min(0.6, params.clearanceMm ?? 0.1));
   const axialDrawMm = Math.max(0, params.drawMm ?? DEFAULT_CONNECTOR_DRAW_MM);
-  const pocketDepthMm = Math.max(0.1, params.pocketDepthMm ?? 1.0);
-  const keyTotalHeightMm = Math.max(0.4, params.keyTotalHeightMm ?? DEFAULT_CONNECTOR_RIB_HEIGHT_MM);
+  const pocketDepthMm = Math.max(0.1, params.pocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM);
+  const keyTotalHeightMm = Math.max(0.4, params.keyTotalHeightMm ?? pocketDepthMm + DEFAULT_CONNECTOR_PROUD_MM);
   const toleranceErrorMm = params.toleranceErrorMm ?? 0;
 
   const nominalPreloadMm = Math.max(
@@ -173,19 +347,18 @@ export function computeConnectorCompliance(params: {
   const drawRadial = (axialDrawMm / 2) * CONNECTOR_DOVETAIL_SLOPE;
   const fullInterference = nominalPreloadMm + drawRadial + toleranceErrorMm;
 
-  const targetInterference = 0.28;
+  const targetInterference = 0.32;
+  const maxSeatCheck = pocketDepthMm < 0.25 ? pocketDepthMm * 0.9 : pocketDepthMm - 0.05;
   let seatingDepthMm: number;
   if (pocketDepthMm < 0.25) {
-    seatingDepthMm = pocketDepthMm * 0.9;
+    seatingDepthMm = maxSeatCheck;
   } else {
     const hInTarget =
       pocketDepthMm + (targetInterference - fullInterference) / CONNECTOR_Z_TAPER_SLOPE;
-    const minSeat = Math.min(pocketDepthMm * 0.6, 0.55);
-    const maxSeat = pocketDepthMm - 0.05;
-    seatingDepthMm = Math.max(minSeat, Math.min(maxSeat, hInTarget));
+    const minSeat = Math.min(pocketDepthMm * 0.7, maxSeatCheck);
+    seatingDepthMm = Math.max(minSeat, Math.min(maxSeatCheck, hInTarget));
   }
 
-  const maxSeatCheck = pocketDepthMm < 0.25 ? pocketDepthMm * 0.9 : pocketDepthMm - 0.05;
   const interferenceAtMaxSeat =
     fullInterference + CONNECTOR_Z_TAPER_SLOPE * (maxSeatCheck - pocketDepthMm);
   const bottomsOutBeforeContact = interferenceAtMaxSeat <= 0;
@@ -202,8 +375,19 @@ export function computeConnectorCompliance(params: {
   const ePlaMpa = 3200;
   const iArm = (keyTotalHeightMm * t * t * t) / 12;
   const normalForcePerArmN = (3 * ePlaMpa * iArm * cantileverDeflectionMm) / (lEff * lEff * lEff);
+  const normLen = Math.hypot(1, CONNECTOR_DOVETAIL_SLOPE, CONNECTOR_Z_TAPER_SLOPE);
   const totalInsertionForceN =
-    4 * normalForcePerArmN * (CONNECTOR_DOVETAIL_SLOPE + CONNECTOR_Z_TAPER_SLOPE);
+    4 * normalForcePerArmN * ((CONNECTOR_Z_TAPER_SLOPE + CONNECTOR_PLA_FRICTION) / normLen);
+  const clampingForcePerKeyN = 2 * normalForcePerArmN * (CONNECTOR_DOVETAIL_SLOPE / normLen);
+  const activePullForcePerKeyN =
+    2 * normalForcePerArmN * (Math.max(0, CONNECTOR_DOVETAIL_SLOPE - CONNECTOR_PLA_FRICTION) / normLen);
+
+  const gGeom =
+    interferenceAtMaxSeat > 0 ? 0 : (-2 * interferenceAtMaxSeat) / CONNECTOR_DOVETAIL_SLOPE;
+  const gFric = CONNECTOR_DOVETAIL_SLOPE > CONNECTOR_PLA_FRICTION ? 0 : 0.08;
+  const gContact =
+    radialInterferenceAtSeatMm > 0 ? 0.045 / (1 + clampingForcePerKeyN / 0.8) : 0.1;
+  const estimatedResidualSeamGapMm = gGeom + gFric + gContact;
 
   return {
     toleranceErrorMm,
@@ -215,9 +399,421 @@ export function computeConnectorCompliance(params: {
     cantileverDeflectionMm,
     maxBendingStrain,
     normalForcePerArmN,
+    clampingForcePerKeyN,
+    activePullForcePerKeyN,
     totalInsertionForceN,
+    estimatedResidualSeamGapMm,
+    dovetailAngleDeg: (Math.atan(CONNECTOR_DOVETAIL_SLOPE) * 180) / Math.PI,
+    zTaperAngleDeg: (Math.atan(CONNECTOR_Z_TAPER_SLOPE) * 180) / Math.PI,
     bottomsOutBeforeContact,
   };
+}
+
+export function estimateSeamGapAndClamping(params: {
+  clearanceMm?: number;
+  drawMm?: number;
+  pocketDepthMm?: number;
+  keyTotalHeightMm?: number;
+  toleranceErrorMm?: number;
+  keysOnSeam?: number;
+}): SeamGapAndClampingResult {
+  const keysOnSeam = Math.max(1, params.keysOnSeam ?? 1);
+  const c = computeConnectorCompliance(params);
+  return {
+    toleranceErrorMm: c.toleranceErrorMm,
+    seatingDepthMm: c.seatingDepthMm,
+    bottomsOutBeforeContact: c.bottomsOutBeforeContact,
+    radialInterferenceAtSeatMm: c.radialInterferenceAtSeatMm,
+    maxBendingStrain: c.maxBendingStrain,
+    clampingForcePerKeyN: c.clampingForcePerKeyN,
+    totalSeamClampingForceN: c.clampingForcePerKeyN * keysOnSeam,
+    activePullForcePerKeyN: c.activePullForcePerKeyN,
+    totalActivePullForceN: c.activePullForcePerKeyN * keysOnSeam,
+    totalInsertionForceN: c.totalInsertionForceN,
+    estimatedResidualSeamGapMm: c.estimatedResidualSeamGapMm,
+    meetsGapTarget: c.estimatedResidualSeamGapMm <= 0.05,
+    dovetailAngleDeg: c.dovetailAngleDeg,
+    zTaperAngleDeg: c.zTaperAngleDeg,
+  };
+}
+
+export function sweepConnectorSeamPerformance(params: {
+  clearanceMm?: number;
+  drawMm?: number;
+  pocketDepthMm?: number;
+  keyTotalHeightMm?: number;
+  keysOnSeam?: number;
+}): SeamGapAndClampingResult[] {
+  return CONNECTOR_COUPON_TOLERANCE_SWEEP_MM.map((toleranceErrorMm) =>
+    estimateSeamGapAndClamping({ ...params, toleranceErrorMm })
+  );
+}
+
+export function estimateConnectorFilamentImpact(
+  panels: Array<Pick<PanelConfig, 'heightMmOverride'>>,
+  layout: Pick<
+    LayoutConfig,
+    | 'panelWidthMm'
+    | 'panelHeightMm'
+    | 'plateWidthMm'
+    | 'plateHeightMm'
+    | 'sectionsPerPanel'
+    | 'connectorStyle'
+    | 'connectorPocketDepthMm'
+    | 'connectorProudMm'
+  >,
+  filament: FilamentConfig
+): ConnectorFilamentImpact {
+  const resolved = resolveConnectorGeometry(filament, {
+    connectorPocketDepthMm: layout.connectorPocketDepthMm,
+    connectorProudMm: layout.connectorProudMm,
+    isThreeColor: paletteUsesGray(filament),
+  });
+  const schedule = getLayerHeightSchedule(filament);
+  const v2DesiredLayers = Math.max(2, Math.round(0.8 / filament.layerHeightMm));
+  const v2PocketLayers = Math.max(1, Math.min(Math.max(1, filament.baseLayers - 1), v2DesiredLayers));
+  const v2PocketDepthMm = Math.min(
+    Math.max(0.2, schedule.backingZMm - schedule.backingLayerHeightMm),
+    v2PocketLayers * schedule.backingLayerHeightMm
+  );
+  const v2KeyHeightMm = 3.0;
+
+  let totalAreaMm2 = 0;
+  let totalKeys = 0;
+  for (const p of panels) {
+    const h = p.heightMmOverride !== null ? p.heightMmOverride : layout.panelHeightMm;
+    totalAreaMm2 += layout.panelWidthMm * h;
+    if (filament.orientation === 'face-down' && layout.connectorStyle === 'back-keys') {
+      const plan = computePanelSections(
+        h,
+        layout.plateWidthMm,
+        layout.plateHeightMm,
+        layout.panelWidthMm,
+        layout.sectionsPerPanel
+      );
+      totalKeys += countKeysForSectionPlan(plan, layout.panelWidthMm, h);
+    }
+  }
+
+  const halfPockets = totalKeys * 2;
+  const v2PocketAreaMm2 = 110;
+  const deepPocketAreaMm2 = 125;
+  const bossOuterAreaMm2 = 18.96 * 15.1;
+  const bossCollarAreaMm2 = bossOuterAreaMm2 - deepPocketAreaMm2;
+  const keyAreaMm2 = 145;
+
+  const baselineVolMm3 =
+    totalAreaMm2 * schedule.totalZMm -
+    halfPockets * v2PocketAreaMm2 * v2PocketDepthMm +
+    totalKeys * keyAreaMm2 * v2KeyHeightMm;
+
+  const pocketRecessInSlabMm = Math.max(0, resolved.slabTopZMm - resolved.pocketFloorZMm);
+  const keyDeltaVolMm3 = totalKeys * keyAreaMm2 * (resolved.keyTotalHeightMm - v2KeyHeightMm);
+  const localBossDeltaVolMm3 =
+    halfPockets *
+      (bossCollarAreaMm2 * resolved.bossExtraHeightMm +
+        deepPocketAreaMm2 * (v2PocketDepthMm - pocketRecessInSlabMm)) +
+    keyDeltaVolMm3;
+  const wholeBackingDeltaVolMm3 =
+    totalAreaMm2 * resolved.bossExtraHeightMm -
+    halfPockets * (deepPocketAreaMm2 * resolved.pocketDepthMm - v2PocketAreaMm2 * v2PocketDepthMm) +
+    keyDeltaVolMm3;
+
+  const baselineV2Grams = baselineVolMm3 * PLA_DENSITY_G_PER_MM3;
+  const localBossExtraGrams = localBossDeltaVolMm3 * PLA_DENSITY_G_PER_MM3;
+  const wholeBackingExtraGrams = wholeBackingDeltaVolMm3 * PLA_DENSITY_G_PER_MM3;
+  const localBossExtraPct = baselineV2Grams > 0 ? (localBossExtraGrams / baselineV2Grams) * 100 : 0;
+  const wholeBackingExtraPct =
+    baselineV2Grams > 0 ? (wholeBackingExtraGrams / baselineV2Grams) * 100 : 0;
+
+  return {
+    baseBackingMm: resolved.baseBackingMm,
+    bossExtraHeightMm: resolved.bossExtraHeightMm,
+    bossTopZMm: resolved.bossTopZMm,
+    pocketDepthMm: resolved.pocketDepthMm,
+    keyTotalHeightMm: resolved.keyTotalHeightMm,
+    minBlackFloorMm: resolved.minBlackFloorMm,
+    baselineV2Grams,
+    localBossExtraGrams,
+    localBossExtraPct,
+    wholeBackingExtraGrams,
+    wholeBackingExtraPct,
+    filamentSavingsGrams: wholeBackingExtraGrams - localBossExtraGrams,
+    totalKeys,
+  };
+}
+
+export function computeContentAwareSeamCuts(
+  processed: Pick<ProcessedPanel, 'cols' | 'rows' | 'widthMm' | 'heightMm' | 'layerGrid' | 'floatLayerGrid'>,
+  plan: { segCols: number; segRows: number },
+  options?: {
+    enabled?: boolean;
+    searchWindowMm?: number;
+    maxStep?: number;
+    orientation?: 'face-down' | 'face-up';
+    plateWidthMm?: number;
+    plateHeightMm?: number;
+  }
+): ContentAwareSeamPlan {
+  const segCols = Math.max(1, plan.segCols);
+  const segRows = Math.max(1, plan.segRows);
+  const totalCellsX = Math.max(1, processed.cols - 1);
+  const totalCellsY = Math.max(1, processed.rows - 1);
+  const enabled = options?.enabled ?? true;
+  const windowMm = Math.max(0, options?.searchWindowMm ?? DEFAULT_SEAM_SEARCH_WINDOW_MM);
+  const isFaceDown = (options?.orientation ?? 'face-down') === 'face-down';
+
+  const field =
+    processed.floatLayerGrid && processed.floatLayerGrid.length === processed.cols * processed.rows
+      ? processed.floatLayerGrid
+      : Float32Array.from(processed.layerGrid);
+
+  let maxStep = options?.maxStep ?? 0;
+  if (maxStep <= 0) {
+    for (let i = 0; i < field.length; i++) {
+      if (field[i] > maxStep) maxStep = field[i];
+    }
+    maxStep = Math.max(1, maxStep);
+  }
+
+  const lumAt = (r: number, c: number): number => {
+    const cr = Math.max(0, Math.min(processed.rows - 1, r));
+    const cc = Math.max(0, Math.min(processed.cols - 1, c));
+    return Math.max(0, Math.min(1, field[cr * processed.cols + cc] / maxStep));
+  };
+
+  const evalRow = (r: number) => {
+    let lumSum = 0;
+    let detailSum = 0;
+    for (let c = 0; c < processed.cols; c++) {
+      const l = lumAt(r, c);
+      lumSum += l;
+      const gx = Math.abs(lumAt(r, c + 1) - lumAt(r, c - 1));
+      const gy = Math.abs(l - lumAt(r - 1, c)) + Math.abs(lumAt(r + 1, c) - l);
+      detailSum += (gx + gy) / 3;
+    }
+    return {
+      meanLum: lumSum / processed.cols,
+      detailEnergy: detailSum / processed.cols,
+    };
+  };
+
+  const evalCol = (localC: number) => {
+    const srcC = isFaceDown ? processed.cols - 1 - localC : localC;
+    let lumSum = 0;
+    let detailSum = 0;
+    for (let r = 0; r < processed.rows; r++) {
+      const l = lumAt(r, srcC);
+      lumSum += l;
+      const gy = Math.abs(lumAt(r + 1, srcC) - lumAt(r - 1, srcC));
+      const gx = Math.abs(l - lumAt(r, srcC - 1)) + Math.abs(lumAt(r, srcC + 1) - l);
+      detailSum += (gx + gy) / 3;
+    }
+    return {
+      meanLum: lumSum / processed.rows,
+      detailEnergy: detailSum / processed.rows,
+    };
+  };
+
+  const rowCuts: number[] = [0];
+  const colCuts: number[] = [0];
+  const seams: SeamVisibilityMetric[] = [];
+  const maxPlateSpan =
+    options?.plateWidthMm && options?.plateHeightMm
+      ? Math.max(options.plateWidthMm, options.plateHeightMm) - 16
+      : Infinity;
+
+  const cellMmY = processed.heightMm / totalCellsY;
+  const minSegCellsY = Math.max(
+    1,
+    Math.ceil(Math.min(40, (processed.heightMm / segRows) * 0.6) / cellMmY)
+  );
+  const maxSegCellsY = Number.isFinite(maxPlateSpan)
+    ? Math.max(minSegCellsY, Math.floor(maxPlateSpan / cellMmY))
+    : totalCellsY;
+  const winCellsY = Math.round(windowMm / cellMmY);
+
+  for (let i = 1; i < segRows; i++) {
+    const nom = Math.floor((i * totalCellsY) / segRows);
+    const prev = rowCuts[rowCuts.length - 1];
+    const minCut = Math.max(prev + minSegCellsY, nom - winCellsY);
+    const maxCut = Math.min(
+      totalCellsY - (segRows - i) * minSegCellsY,
+      prev + maxSegCellsY,
+      nom + winCellsY
+    );
+    const nomMetrics = evalRow(nom);
+    const nomScore = 0.7 * nomMetrics.meanLum + 0.3 * nomMetrics.detailEnergy;
+
+    let chosen = nom;
+    let chosenMetrics = nomMetrics;
+    let chosenScore = nomScore;
+
+    if (enabled && winCellsY > 0 && maxCut >= minCut) {
+      chosenScore = Infinity;
+      for (let cand = minCut; cand <= maxCut; cand++) {
+        const m = evalRow(cand);
+        const centerPenalty = 0.002 * (Math.abs(cand - nom) / Math.max(1, winCellsY));
+        const score = 0.7 * m.meanLum + 0.3 * m.detailEnergy + centerPenalty;
+        if (score < chosenScore) {
+          chosenScore = score;
+          chosen = cand;
+          chosenMetrics = m;
+        }
+      }
+      chosenScore = 0.7 * chosenMetrics.meanLum + 0.3 * chosenMetrics.detailEnergy;
+    }
+
+    rowCuts.push(chosen);
+    const improvement =
+      nomMetrics.meanLum > 1e-6
+        ? ((nomMetrics.meanLum - chosenMetrics.meanLum) / nomMetrics.meanLum) * 100
+        : 0;
+    seams.push({
+      axis: 'horizontal',
+      seamIndex: i,
+      nominalCell: nom,
+      chosenCell: chosen,
+      nominalPosMm: nom * cellMmY,
+      chosenPosMm: chosen * cellMmY,
+      shiftMm: (chosen - nom) * cellMmY,
+      nominalMeanLuminance: nomMetrics.meanLum,
+      chosenMeanLuminance: chosenMetrics.meanLum,
+      nominalDetailEnergy: nomMetrics.detailEnergy,
+      chosenDetailEnergy: chosenMetrics.detailEnergy,
+      nominalScore: nomScore,
+      chosenScore,
+      darknessImprovementPct: improvement,
+    });
+  }
+  rowCuts.push(totalCellsY);
+
+  const cellMmX = processed.widthMm / totalCellsX;
+  const minSegCellsX = Math.max(
+    1,
+    Math.ceil(Math.min(40, (processed.widthMm / segCols) * 0.6) / cellMmX)
+  );
+  const maxSegCellsX = Number.isFinite(maxPlateSpan)
+    ? Math.max(minSegCellsX, Math.floor(maxPlateSpan / cellMmX))
+    : totalCellsX;
+  const winCellsX = Math.round(windowMm / cellMmX);
+
+  for (let j = 1; j < segCols; j++) {
+    const nom = Math.floor((j * totalCellsX) / segCols);
+    const prev = colCuts[colCuts.length - 1];
+    const minCut = Math.max(prev + minSegCellsX, nom - winCellsX);
+    const maxCut = Math.min(
+      totalCellsX - (segCols - j) * minSegCellsX,
+      prev + maxSegCellsX,
+      nom + winCellsX
+    );
+    const nomMetrics = evalCol(nom);
+    const nomScore = 0.7 * nomMetrics.meanLum + 0.3 * nomMetrics.detailEnergy;
+
+    let chosen = nom;
+    let chosenMetrics = nomMetrics;
+    let chosenScore = nomScore;
+
+    if (enabled && winCellsX > 0 && maxCut >= minCut) {
+      chosenScore = Infinity;
+      for (let cand = minCut; cand <= maxCut; cand++) {
+        const m = evalCol(cand);
+        const centerPenalty = 0.002 * (Math.abs(cand - nom) / Math.max(1, winCellsX));
+        const score = 0.7 * m.meanLum + 0.3 * m.detailEnergy + centerPenalty;
+        if (score < chosenScore) {
+          chosenScore = score;
+          chosen = cand;
+          chosenMetrics = m;
+        }
+      }
+      chosenScore = 0.7 * chosenMetrics.meanLum + 0.3 * chosenMetrics.detailEnergy;
+    }
+
+    colCuts.push(chosen);
+    const improvement =
+      nomMetrics.meanLum > 1e-6
+        ? ((nomMetrics.meanLum - chosenMetrics.meanLum) / nomMetrics.meanLum) * 100
+        : 0;
+    seams.push({
+      axis: 'vertical',
+      seamIndex: j,
+      nominalCell: nom,
+      chosenCell: chosen,
+      nominalPosMm: nom * cellMmX,
+      chosenPosMm: chosen * cellMmX,
+      shiftMm: (chosen - nom) * cellMmX,
+      nominalMeanLuminance: nomMetrics.meanLum,
+      chosenMeanLuminance: chosenMetrics.meanLum,
+      nominalDetailEnergy: nomMetrics.detailEnergy,
+      chosenDetailEnergy: chosenMetrics.detailEnergy,
+      nominalScore: nomScore,
+      chosenScore,
+      darknessImprovementPct: improvement,
+    });
+  }
+  colCuts.push(totalCellsX);
+
+  const avgNominalLuminance =
+    seams.length > 0
+      ? seams.reduce((acc, s) => acc + s.nominalMeanLuminance, 0) / seams.length
+      : 0;
+  const avgChosenLuminance =
+    seams.length > 0
+      ? seams.reduce((acc, s) => acc + s.chosenMeanLuminance, 0) / seams.length
+      : 0;
+  const avgDarknessImprovementPct =
+    avgNominalLuminance > 1e-6
+      ? ((avgNominalLuminance - avgChosenLuminance) / avgNominalLuminance) * 100
+      : 0;
+
+  return {
+    rowCuts,
+    colCuts,
+    seams,
+    avgNominalLuminance,
+    avgChosenLuminance,
+    avgDarknessImprovementPct,
+  };
+}
+
+export function applySeamDarkEdgeToField(
+  field: Float32Array,
+  sCols: number,
+  sRows: number,
+  widthMm: number,
+  heightMm: number,
+  maxStep: number,
+  seams: { top: boolean; bot: boolean; left: boolean; right: boolean },
+  bandWidthMm: number,
+  darknessThreshold: number
+): number {
+  if (bandWidthMm <= 0 || darknessThreshold <= 0 || maxStep <= 0) return 0;
+  if (!seams.top && !seams.bot && !seams.left && !seams.right) return 0;
+
+  const cellW = widthMm / Math.max(1, sCols - 1);
+  const cellH = heightMm / Math.max(1, sRows - 1);
+  let darkened = 0;
+
+  for (let sr = 0; sr < sRows; sr++) {
+    const yTopDist = seams.top ? sr * cellH : Infinity;
+    const yBotDist = seams.bot ? (sRows - 1 - sr) * cellH : Infinity;
+    const yDist = Math.min(yTopDist, yBotDist);
+    for (let sc = 0; sc < sCols; sc++) {
+      const xLeftDist = seams.left ? sc * cellW : Infinity;
+      const xRightDist = seams.right ? (sCols - 1 - sc) * cellW : Infinity;
+      const dist = Math.min(yDist, xLeftDist, xRightDist);
+      if (dist <= bandWidthMm + 1e-6) {
+        const idx = sr * sCols + sc;
+        const norm = field[idx] / maxStep;
+        if (norm <= darknessThreshold + 1e-6 && field[idx] > 0) {
+          field[idx] = 0;
+          darkened++;
+        }
+      }
+    }
+  }
+
+  return darkened;
 }
 
 export function getRegistrationPositionsAlongSeam(seamLengthMm: number): number[] {
@@ -469,10 +1065,15 @@ export function layerGridToZValues(
 }
 
 export function getConnectorPocketDepthLayers(
-  filament: Pick<FilamentConfig, 'layerHeightMm' | 'baseLayers'>
+  filament: Pick<FilamentConfig, 'layerHeightMm' | 'baseLayers'> &
+    Partial<Pick<FilamentConfig, 'variableLayerHeights' | 'backingLayerHeightMm' | 'initialLayerHeightMm' | 'earlyLayerHeightMm' | 'whiteLayers' | 'useGrayFilament' | 'grayLayers'>>,
+  targetPocketDepthMm?: number
 ): number {
-  const desired = Math.max(2, Math.round(0.8 / filament.layerHeightMm));
-  return Math.max(1, Math.min(Math.max(1, filament.baseLayers - 1), desired));
+  const backingLh = filament.variableLayerHeights
+    ? Math.max(0.08, filament.backingLayerHeightMm ?? 0.2)
+    : Math.max(0.04, filament.layerHeightMm);
+  const target = Math.max(0.4, targetPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM);
+  return Math.max(2, Math.round(target / backingLh));
 }
 
 function triangulateLoopWithExactBoundary(
@@ -552,6 +1153,8 @@ interface SeamFeatureEdgeOptions {
   hasRight: boolean;
   drawMm: number;
   pocketToleranceOffsetMm?: number;
+  enableShiplap?: boolean;
+  shiplapDepthMm?: number;
   edgeNotches?: {
     side: 'top' | 'bot';
     count: number;
@@ -696,17 +1299,53 @@ class MeshAccumulator {
     heightMm: number,
     slabBottomZ: number,
     pocketFloorZ: number,
-    totalZ: number,
+    slabTopZ: number,
+    bossTopZ: number,
     opts: SeamFeatureEdgeOptions
   ): number {
-    if (totalZ <= slabBottomZ + 1e-6) return 0;
+    if (slabTopZ <= slabBottomZ + 1e-6) return 0;
     this.beginShell();
 
-    const pocketDepthMm = Math.max(0.05, totalZ - pocketFloorZ);
-    const zMid = (pocketFloorZ + totalZ) * 0.5;
-    const hHalf = (totalZ - pocketFloorZ) * 0.5;
-    const pLug = Math.min(0.45, hHalf * 0.7);
-    const pSocket = Math.min(0.6, hHalf * 1.0);
+    const effectiveBossTopZ = Math.max(slabTopZ, bossTopZ);
+    const hasBoss = effectiveBossTopZ > slabTopZ + 1e-5;
+    const pocketDepthMm = Math.max(0.05, effectiveBossTopZ - pocketFloorZ);
+    const slabThickness = Math.max(0.05, slabTopZ - slabBottomZ);
+    const vRegSpan = Math.min(1.0, slabThickness * 0.85);
+    const vRegBotZ = Math.max(slabBottomZ + 0.15, slabTopZ - vRegSpan);
+    const vRegMidZ = (vRegBotZ + slabTopZ) * 0.5;
+    const vRegHalf = Math.max(0.05, (slabTopZ - vRegBotZ) * 0.5);
+    const pLug = Math.min(0.45, vRegHalf * 0.7);
+    const pSocket = Math.min(0.6, vRegHalf * 1.0);
+    const vRegUAtZ = (z: number, isLug: boolean): number => {
+      if (z <= vRegBotZ + 1e-6 || z >= slabTopZ - 1e-6) return 0;
+      const t = 1 - Math.abs(z - vRegMidZ) / vRegHalf;
+      return Math.max(0, t) * (isLug ? -pLug : pSocket);
+    };
+
+    const enableShiplap = Boolean(opts.enableShiplap) && slabThickness >= 0.45;
+    const lapClearance = SEAM_SHIPLAP_CLEARANCE_MM;
+    const lapDepth = enableShiplap
+      ? Math.min(
+          opts.shiplapDepthMm ?? DEFAULT_SEAM_SHIPLAP_DEPTH_MM,
+          Math.max(0.25, (slabThickness - lapClearance) * 0.65)
+        )
+      : 0;
+    const zMaleStart = slabBottomZ + lapClearance;
+    const zMaleEnd = Math.min(slabTopZ, zMaleStart + lapDepth);
+    const zFemaleStart = slabBottomZ;
+    const zFemaleEnd = Math.min(slabTopZ, slabBottomZ + lapDepth + lapClearance);
+    const lapUAtZ = (z: number, isMale: boolean): number => {
+      if (!enableShiplap || lapDepth <= 1e-5) return 0;
+      if (isMale) {
+        if (z <= zMaleStart + 1e-6) return 0;
+        if (z >= zMaleEnd - 1e-6) return -lapDepth;
+        return -lapDepth * ((z - zMaleStart) / Math.max(1e-6, zMaleEnd - zMaleStart));
+      }
+      if (z <= zFemaleStart + 1e-6) return 0;
+      if (z >= zFemaleEnd - 1e-6) return lapDepth + lapClearance;
+      return (lapDepth + lapClearance) * ((z - zFemaleStart) / Math.max(1e-6, zFemaleEnd - zFemaleStart));
+    };
+
     const tol = opts.pocketToleranceOffsetMm ?? 0;
     const drawHalf = Math.max(0, opts.drawMm) * 0.5;
 
@@ -718,18 +1357,39 @@ class MeshAccumulator {
     };
 
     type EdgeFeature = {
-      kind: 'pocket' | 'lug' | 'socket' | 'notch';
+      kind: 'pocket' | 'lug' | 'socket' | 'notch' | 'shiplap';
       pos: number;
       spanPerp: number;
       seamLen: number;
+      hasOppSeam: boolean;
+      s0?: number;
+      s1?: number;
+      isMale?: boolean;
     };
 
     const minSpan = Math.min(widthMm, heightMm);
     const hasPerpSeamPair = (opts.hasTop || opts.hasBot) && (opts.hasLeft || opts.hasRight);
     const basePocketLen =
-      hasPerpSeamPair && minSpan < 56
+      hasPerpSeamPair && minSpan < 64
         ? Math.min(CONNECTOR_POCKET_LEN_MM, Math.max(5.0, minSpan * 0.2))
         : CONNECTOR_POCKET_LEN_MM;
+
+    const pocketDimsFor = (feat: EdgeFeature) => {
+      const pocketLen =
+        feat.spanPerp < 42
+          ? Math.min(basePocketLen, Math.max(4.0, feat.spanPerp * 0.36))
+          : basePocketLen;
+      const scale = feat.seamLen < 28 ? feat.seamLen / 28 : 1;
+      const lobeHalfW =
+        CONNECTOR_THROAT_HALF_W_MM +
+        CONNECTOR_DOVETAIL_SLOPE * Math.max(1.0, pocketLen - CONNECTOR_NECK_U_MM);
+      const bossHalfW = lobeHalfW * scale + 2.3;
+      const bossDepthU = Math.min(
+        feat.spanPerp * (feat.hasOppSeam ? 0.42 : 0.75),
+        pocketLen + drawHalf + 3.0
+      );
+      return { pocketLen, scale, lobeHalfW, bossHalfW, bossDepthU };
+    };
 
     const buildEdgeFeatures = (side: 'bot' | 'right' | 'top' | 'left'): EdgeFeature[] => {
       const seamLen = side === 'bot' || side === 'top' ? widthMm : heightMm;
@@ -739,33 +1399,94 @@ class MeshAccumulator {
         (side === 'top' && opts.hasTop) ||
         (side === 'left' && opts.hasLeft) ||
         (side === 'right' && opts.hasRight);
+      const hasOppSeam =
+        (side === 'bot' && opts.hasTop) ||
+        (side === 'top' && opts.hasBot) ||
+        (side === 'left' && opts.hasRight) ||
+        (side === 'right' && opts.hasLeft);
 
       const feats: EdgeFeature[] = [];
       if (hasSeam) {
         const isMale = side === 'bot' || side === 'right';
-        const adjStart =
-          side === 'bot' || side === 'top' ? opts.hasLeft : opts.hasBot;
-        const adjEnd =
-          side === 'bot' || side === 'top' ? opts.hasRight : opts.hasTop;
-        const cornerMargin = basePocketLen + CONNECTOR_LOBE_HALF_W_MM + drawHalf + 1.0;
-        const minPos = adjStart ? cornerMargin : CONNECTOR_LOBE_HALF_W_MM + 1.0;
-        const maxPos = adjEnd ? seamLen - cornerMargin : seamLen - CONNECTOR_LOBE_HALF_W_MM - 1.0;
+        const adjStart = side === 'bot' || side === 'top' ? opts.hasLeft : opts.hasBot;
+        const adjEnd = side === 'bot' || side === 'top' ? opts.hasRight : opts.hasTop;
+        const probeDims = pocketDimsFor({
+          kind: 'pocket',
+          pos: seamLen * 0.5,
+          spanPerp,
+          seamLen,
+          hasOppSeam,
+        });
+        const halfKeep = hasBoss ? probeDims.bossHalfW : probeDims.lobeHalfW;
+        const cornerMargin =
+          (hasBoss
+            ? probeDims.bossDepthU + probeDims.bossHalfW
+            : probeDims.pocketLen + probeDims.lobeHalfW + drawHalf) + 1.2;
+        const minPos = adjStart ? cornerMargin : halfKeep + 0.5;
+        const maxPos = adjEnd ? seamLen - cornerMargin : seamLen - halfKeep - 0.5;
         const pocketPos = getPocketPositionsAlongSeam(seamLen);
         const placedPockets: number[] = [];
         for (const rawPos of pocketPos) {
           if (maxPos < minPos) break;
           const pos = Math.max(minPos, Math.min(maxPos, rawPos));
-          if (placedPockets.every((p) => Math.abs(pos - p) >= CONNECTOR_LOBE_HALF_W_MM * 2 + 1.5)) {
+          if (placedPockets.every((p) => Math.abs(pos - p) >= halfKeep * 2 + 1.5)) {
             placedPockets.push(pos);
-            feats.push({ kind: 'pocket', pos, spanPerp, seamLen });
+            feats.push({ kind: 'pocket', pos, spanPerp, seamLen, hasOppSeam });
           }
         }
         const regPos = getRegistrationPositionsAlongSeam(seamLen);
+        const placedRegs: number[] = [];
         for (const pos of regPos) {
           if (pos < (adjStart ? 3.5 : 2.5) || pos > seamLen - (adjEnd ? 3.5 : 2.5)) continue;
-          const clear = placedPockets.every((p) => Math.abs(pos - p) >= CONNECTOR_LOBE_HALF_W_MM + 3.5);
+          const clear = placedPockets.every((p) => Math.abs(pos - p) >= halfKeep + 3.5);
           if (clear) {
-            feats.push({ kind: isMale ? 'lug' : 'socket', pos, spanPerp, seamLen });
+            placedRegs.push(pos);
+            feats.push({ kind: isMale ? 'lug' : 'socket', pos, spanPerp, seamLen, hasOppSeam });
+          }
+        }
+
+        if (enableShiplap) {
+          const lapStartBound = adjStart ? 3.5 : 1.5;
+          const lapEndBound = seamLen - (adjEnd ? 3.5 : 1.5);
+          const blocked: Array<[number, number]> = [];
+          for (const p of placedPockets) {
+            blocked.push([p - halfKeep - 1.0, p + halfKeep + 1.0]);
+          }
+          for (const r of placedRegs) {
+            blocked.push([r - 3.75, r + 3.75]);
+          }
+          blocked.sort((a, b) => a[0] - b[0]);
+          let cursor = lapStartBound;
+          for (const [b0, b1] of blocked) {
+            if (b0 - cursor >= 4.0) {
+              const g0 = cursor;
+              const g1 = Math.min(lapEndBound, b0);
+              if (g1 - g0 >= 4.0) {
+                feats.push({
+                  kind: 'shiplap',
+                  pos: (g0 + g1) * 0.5,
+                  spanPerp,
+                  seamLen,
+                  hasOppSeam,
+                  s0: g0,
+                  s1: g1,
+                  isMale,
+                });
+              }
+            }
+            if (b1 > cursor) cursor = b1;
+          }
+          if (lapEndBound - cursor >= 4.0) {
+            feats.push({
+              kind: 'shiplap',
+              pos: (cursor + lapEndBound) * 0.5,
+              spanPerp,
+              seamLen,
+              hasOppSeam,
+              s0: cursor,
+              s1: lapEndBound,
+              isMale,
+            });
           }
         }
       } else if (opts.edgeNotches && opts.edgeNotches.side === side && opts.edgeNotches.count > 0) {
@@ -773,7 +1494,7 @@ class MeshAccumulator {
         const pitch = Math.min(5.0, (seamLen - 16) / Math.max(1, count));
         for (let i = 0; i < count; i++) {
           const pos = seamLen * 0.5 + (i - (count - 1) * 0.5) * pitch;
-          feats.push({ kind: 'notch', pos, spanPerp, seamLen });
+          feats.push({ kind: 'notch', pos, spanPerp, seamLen, hasOppSeam: false });
         }
       }
 
@@ -783,17 +1504,13 @@ class MeshAccumulator {
     };
 
     const pocketHalfProfile = (feat: EdgeFeature, dz: number) => {
-      const pocketLen =
-        feat.spanPerp < 36
-          ? Math.min(basePocketLen, Math.max(4.0, feat.spanPerp * 0.35))
-          : basePocketLen;
-      const scale = feat.seamLen < 28 ? feat.seamLen / 28 : 1;
+      const dims = pocketDimsFor(feat);
       const taper = CONNECTOR_Z_TAPER_SLOPE * (dz - pocketDepthMm);
-      const wMouth = Math.max(1.2, (CONNECTOR_THROAT_HALF_W_MM + tol) * scale + taper);
-      const wEnd = Math.max(wMouth + 0.4, (CONNECTOR_LOBE_HALF_W_MM + tol) * scale + taper);
-      const uNeck = CONNECTOR_NECK_U_MM * scale + drawHalf;
-      const uEnd = pocketLen + drawHalf;
-      return { wMouth, wEnd, uNeck, uEnd };
+      const wMouth = Math.max(1.2, (CONNECTOR_THROAT_HALF_W_MM + tol) * dims.scale + taper);
+      const wEnd = Math.max(wMouth + 0.4, (dims.lobeHalfW + tol) * dims.scale + taper);
+      const uNeck = CONNECTOR_NECK_U_MM * dims.scale + drawHalf;
+      const uEnd = dims.pocketLen + drawHalf;
+      return { wMouth, wEnd, uNeck, uEnd, bossHalfW: dims.bossHalfW, bossDepthU: dims.bossDepthU };
     };
 
     const edges: Array<'bot' | 'right' | 'top' | 'left'> = ['bot', 'right', 'top', 'left'];
@@ -804,30 +1521,55 @@ class MeshAccumulator {
       { x: 0, y: heightMm },
     ];
     const edgeFeats = edges.map((e) => buildEdgeFeatures(e));
-    let totalPockets = 0;
-    for (const list of edgeFeats) {
-      for (const f of list) {
-        if (f.kind === 'pocket') totalPockets++;
+    const pocketRefs: Array<{ side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }> = [];
+    for (let ei = 0; ei < 4; ei++) {
+      const side = edges[ei];
+      const dir = side === 'bot' || side === 'right' ? 1 : -1;
+      for (const f of edgeFeats[ei]) {
+        if (f.kind === 'pocket') {
+          pocketRefs.push({ side, dir, feat: f });
+        }
       }
     }
 
-    const pocketFloors: Point2D[][] = [];
-    const buildLoop = (includePockets: boolean, z: number, recordPocketFloors: boolean): Point2D[] => {
+    const pushShiplapPts = (
+      pts: Point2D[],
+      side: 'bot' | 'right' | 'top' | 'left',
+      dir: number,
+      feat: EdgeFeature,
+      z: number
+    ) => {
+      const s0 = feat.s0!;
+      const s1 = feat.s1!;
+      const a = dir > 0 ? s0 : s1;
+      const b = dir > 0 ? s1 : s0;
+      const bevelS = Math.min(1.0, (s1 - s0) * 0.25);
+      const u = lapUAtZ(z, Boolean(feat.isMale));
+      pts.push(
+        toXY(side, a, 0),
+        toXY(side, a + dir * bevelS, u),
+        toXY(side, b - dir * bevelS, u),
+        toXY(side, b, 0)
+      );
+    };
+
+    const buildLoop = (includePockets: boolean, z: number): Point2D[] => {
       const pts: Point2D[] = [];
       const dz = Math.max(0, Math.min(pocketDepthMm, z - pocketFloorZ));
-      const isMid = Math.abs(z - zMid) < 1e-4;
 
       for (let ei = 0; ei < 4; ei++) {
         const side = edges[ei];
-        const ascending = side === 'bot' || side === 'right';
-        const dir = ascending ? 1 : -1;
+        const dir = side === 'bot' || side === 'right' ? 1 : -1;
         pts.push(corners[ei]);
 
         for (const feat of edgeFeats[ei]) {
           if (feat.kind === 'pocket') {
-            const { wMouth, wEnd, uNeck, uEnd } = pocketHalfProfile(feat, dz);
+            const { wMouth, wEnd, uNeck, uEnd, bossHalfW } = pocketHalfProfile(feat, dz);
             const m0 = toXY(side, feat.pos - dir * wMouth, 0);
             const m1 = toXY(side, feat.pos + dir * wMouth, 0);
+            if (hasBoss) {
+              pts.push(toXY(side, feat.pos - dir * bossHalfW, 0));
+            }
             if (!includePockets) {
               pts.push(m0, m1);
             } else {
@@ -836,22 +1578,24 @@ class MeshAccumulator {
               const b1 = toXY(side, feat.pos + dir * wEnd, uEnd);
               const n1 = toXY(side, feat.pos + dir * wMouth, uNeck);
               pts.push(m0, n0, b0, b1, n1, m1);
-              if (recordPocketFloors) {
-                pocketFloors.push(ensureWinding([m0, m1, n1, b1, b0, n0], true));
-              }
+            }
+            if (hasBoss) {
+              pts.push(toXY(side, feat.pos + dir * bossHalfW, 0));
             }
           } else if (feat.kind === 'lug' || feat.kind === 'socket') {
             const isLug = feat.kind === 'lug';
             const wBase = isLug ? 2.6 : 2.75;
             const depth = isLug ? pLug : pSocket;
             const wTip = Math.max(0.8, wBase - depth);
-            const uTip = isMid ? (isLug ? -depth : depth) : 0;
+            const uTip = vRegUAtZ(z, isLug);
             pts.push(
               toXY(side, feat.pos - dir * wBase, 0),
               toXY(side, feat.pos - dir * wTip, uTip),
               toXY(side, feat.pos + dir * wTip, uTip),
               toXY(side, feat.pos + dir * wBase, 0)
             );
+          } else if (feat.kind === 'shiplap') {
+            pushShiplapPts(pts, side, dir, feat, z);
           } else {
             const halfW = 0.9;
             pts.push(
@@ -863,6 +1607,92 @@ class MeshAccumulator {
         }
       }
       return pts;
+    };
+
+    const buildSlabTopCapLoop = (z: number): Point2D[] => {
+      const pts: Point2D[] = [];
+      for (let ei = 0; ei < 4; ei++) {
+        const side = edges[ei];
+        const dir = side === 'bot' || side === 'right' ? 1 : -1;
+        pts.push(corners[ei]);
+        for (const feat of edgeFeats[ei]) {
+          if (feat.kind === 'pocket') {
+            const { bossHalfW, bossDepthU } = pocketHalfProfile(feat, Math.max(0, z - pocketFloorZ));
+            pts.push(
+              toXY(side, feat.pos - dir * bossHalfW, 0),
+              toXY(side, feat.pos - dir * bossHalfW, bossDepthU),
+              toXY(side, feat.pos + dir * bossHalfW, bossDepthU),
+              toXY(side, feat.pos + dir * bossHalfW, 0)
+            );
+          } else if (feat.kind === 'lug' || feat.kind === 'socket') {
+            const isLug = feat.kind === 'lug';
+            const wBase = isLug ? 2.6 : 2.75;
+            const depth = isLug ? pLug : pSocket;
+            const wTip = Math.max(0.8, wBase - depth);
+            const uTip = vRegUAtZ(z, isLug);
+            pts.push(
+              toXY(side, feat.pos - dir * wBase, 0),
+              toXY(side, feat.pos - dir * wTip, uTip),
+              toXY(side, feat.pos + dir * wTip, uTip),
+              toXY(side, feat.pos + dir * wBase, 0)
+            );
+          } else if (feat.kind === 'shiplap') {
+            pushShiplapPts(pts, side, dir, feat, z);
+          } else {
+            const halfW = 0.9;
+            pts.push(
+              toXY(side, feat.pos - dir * halfW, 0),
+              toXY(side, feat.pos, 1.0),
+              toXY(side, feat.pos + dir * halfW, 0)
+            );
+          }
+        }
+      }
+      return pts;
+    };
+
+    const buildPocketFloorLoop = (ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }): Point2D[] => {
+      const { wMouth, wEnd, uNeck, uEnd } = pocketHalfProfile(ref.feat, 0);
+      const m0 = toXY(ref.side, ref.feat.pos - ref.dir * wMouth, 0);
+      const n0 = toXY(ref.side, ref.feat.pos - ref.dir * wMouth, uNeck);
+      const b0 = toXY(ref.side, ref.feat.pos - ref.dir * wEnd, uEnd);
+      const b1 = toXY(ref.side, ref.feat.pos + ref.dir * wEnd, uEnd);
+      const n1 = toXY(ref.side, ref.feat.pos + ref.dir * wMouth, uNeck);
+      const m1 = toXY(ref.side, ref.feat.pos + ref.dir * wMouth, 0);
+      return ensureWinding([m0, m1, n1, b1, b0, n0], true);
+    };
+
+    const buildBossPedestalLoop = (
+      ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }
+    ): Point2D[] => {
+      const { wMouth, bossHalfW, bossDepthU } = pocketHalfProfile(ref.feat, 0);
+      return [
+        toXY(ref.side, ref.feat.pos - ref.dir * bossHalfW, 0),
+        toXY(ref.side, ref.feat.pos - ref.dir * wMouth, 0),
+        toXY(ref.side, ref.feat.pos + ref.dir * wMouth, 0),
+        toXY(ref.side, ref.feat.pos + ref.dir * bossHalfW, 0),
+        toXY(ref.side, ref.feat.pos + ref.dir * bossHalfW, bossDepthU),
+        toXY(ref.side, ref.feat.pos - ref.dir * bossHalfW, bossDepthU),
+      ];
+    };
+
+    const buildBossULoop = (
+      ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature },
+      dz: number
+    ): Point2D[] => {
+      const { wMouth, wEnd, uNeck, uEnd, bossHalfW, bossDepthU } = pocketHalfProfile(ref.feat, dz);
+      return [
+        toXY(ref.side, ref.feat.pos - ref.dir * bossHalfW, 0),
+        toXY(ref.side, ref.feat.pos - ref.dir * wMouth, 0),
+        toXY(ref.side, ref.feat.pos - ref.dir * wMouth, uNeck),
+        toXY(ref.side, ref.feat.pos - ref.dir * wEnd, uEnd),
+        toXY(ref.side, ref.feat.pos + ref.dir * wEnd, uEnd),
+        toXY(ref.side, ref.feat.pos + ref.dir * wMouth, uNeck),
+        toXY(ref.side, ref.feat.pos + ref.dir * wMouth, 0),
+        toXY(ref.side, ref.feat.pos + ref.dir * bossHalfW, 0),
+        toXY(ref.side, ref.feat.pos + ref.dir * bossHalfW, bossDepthU),
+        toXY(ref.side, ref.feat.pos - ref.dir * bossHalfW, bossDepthU),
+      ];
     };
 
     const emitCap = (loop: Point2D[], z: number, faceUp: boolean) => {
@@ -897,32 +1727,82 @@ class MeshAccumulator {
       }
     };
 
-    if (pocketFloorZ > slabBottomZ + 1e-6) {
-      const lowerLoop = buildLoop(false, slabBottomZ, false);
-      const upperFloor = buildLoop(true, pocketFloorZ, true);
-      const upperMid = buildLoop(true, zMid, false);
-      const upperTop = buildLoop(true, totalZ, false);
-
-      emitCap(lowerLoop, slabBottomZ, false);
-      emitBand(lowerLoop, slabBottomZ, lowerLoop, pocketFloorZ);
-      for (const floorLoop of pocketFloors) {
-        emitCap(floorLoop, pocketFloorZ, true);
+    const rawSlabZs = [slabBottomZ, slabTopZ, vRegBotZ, vRegMidZ];
+    if (enableShiplap) {
+      rawSlabZs.push(zMaleStart, zMaleEnd, zFemaleStart, zFemaleEnd);
+    }
+    if (pocketFloorZ > slabBottomZ + 1e-5 && pocketFloorZ < slabTopZ - 1e-5) {
+      rawSlabZs.push(pocketFloorZ);
+    }
+    rawSlabZs.sort((a, b) => a - b);
+    const slabZs: number[] = [];
+    for (const z of rawSlabZs) {
+      if (z < slabBottomZ - 1e-5 || z > slabTopZ + 1e-5) continue;
+      const cz = Math.max(slabBottomZ, Math.min(slabTopZ, z));
+      if (slabZs.length === 0 || cz - slabZs[slabZs.length - 1] > 1e-4) {
+        slabZs.push(cz);
       }
-      emitBand(upperFloor, pocketFloorZ, upperMid, zMid);
-      emitBand(upperMid, zMid, upperTop, totalZ);
-      emitCap(upperTop, totalZ, true);
-    } else {
-      const upperFloor = buildLoop(true, pocketFloorZ, false);
-      const upperMid = buildLoop(true, zMid, false);
-      const upperTop = buildLoop(true, totalZ, false);
-
-      emitCap(upperFloor, pocketFloorZ, false);
-      emitBand(upperFloor, pocketFloorZ, upperMid, zMid);
-      emitBand(upperMid, zMid, upperTop, totalZ);
-      emitCap(upperTop, totalZ, true);
     }
 
-    return totalPockets;
+    const emitSlabBands = (zMin: number, zMax: number, includePockets: boolean) => {
+      const segZs = slabZs.filter((z) => z >= zMin - 1e-5 && z <= zMax + 1e-5);
+      for (let i = 0; i < segZs.length - 1; i++) {
+        const za = segZs[i];
+        const zb = segZs[i + 1];
+        if (zb - za <= 1e-5) continue;
+        emitBand(buildLoop(includePockets, za), za, buildLoop(includePockets, zb), zb);
+      }
+    };
+
+    const floorInSlab = pocketFloorZ > slabBottomZ + 1e-5 && pocketFloorZ < slabTopZ - 1e-5;
+
+    if (!hasBoss) {
+      if (pocketFloorZ > slabBottomZ + 1e-5) {
+        emitCap(buildLoop(false, slabBottomZ), slabBottomZ, false);
+        emitSlabBands(slabBottomZ, pocketFloorZ, false);
+        for (const ref of pocketRefs) {
+          emitCap(buildPocketFloorLoop(ref), pocketFloorZ, true);
+        }
+        emitSlabBands(pocketFloorZ, slabTopZ, true);
+        emitCap(buildLoop(true, slabTopZ), slabTopZ, true);
+      } else {
+        emitCap(buildLoop(true, pocketFloorZ), pocketFloorZ, false);
+        emitSlabBands(pocketFloorZ, slabTopZ, true);
+        emitCap(buildLoop(true, slabTopZ), slabTopZ, true);
+      }
+    } else if (floorInSlab) {
+      emitCap(buildLoop(false, slabBottomZ), slabBottomZ, false);
+      emitSlabBands(slabBottomZ, pocketFloorZ, false);
+      for (const ref of pocketRefs) {
+        emitCap(buildPocketFloorLoop(ref), pocketFloorZ, true);
+      }
+      emitSlabBands(pocketFloorZ, slabTopZ, true);
+      emitCap(buildSlabTopCapLoop(slabTopZ), slabTopZ, true);
+      const dzAtSlabTop = slabTopZ - pocketFloorZ;
+      for (const ref of pocketRefs) {
+        const loopLow = buildBossULoop(ref, dzAtSlabTop);
+        const loopHigh = buildBossULoop(ref, pocketDepthMm);
+        emitBand(loopLow, slabTopZ, loopHigh, effectiveBossTopZ);
+        emitCap(loopHigh, effectiveBossTopZ, true);
+      }
+    } else {
+      emitCap(buildLoop(false, slabBottomZ), slabBottomZ, false);
+      emitSlabBands(slabBottomZ, slabTopZ, false);
+      emitCap(buildSlabTopCapLoop(slabTopZ), slabTopZ, true);
+      for (const ref of pocketRefs) {
+        if (pocketFloorZ > slabTopZ + 1e-5) {
+          const pedLoop = buildBossPedestalLoop(ref);
+          emitBand(pedLoop, slabTopZ, pedLoop, pocketFloorZ);
+        }
+        emitCap(buildPocketFloorLoop(ref), pocketFloorZ, true);
+        const loopLow = buildBossULoop(ref, 0);
+        const loopHigh = buildBossULoop(ref, pocketDepthMm);
+        emitBand(loopLow, pocketFloorZ, loopHigh, effectiveBossTopZ);
+        emitCap(loopHigh, effectiveBossTopZ, true);
+      }
+    }
+
+    return pocketRefs.length;
   }
 
   public toMeshData(): MeshData {
@@ -1080,8 +1960,18 @@ export interface BuildPanelPartsOptions {
   connectorStyle?: ConnectorStyle;
   connectorClearanceMm?: number;
   connectorDrawMm?: number;
+  connectorPocketDepthMm?: number;
+  connectorProudMm?: number;
   connectorElephantFootMm?: number;
   connectorPocketToleranceOffsetMm?: number;
+  seamContentAware?: boolean;
+  seamSearchWindowMm?: number;
+  seamRowCuts?: number[];
+  seamColCuts?: number[];
+  seamShiplap?: boolean;
+  seamDarkEdgeEnabled?: boolean;
+  seamDarkEdgeWidthMm?: number;
+  seamDarkEdgeThreshold?: number;
   edgeNotches?: {
     side: 'top' | 'bot';
     count: number;
@@ -1105,6 +1995,11 @@ export function buildPanelMultiMaterialParts(
   sectionWidthMm: number;
   sectionHeightMm: number;
   pocketCount: number;
+  pocketDepthMm: number;
+  pocketFloorZMm: number;
+  slabTopZMm: number;
+  bossTopZMm: number;
+  bossExtraHeightMm: number;
 } {
   const segCols = Math.max(1, options.segCols ?? 1);
   const segRows = Math.max(1, options.segRows ?? options.sectionCount ?? 1);
@@ -1120,10 +2015,34 @@ export function buildPanelMultiMaterialParts(
   const totalCellsX = Math.max(1, processed.cols - 1);
   const totalCellsY = Math.max(1, processed.rows - 1);
 
-  const cStart = Math.floor((segCol * totalCellsX) / segCols);
-  const cEnd = Math.floor(((segCol + 1) * totalCellsX) / segCols);
-  const rStart = Math.floor((segRow * totalCellsY) / segRows);
-  const rEnd = Math.floor(((segRow + 1) * totalCellsY) / segRows);
+  let rowCuts: number[];
+  let colCuts: number[];
+  if (
+    options.seamRowCuts &&
+    options.seamRowCuts.length === segRows + 1 &&
+    options.seamColCuts &&
+    options.seamColCuts.length === segCols + 1
+  ) {
+    rowCuts = options.seamRowCuts;
+    colCuts = options.seamColCuts;
+  } else if (options.seamContentAware && (segRows > 1 || segCols > 1)) {
+    const seamPlan = computeContentAwareSeamCuts(processed, { segCols, segRows }, {
+      enabled: true,
+      searchWindowMm: options.seamSearchWindowMm ?? DEFAULT_SEAM_SEARCH_WINDOW_MM,
+      maxStep: getTotalDetailLayers(filament),
+      orientation: filament.orientation,
+    });
+    rowCuts = seamPlan.rowCuts;
+    colCuts = seamPlan.colCuts;
+  } else {
+    rowCuts = Array.from({ length: segRows + 1 }, (_, i) => Math.floor((i * totalCellsY) / segRows));
+    colCuts = Array.from({ length: segCols + 1 }, (_, j) => Math.floor((j * totalCellsX) / segCols));
+  }
+
+  const cStart = colCuts[segCol];
+  const cEnd = colCuts[segCol + 1];
+  const rStart = rowCuts[segRow];
+  const rEnd = rowCuts[segRow + 1];
 
   const sCols = Math.max(2, cEnd - cStart + 1);
   const sRows = Math.max(2, rEnd - rStart + 1);
@@ -1144,12 +2063,31 @@ export function buildPanelMultiMaterialParts(
   const hasRightSeam = segCols > 1 && segCol < segCols - 1;
   const hasAnySeam = hasTopSeam || hasBottomSeam || hasLeftSeam || hasRightSeam;
 
+  const hasFgBg = Boolean(
+    processed.fgGrid &&
+      processed.bgGrid &&
+      processed.fgGrid.length === processed.cols * processed.rows &&
+      processed.bgGrid.length === processed.cols * processed.rows
+  );
+  const hasLegacyDual = Boolean(
+    filament.useGrayFilament &&
+      processed.backingGrid &&
+      processed.backingGrid.length === processed.cols * processed.rows
+  );
+  const isThreeColor = isFaceDown && (hasFgBg || hasLegacyDual);
+
   const hasSeamFeatures = isFaceDown && connectorStyle === 'back-keys' && hasAnySeam;
-  const pocketDepthLayers = hasSeamFeatures ? getConnectorPocketDepthLayers(filament) : 0;
-  const pocketDepthMm = pocketDepthLayers > 0
-    ? Math.min(Math.max(0.2, baseZ - schedule.backingLayerHeightMm), pocketDepthLayers * schedule.backingLayerHeightMm)
-    : 0;
+  const geom = resolveConnectorGeometry(filament, {
+    connectorPocketDepthMm: options.connectorPocketDepthMm,
+    connectorProudMm: options.connectorProudMm,
+    isThreeColor,
+  });
+  const pocketDepthMm = hasSeamFeatures ? geom.pocketDepthMm : 0;
   const drawMm = Math.max(0, options.connectorDrawMm ?? DEFAULT_CONNECTOR_DRAW_MM);
+  const enableShiplap = options.seamShiplap ?? true;
+  const darkEdgeEnabled = isFaceDown && hasAnySeam && Boolean(options.seamDarkEdgeEnabled);
+  const darkEdgeWidthMm = Math.max(0, options.seamDarkEdgeWidthMm ?? DEFAULT_SEAM_DARK_EDGE_WIDTH_MM);
+  const darkEdgeThreshold = Math.max(0, Math.min(1, options.seamDarkEdgeThreshold ?? DEFAULT_SEAM_DARK_EDGE_THRESHOLD));
   const efMm = hasSeamFeatures
     ? Math.max(0, Math.min(0.4, options.connectorElephantFootMm ?? DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM))
     : 0;
@@ -1175,45 +2113,48 @@ export function buildPanelMultiMaterialParts(
     { x: 0, y: sectionHeightMm },
   ];
 
-  const hasFgBg = Boolean(
-    processed.fgGrid &&
-      processed.bgGrid &&
-      processed.fgGrid.length === processed.cols * processed.rows &&
-      processed.bgGrid.length === processed.cols * processed.rows
-  );
-  const hasLegacyDual = Boolean(
-    filament.useGrayFilament &&
-      processed.backingGrid &&
-      processed.backingGrid.length === processed.cols * processed.rows
-  );
-  if (isFaceDown && (hasFgBg || hasLegacyDual)) {
+  if (isThreeColor) {
     const backingLayers = Math.max(2, filament.baseLayers);
     const totalLayers = totalDetail + backingLayers;
-    const grayBufferLayers = Math.min(2, Math.max(1, backingLayers - pocketDepthLayers - 1));
-    const bufferTopLayer = Math.min(totalLayers - 1, totalDetail + grayBufferLayers);
+    const bufferTopLayer = Math.min(totalLayers - 1, totalDetail + geom.grayBufferLayers);
     const bufferTopZ = schedule.allZLevels[bufferTopLayer] ?? detailZ;
 
     const vCols = Math.max(1, sCols - 1);
     const vRows = Math.max(1, sRows - 1);
     const cellCount = vCols * vRows;
+    const cellW = sectionWidthMm / vCols;
+    const cellH = sectionHeightMm / vRows;
 
     const loByColor = [new Uint8Array(cellCount), new Uint8Array(cellCount), new Uint8Array(cellCount)];
     const hiByColor = [new Uint8Array(cellCount), new Uint8Array(cellCount), new Uint8Array(cellCount)];
 
     for (let r = 0; r < vRows; r++) {
       const srcR = Math.max(0, Math.min(processed.rows - 1, rStart + r));
+      const yTopDist = hasTopSeam ? (r + 0.5) * cellH : Infinity;
+      const yBotDist = hasBottomSeam ? (vRows - 1 - r + 0.5) * cellH : Infinity;
+      const yDist = Math.min(yTopDist, yBotDist);
       for (let c = 0; c < vCols; c++) {
         const localC = cStart + c;
         const srcC = Math.max(0, Math.min(processed.cols - 1, processed.cols - 1 - localC));
         const srcIdx = srcR * processed.cols + srcC;
         const idx = r * vCols + c;
-        const w = Math.max(0, Math.min(totalDetail, Math.round(processed.layerGrid[srcIdx] ?? 0)));
+        let w = Math.max(0, Math.min(totalDetail, Math.round(processed.layerGrid[srcIdx] ?? 0)));
         const fgCode = hasFgBg ? (processed.fgGrid![srcIdx] ?? 2) : 2;
-        const bgCode = hasFgBg
+        let bgCode = hasFgBg
           ? (processed.bgGrid![srcIdx] ?? 0)
           : processed.backingGrid![srcIdx] === 1
             ? 1
             : 0;
+
+        if (darkEdgeEnabled && darkEdgeWidthMm > 0) {
+          const xLeftDist = hasLeftSeam ? (c + 0.5) * cellW : Infinity;
+          const xRightDist = hasRightSeam ? (vCols - 1 - c + 0.5) * cellW : Infinity;
+          const dist = Math.min(yDist, xLeftDist, xRightDist);
+          if (dist <= darkEdgeWidthMm + 1e-6 && w / Math.max(1, totalDetail) <= darkEdgeThreshold + 1e-6) {
+            w = 0;
+            bgCode = 0;
+          }
+        }
 
         if (fgCode === bgCode || w === 0) {
           loByColor[bgCode][idx] = 0;
@@ -1234,13 +2175,13 @@ export function buildPanelMultiMaterialParts(
     const upperBlackAcc = new MeshAccumulator();
     let pocketCount = 0;
     if (hasSeamFeatures && pocketDepthMm > 0) {
-      const pocketFloorZ = Math.max(bufferTopZ, totalZ - pocketDepthMm);
       pocketCount = upperBlackAcc.emitBackedSlabWithSeams(
         sectionWidthMm,
         sectionHeightMm,
         bufferTopZ,
-        pocketFloorZ,
+        geom.pocketFloorZMm,
         totalZ,
+        geom.bossTopZMm,
         {
           hasTop: hasTopSeam,
           hasBot: hasBottomSeam,
@@ -1248,6 +2189,7 @@ export function buildPanelMultiMaterialParts(
           hasRight: hasRightSeam,
           drawMm,
           pocketToleranceOffsetMm: pocketTolOffsetMm,
+          enableShiplap,
           edgeNotches: options.edgeNotches,
         }
       );
@@ -1273,10 +2215,19 @@ export function buildPanelMultiMaterialParts(
     if (grayMesh.triangles.length > 0) {
       parts.push({ name: 'Gray', mesh: grayMesh, extruder: 3, colorHex: FILAMENT_COLORS.gray });
     }
-    return { parts, sectionWidthMm, sectionHeightMm, pocketCount };
+    return {
+      parts,
+      sectionWidthMm,
+      sectionHeightMm,
+      pocketCount,
+      pocketDepthMm: hasSeamFeatures ? geom.pocketDepthMm : 0,
+      pocketFloorZMm: hasSeamFeatures ? geom.pocketFloorZMm : totalZ,
+      slabTopZMm: totalZ,
+      bossTopZMm: hasSeamFeatures ? geom.bossTopZMm : totalZ,
+      bossExtraHeightMm: hasSeamFeatures ? geom.bossExtraHeightMm : 0,
+    };
   }
 
-  // Slice segment field (mirroring X in face-down mode so flipping face-up restores correct art)
   const segField = new Float32Array(sCols * sRows);
   for (let sr = 0; sr < sRows; sr++) {
     const srcR = Math.max(0, Math.min(processed.rows - 1, rStart + sr));
@@ -1289,6 +2240,20 @@ export function buildPanelMultiMaterialParts(
     }
   }
 
+  if (darkEdgeEnabled && darkEdgeWidthMm > 0) {
+    applySeamDarkEdgeToField(
+      segField,
+      sCols,
+      sRows,
+      sectionWidthMm,
+      sectionHeightMm,
+      totalDetail,
+      seamFlags,
+      darkEdgeWidthMm,
+      darkEdgeThreshold
+    );
+  }
+
   const smoothIterations = filament.curveSmoothing ?? 2;
   const simplifyToleranceMm = 0.08;
 
@@ -1296,7 +2261,6 @@ export function buildPanelMultiMaterialParts(
   const whiteAcc = new MeshAccumulator();
 
   if (isFaceDown) {
-    // Trace each grayscale bleed layer k = 1 .. totalDetail into smoothed vector polygons
     for (let k = 1; k <= totalDetail; k++) {
       const z0 = schedule.detailZBoundaries[k - 1];
       const z1 = schedule.detailZBoundaries[k];
@@ -1341,13 +2305,13 @@ export function buildPanelMultiMaterialParts(
 
     let pocketCount = 0;
     if (hasSeamFeatures && pocketDepthMm > 0) {
-      const pocketFloorZ = Math.max(detailZ, totalZ - pocketDepthMm);
       pocketCount = blackAcc.emitBackedSlabWithSeams(
         sectionWidthMm,
         sectionHeightMm,
         detailZ,
-        pocketFloorZ,
+        geom.pocketFloorZMm,
         totalZ,
+        geom.bossTopZMm,
         {
           hasTop: hasTopSeam,
           hasBot: hasBottomSeam,
@@ -1355,6 +2319,7 @@ export function buildPanelMultiMaterialParts(
           hasRight: hasRightSeam,
           drawMm,
           pocketToleranceOffsetMm: pocketTolOffsetMm,
+          enableShiplap,
           edgeNotches: options.edgeNotches,
         }
       );
@@ -1372,7 +2337,17 @@ export function buildPanelMultiMaterialParts(
       parts.push({ name: 'White', mesh: whiteMesh, extruder: 2, colorHex: FILAMENT_COLORS.white });
     }
 
-    return { parts, sectionWidthMm, sectionHeightMm, pocketCount };
+    return {
+      parts,
+      sectionWidthMm,
+      sectionHeightMm,
+      pocketCount,
+      pocketDepthMm: hasSeamFeatures ? geom.pocketDepthMm : 0,
+      pocketFloorZMm: hasSeamFeatures ? geom.pocketFloorZMm : totalZ,
+      slabTopZMm: totalZ,
+      bossTopZMm: hasSeamFeatures ? geom.bossTopZMm : totalZ,
+      bossExtraHeightMm: hasSeamFeatures ? geom.bossExtraHeightMm : 0,
+    };
   } else {
     blackAcc.emitPolyWithHoles({ outer: panelRect, holes: [] }, 0, baseZ);
     for (let k = 1; k <= totalDetail; k++) {
@@ -1403,7 +2378,17 @@ export function buildPanelMultiMaterialParts(
     parts.push({ name: 'White', mesh: whiteMesh, extruder: 2, colorHex: FILAMENT_COLORS.white });
   }
 
-  return { parts, sectionWidthMm, sectionHeightMm, pocketCount: 0 };
+  return {
+    parts,
+    sectionWidthMm,
+    sectionHeightMm,
+    pocketCount: 0,
+    pocketDepthMm: 0,
+    pocketFloorZMm: totalZ,
+    slabTopZMm: totalZ,
+    bossTopZMm: totalZ,
+    bossExtraHeightMm: 0,
+  };
 }
 
 export function buildConnectorKeyMesh(
@@ -1412,7 +2397,10 @@ export function buildConnectorKeyMesh(
   options: ConnectorKeyOptions = {}
 ): MeshData {
   const keyTotalH = Math.max(0.4, thicknessMm);
-  const pocketDepth = Math.max(0.1, options.pocketDepthMm ?? Math.min(keyTotalH, 1.0));
+  const pocketDepth = Math.max(
+    0.1,
+    options.pocketDepthMm ?? Math.min(keyTotalH, DEFAULT_CONNECTOR_POCKET_DEPTH_MM)
+  );
   const c = Math.max(0, Math.min(0.6, clearanceMm));
   const tolOffset = options.toleranceOffsetMm ?? 0;
   const preload =
@@ -2122,7 +3110,10 @@ ${configObjects.join('\n')}${plateXmlChunks.length > 0 ? '\n' + plateXmlChunks.j
 
   // Embed native Bambu Studio Height Range Modifiers when variableLayerHeights is enabled
   if (metadata.variableLayerHeights && panelRangeObjectIds.length > 0) {
-    const schedule = getLayerHeightSchedule(metadata);
+    const schedule = getLayerHeightSchedule({
+      ...metadata,
+      baseLayers: metadata.baseLayers + (metadata.bossExtraLayers ?? 0),
+    });
     if (schedule.heightRanges.length > 0) {
       const objBlocks = panelRangeObjectIds.map((seqId) => {
         const rangeBlocks = schedule.heightRanges.map(
@@ -2196,28 +3187,25 @@ export async function buildMultiPlateProjectBatch(
   }));
 
   let plateCount = segmentGroups.length;
+  let bossExtraLayers = 0;
 
   if (totalKeys > 0 && filament.orientation === 'face-down' && layout.connectorStyle === 'back-keys') {
     plateCount += 1;
-    const pocketLayers = getConnectorPocketDepthLayers(filament);
-    const schedule = getLayerHeightSchedule(filament);
-    const pocketDepthMm = Math.min(
-      Math.max(0.2, schedule.backingZMm - schedule.backingLayerHeightMm),
-      pocketLayers * schedule.backingLayerHeightMm
-    );
-    const keyThicknessMm =
-      layout.connectorRibHeightMm !== undefined
-        ? Math.max(pocketDepthMm, layout.connectorRibHeightMm)
-        : Math.max(0.4, pocketDepthMm);
-    const keyMesh = buildConnectorKeyMesh(keyThicknessMm, layout.connectorClearanceMm, {
-      pocketDepthMm,
+    const geom = resolveConnectorGeometry(filament, {
+      connectorPocketDepthMm: layout.connectorPocketDepthMm,
+      connectorProudMm: layout.connectorProudMm,
+      isThreeColor: paletteUsesGray(filament),
+    });
+    bossExtraLayers = geom.bossExtraLayers;
+    const keyMesh = buildConnectorKeyMesh(geom.keyTotalHeightMm, layout.connectorClearanceMm, {
+      pocketDepthMm: geom.pocketDepthMm,
       drawMm: layout.connectorDrawMm ?? DEFAULT_CONNECTOR_DRAW_MM,
     });
     const cols = Math.min(10, Math.max(1, Math.ceil(Math.sqrt(totalKeys))));
     const rows = Math.ceil(totalKeys / cols);
-    const stepX = 16;
+    const stepX = 18;
     const stepY = 27;
-    const gridW = (cols - 1) * stepX + 12;
+    const gridW = (cols - 1) * stepX + 14;
     const gridH = (rows - 1) * stepY + 23;
 
     const offsets: Array<{ dx: number; dy: number }> = [];
@@ -2225,7 +3213,7 @@ export async function buildMultiPlateProjectBatch(
       const col = i % cols;
       const row = Math.floor(i / cols);
       offsets.push({
-        dx: -gridW / 2 + 6 + col * stepX,
+        dx: -gridW / 2 + 7 + col * stepX,
         dy: -gridH / 2 + 11.5 + row * stepY,
       });
     }
@@ -2256,6 +3244,7 @@ export async function buildMultiPlateProjectBatch(
         earlyLayerHeightMm: filament.earlyLayerHeightMm,
         backingLayerHeightMm: filament.backingLayerHeightMm,
         baseLayers: filament.baseLayers,
+        bossExtraLayers,
         whiteLayers: filament.whiteLayers,
         useGrayFilament: paletteUsesGray(filament),
         grayLayers: filament.grayLayers,
@@ -2271,7 +3260,6 @@ export async function buildMultiPlateProjectBatch(
     };
   }
 
-  // Split cleanly into <= 36-plate Bambu Studio project files
   const zip = new JSZip();
   const chunkCount = Math.ceil(allGroups.length / BAMBU_MAX_PLATES);
 
@@ -2293,6 +3281,7 @@ export async function buildMultiPlateProjectBatch(
         earlyLayerHeightMm: filament.earlyLayerHeightMm,
         backingLayerHeightMm: filament.backingLayerHeightMm,
         baseLayers: filament.baseLayers,
+        bossExtraLayers,
         whiteLayers: filament.whiteLayers,
         useGrayFilament: paletteUsesGray(filament),
         grayLayers: filament.grayLayers,
@@ -2365,28 +3354,25 @@ export async function buildMultiPlateProject3mf(
   }));
 
   let plateCount = segmentGroups.length;
+  let bossExtraLayers = 0;
 
   if (totalKeys > 0 && filament.orientation === 'face-down' && layout.connectorStyle === 'back-keys') {
     plateCount += 1;
-    const pocketLayers = getConnectorPocketDepthLayers(filament);
-    const schedule = getLayerHeightSchedule(filament);
-    const pocketDepthMm = Math.min(
-      Math.max(0.2, schedule.backingZMm - schedule.backingLayerHeightMm),
-      pocketLayers * schedule.backingLayerHeightMm
-    );
-    const keyThicknessMm =
-      layout.connectorRibHeightMm !== undefined
-        ? Math.max(pocketDepthMm, layout.connectorRibHeightMm)
-        : Math.max(0.4, pocketDepthMm);
-    const keyMesh = buildConnectorKeyMesh(keyThicknessMm, layout.connectorClearanceMm, {
-      pocketDepthMm,
+    const geom = resolveConnectorGeometry(filament, {
+      connectorPocketDepthMm: layout.connectorPocketDepthMm,
+      connectorProudMm: layout.connectorProudMm,
+      isThreeColor: paletteUsesGray(filament),
+    });
+    bossExtraLayers = geom.bossExtraLayers;
+    const keyMesh = buildConnectorKeyMesh(geom.keyTotalHeightMm, layout.connectorClearanceMm, {
+      pocketDepthMm: geom.pocketDepthMm,
       drawMm: layout.connectorDrawMm ?? DEFAULT_CONNECTOR_DRAW_MM,
     });
     const cols = Math.min(10, Math.max(1, Math.ceil(Math.sqrt(totalKeys))));
     const rows = Math.ceil(totalKeys / cols);
-    const stepX = 16;
+    const stepX = 18;
     const stepY = 27;
-    const gridW = (cols - 1) * stepX + 12;
+    const gridW = (cols - 1) * stepX + 14;
     const gridH = (rows - 1) * stepY + 23;
 
     const offsets: Array<{ dx: number; dy: number }> = [];
@@ -2394,7 +3380,7 @@ export async function buildMultiPlateProject3mf(
       const col = i % cols;
       const row = Math.floor(i / cols);
       offsets.push({
-        dx: -gridW / 2 + 6 + col * stepX,
+        dx: -gridW / 2 + 7 + col * stepX,
         dy: -gridH / 2 + 11.5 + row * stepY,
       });
     }
@@ -2424,6 +3410,7 @@ export async function buildMultiPlateProject3mf(
       earlyLayerHeightMm: filament.earlyLayerHeightMm,
       backingLayerHeightMm: filament.backingLayerHeightMm,
       baseLayers: filament.baseLayers,
+      bossExtraLayers,
       whiteLayers: filament.whiteLayers,
       useGrayFilament: paletteUsesGray(filament),
       grayLayers: filament.grayLayers,
@@ -2547,6 +3534,11 @@ export async function generateAllPanelsZip(
   totalKeys: number
 ): Promise<Blob> {
   const zip = new JSZip();
+  const geomForZip = resolveConnectorGeometry(filament, {
+    connectorPocketDepthMm: layout.connectorPocketDepthMm,
+    connectorProudMm: layout.connectorProudMm,
+    isThreeColor: paletteUsesGray(filament),
+  });
   const metadata: PrintMetadata = {
     title: 'PanelForge Panel',
     orientation: filament.orientation,
@@ -2556,6 +3548,10 @@ export async function generateAllPanelsZip(
     earlyLayerHeightMm: filament.earlyLayerHeightMm,
     backingLayerHeightMm: filament.backingLayerHeightMm,
     baseLayers: filament.baseLayers,
+    bossExtraLayers:
+      totalKeys > 0 && filament.orientation === 'face-down' && layout.connectorStyle === 'back-keys'
+        ? geomForZip.bossExtraLayers
+        : 0,
     whiteLayers: filament.whiteLayers,
     useGrayFilament: paletteUsesGray(filament),
     grayLayers: filament.grayLayers,
@@ -2571,18 +3567,8 @@ export async function generateAllPanelsZip(
   }
 
   if (totalKeys > 0 && filament.orientation === 'face-down' && layout.connectorStyle === 'back-keys') {
-    const pocketLayers = getConnectorPocketDepthLayers(filament);
-    const schedule = getLayerHeightSchedule(filament);
-    const pocketDepthMm = Math.min(
-      Math.max(0.2, schedule.backingZMm - schedule.backingLayerHeightMm),
-      pocketLayers * schedule.backingLayerHeightMm
-    );
-    const keyThicknessMm =
-      layout.connectorRibHeightMm !== undefined
-        ? Math.max(pocketDepthMm, layout.connectorRibHeightMm)
-        : Math.max(0.4, pocketDepthMm);
-    const keyMesh = buildConnectorKeyMesh(keyThicknessMm, layout.connectorClearanceMm, {
-      pocketDepthMm,
+    const keyMesh = buildConnectorKeyMesh(geomForZip.keyTotalHeightMm, layout.connectorClearanceMm, {
+      pocketDepthMm: geomForZip.pocketDepthMm,
       drawMm: layout.connectorDrawMm ?? DEFAULT_CONNECTOR_DRAW_MM,
     });
     const keyGroups: ExportObjectGroup[] = [];
@@ -2593,7 +3579,7 @@ export async function generateAllPanelsZip(
       const row = Math.floor(i / cols);
       keyGroups.push({
         name: `connector_key_${i + 1}`,
-        offsetX: col * 16,
+        offsetX: col * 18,
         offsetY: row * 27,
         skipLayerRanges: true,
         parts: [{ name: `key_${i + 1}`, mesh: keyMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
@@ -2812,6 +3798,10 @@ export function buildConnectorCouponVariantMeshes(
   keyMesh: MeshData;
   pocketDepthMm: number;
   totalZMm: number;
+  slabTopZMm: number;
+  bossExtraHeightMm: number;
+  minBlackFloorMm: number;
+  keyTotalHeightMm: number;
 } {
   const sideW = 60;
   const sideH = 40;
@@ -2822,18 +3812,14 @@ export function buildConnectorCouponVariantMeshes(
     useGrayFilament: false,
     curveSmoothing: 0,
   };
-  const schedule = getLayerHeightSchedule(couponFilament);
-  const pocketLayers = getConnectorPocketDepthLayers(couponFilament);
-  const pocketDepthMm = Math.min(
-    Math.max(0.2, schedule.backingZMm - schedule.backingLayerHeightMm),
-    pocketLayers * schedule.backingLayerHeightMm
-  );
-  const ribHeightMm = Math.max(
-    pocketDepthMm,
-    layout.connectorRibHeightMm ?? DEFAULT_CONNECTOR_RIB_HEIGHT_MM
-  );
+  const geom = resolveConnectorGeometry(couponFilament, {
+    connectorPocketDepthMm: layout.connectorPocketDepthMm,
+    connectorProudMm: layout.connectorProudMm,
+    isThreeColor: false,
+  });
   const drawMm = layout.connectorDrawMm ?? DEFAULT_CONNECTOR_DRAW_MM;
   const efMm = layout.connectorElephantFootMm ?? DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM;
+  const enableShiplap = layout.seamShiplap ?? true;
   const fixture = makeCouponProcessedPanel(sideW, panelHeightTotal, couponFilament);
 
   const builtA = buildPanelMultiMaterialParts(fixture, couponFilament, {
@@ -2844,8 +3830,11 @@ export function buildConnectorCouponVariantMeshes(
     connectorStyle: 'back-keys',
     connectorClearanceMm: layout.connectorClearanceMm,
     connectorDrawMm: drawMm,
+    connectorPocketDepthMm: geom.pocketDepthMm,
+    connectorProudMm: geom.proudMm,
     connectorElephantFootMm: efMm,
     connectorPocketToleranceOffsetMm: -variant.toleranceErrorMm,
+    seamShiplap: enableShiplap,
     edgeNotches: { side: 'top', count: variant.notchCount },
   });
 
@@ -2857,16 +3846,19 @@ export function buildConnectorCouponVariantMeshes(
     connectorStyle: 'back-keys',
     connectorClearanceMm: layout.connectorClearanceMm,
     connectorDrawMm: drawMm,
+    connectorPocketDepthMm: geom.pocketDepthMm,
+    connectorProudMm: geom.proudMm,
     connectorElephantFootMm: efMm,
     connectorPocketToleranceOffsetMm: -variant.toleranceErrorMm,
+    seamShiplap: enableShiplap,
     edgeNotches: { side: 'bot', count: variant.notchCount },
   });
 
   const labelHeightMm = 0.4;
   const labelTextA = `${variant.label} A`;
   const labelTextB = `${variant.label} B`;
-  const textMeshA = buildEmbossedTextMesh(labelTextA, 16, 22, schedule.totalZMm, labelHeightMm, 5.2, 0.9);
-  const textMeshB = buildEmbossedTextMesh(labelTextB, 16, 12, schedule.totalZMm, labelHeightMm, 5.2, 0.9);
+  const textMeshA = buildEmbossedTextMesh(labelTextA, 16, 22, geom.slabTopZMm, labelHeightMm, 5.2, 0.9);
+  const textMeshB = buildEmbossedTextMesh(labelTextB, 16, 12, geom.slabTopZMm, labelHeightMm, 5.2, 0.9);
 
   const attachLabel = (parts: MultiMaterialPart[], labelMesh: MeshData): MultiMaterialPart[] => {
     let attached = false;
@@ -2883,8 +3875,8 @@ export function buildConnectorCouponVariantMeshes(
     return next;
   };
 
-  const keyMesh = buildConnectorKeyMesh(ribHeightMm, layout.connectorClearanceMm, {
-    pocketDepthMm,
+  const keyMesh = buildConnectorKeyMesh(geom.keyTotalHeightMm, layout.connectorClearanceMm, {
+    pocketDepthMm: geom.pocketDepthMm,
     drawMm,
   });
 
@@ -2893,8 +3885,12 @@ export function buildConnectorCouponVariantMeshes(
     sideAParts: attachLabel(builtA.parts, textMeshA),
     sideBParts: attachLabel(builtB.parts, textMeshB),
     keyMesh,
-    pocketDepthMm,
-    totalZMm: schedule.totalZMm,
+    pocketDepthMm: geom.pocketDepthMm,
+    totalZMm: geom.bossTopZMm,
+    slabTopZMm: geom.slabTopZMm,
+    bossExtraHeightMm: geom.bossExtraHeightMm,
+    minBlackFloorMm: geom.minBlackFloorMm,
+    keyTotalHeightMm: geom.keyTotalHeightMm,
   };
 }
 
@@ -2913,6 +3909,14 @@ export async function buildConnectorTestCoupon3mf(
   const singlePlate = plateW >= 220 && plateH >= 220;
   const groups: ExportObjectGroup[] = [];
   const objectNames: string[] = [];
+  const couponGeom = resolveConnectorGeometry(
+    { ...filament, orientation: 'face-down', useGrayFilament: false },
+    {
+      connectorPocketDepthMm: layout.connectorPocketDepthMm,
+      connectorProudMm: layout.connectorProudMm,
+      isThreeColor: false,
+    }
+  );
 
   for (let i = 0; i < COUPON_VARIANTS.length; i++) {
     const variant = COUPON_VARIANTS[i];
@@ -2926,8 +3930,8 @@ export async function buildConnectorTestCoupon3mf(
 
     const sideAX = singlePlate ? -83 : -72;
     const sideBX = singlePlate ? -17 : -6;
-    const key1X = singlePlate ? 55 : 64;
-    const key2X = singlePlate ? 73 : 80;
+    const key1X = singlePlate ? 54 : 58;
+    const key2X = singlePlate ? 74 : 78;
 
     const nameA = `coupon_${variant.id}_A`;
     const nameB = `coupon_${variant.id}_B`;
@@ -2991,6 +3995,7 @@ export async function buildConnectorTestCoupon3mf(
       earlyLayerHeightMm: filament.earlyLayerHeightMm,
       backingLayerHeightMm: filament.backingLayerHeightMm,
       baseLayers: filament.baseLayers,
+      bossExtraLayers: couponGeom.bossExtraLayers,
       whiteLayers: filament.whiteLayers,
       useGrayFilament: false,
       grayLayers: 0,

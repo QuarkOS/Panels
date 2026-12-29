@@ -94,7 +94,12 @@ export function Preview3D({
       group.add(new THREE.Mesh(backGeom, backMat));
 
       if (plan.sectionCount > 1) {
-        const pocketDepth = Math.max(0.5, getConnectorPocketDepthLayers(filament) * lh * exaggeration);
+        const pocketDepth = Math.max(
+          0.5,
+          getConnectorPocketDepthLayers(filament, layout.connectorPocketDepthMm) *
+            (filament.variableLayerHeights ? filament.backingLayerHeightMm : lh) *
+            exaggeration
+        );
         const seamMat = new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.4 });
         const pocketMat = new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.9 });
 

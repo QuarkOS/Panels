@@ -16,7 +16,7 @@ import {
   loadImageFromDataUrl,
   parseProjectConfig,
 } from './lib/projectConfig';
-import { loadCalibrationProfile } from './lib/calibration';
+import { getTotalDetailLayers, loadCalibrationProfile } from './lib/calibration';
 import {
   adjustCropBoxAspect,
   computeDefaultCropBoxes,
@@ -27,6 +27,7 @@ import {
   buildConnectorTestCoupon3mf,
   buildMultiPlateProject3mf,
   buildPanelMultiMaterialParts,
+  computeContentAwareSeamCuts,
   computePanelSections,
   countKeysForSectionPlan,
   downloadBlob,
@@ -123,8 +124,16 @@ export function App() {
     connectorStyle: 'back-keys',
     connectorClearanceMm: 0.1,
     connectorDrawMm: 0.15,
-    connectorRibHeightMm: 3.0,
+    connectorPocketDepthMm: 2.2,
+    connectorProudMm: 0.6,
+    connectorRibHeightMm: 2.8,
     connectorElephantFootMm: 0.15,
+    seamContentAware: true,
+    seamSearchWindowMm: 10,
+    seamShiplap: true,
+    seamDarkEdgeEnabled: true,
+    seamDarkEdgeWidthMm: 0.45,
+    seamDarkEdgeThreshold: 0.35,
     mappingMode: 'wall',
     imageScale: 1.0,
     imagePanX: 0,
@@ -460,6 +469,14 @@ export function App() {
       processed.widthMm,
       layout.sectionsPerPanel
     );
+    const seamCuts = computeContentAwareSeamCuts(processed, plan, {
+      enabled: layout.seamContentAware ?? true,
+      searchWindowMm: layout.seamSearchWindowMm ?? 10,
+      maxStep: getTotalDetailLayers(filament),
+      orientation: filament.orientation,
+      plateWidthMm: layout.plateWidthMm,
+      plateHeightMm: layout.plateHeightMm,
+    });
     const segments: ExportObjectGroup[] = [];
     for (let sr = 0; sr < plan.segRows; sr++) {
       for (let sc = 0; sc < plan.segCols; sc++) {
@@ -471,7 +488,15 @@ export function App() {
           connectorStyle: layout.connectorStyle,
           connectorClearanceMm: layout.connectorClearanceMm,
           connectorDrawMm: layout.connectorDrawMm,
+          connectorPocketDepthMm: layout.connectorPocketDepthMm,
+          connectorProudMm: layout.connectorProudMm,
           connectorElephantFootMm: layout.connectorElephantFootMm,
+          seamRowCuts: seamCuts.rowCuts,
+          seamColCuts: seamCuts.colCuts,
+          seamShiplap: layout.seamShiplap ?? true,
+          seamDarkEdgeEnabled: layout.seamDarkEdgeEnabled ?? true,
+          seamDarkEdgeWidthMm: layout.seamDarkEdgeWidthMm ?? 0.45,
+          seamDarkEdgeThreshold: layout.seamDarkEdgeThreshold ?? 0.35,
         });
         const label =
           plan.segCols > 1
