@@ -160,6 +160,7 @@ export interface PrintMetadata {
   useGrayFilament: boolean;
   grayLayers: number;
   profileName: string;
+  singleColor?: boolean;
   notes?: string;
 }
 

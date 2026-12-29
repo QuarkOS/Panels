@@ -16,10 +16,14 @@ import {
   computeConnectorCompliance,
   computePanelSections,
   CONNECTOR_COUPON_TOLERANCE_SWEEP_MM,
+  CONNECTOR_DOVETAIL_SLOPE,
+  CONNECTOR_MAX_SEATED_INTERFERENCE_MM,
   CONNECTOR_MIN_BLACK_FLOOR_MM,
   CONNECTOR_PLA_FRICTION,
+  CONNECTOR_POCKET_UNDERCUT_MM,
   CONNECTOR_THROAT_HALF_W_MM,
   CONNECTOR_Z_TAPER_SLOPE,
+  DEFAULT_CONNECTOR_BARB_DEPTH_MM,
   DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
   DEFAULT_CONNECTOR_PROUD_MM,
   estimateConnectorFilamentImpact,
@@ -32,6 +36,7 @@ import {
   getRegistrationPositionsAlongSeam,
   meshToBinaryStl,
   resolveConnectorGeometry,
+  resolvePocketUndercutProfile,
   sweepConnectorSeamPerformance,
 } from '../mesh3mf';
 import {
@@ -1591,7 +1596,7 @@ describe('Connectors v2: compliant wedge, draw, V-registration, elephant-foot & 
     expect(span25 - span0).toBeCloseTo(0.25, 3);
   });
 
-  it('maintains positive interference, non-bottoming seating, and safe PLA strain across -0.2 to +0.2 mm', () => {
+  it('maintains positive interference, non-bottoming seating, and safe PLA strain across coupon variants', () => {
     const pocketDepthMm = DEFAULT_CONNECTOR_POCKET_DEPTH_MM;
     const keyTotalHeightMm = pocketDepthMm + DEFAULT_CONNECTOR_PROUD_MM;
     const keyMesh = buildConnectorKeyMesh(keyTotalHeightMm, 0.1, { pocketDepthMm, drawMm: 0.15 });
@@ -1604,31 +1609,33 @@ describe('Connectors v2: compliant wedge, draw, V-registration, elephant-foot & 
         keyPadHalfWAtMouth = Math.max(keyPadHalfWAtMouth, x);
       }
     }
-    expect(keyPadHalfWAtMouth).toBeGreaterThan(6.8);
+    expect(keyPadHalfWAtMouth).toBeGreaterThan(4.4);
 
-    for (const tolErr of CONNECTOR_COUPON_TOLERANCE_SWEEP_MM) {
+    for (const variant of COUPON_VARIANTS) {
       const res = computeConnectorCompliance({
         clearanceMm: 0.1,
         drawMm: 0.15,
         pocketDepthMm,
         keyTotalHeightMm,
-        toleranceErrorMm: tolErr,
+        toleranceErrorMm: variant.toleranceErrorMm,
+        barbDepthMm: variant.barbDepthMm,
+        armThicknessMm: variant.armThicknessMm,
       });
-      expect(res.radialInterferenceAtFullSeatMm).toBeGreaterThan(0);
       expect(res.radialInterferenceAtSeatMm).toBeGreaterThan(0);
+      expect(res.radialInterferenceAtSeatMm).toBeLessThanOrEqual(CONNECTOR_MAX_SEATED_INTERFERENCE_MM);
       expect(res.bottomsOutBeforeContact).toBe(false);
       expect(res.maxBendingStrain).toBeLessThan(0.02);
-      expect(res.estimatedResidualSeamGapMm).toBeLessThanOrEqual(0.05);
+      expect(res.peakSnapBendingStrain).toBeLessThan(0.02);
+      expect(res.geometricSeamGapMm).toBe(0);
 
-      const variant = COUPON_VARIANTS.find((v) => v.toleranceErrorMm === tolErr)!;
       const coupon = buildConnectorCouponVariantMeshes(variant, baseLayout, baseFilament);
       const blackA = coupon.sideAParts.find((p) => p.name === 'Black')!.mesh;
       const pocketPositions = getPocketPositionsAlongSeam(60);
       const px = pocketPositions[0];
       const mouthW = getPocketHalfWidthAtMouth(blackA, coupon.totalZMm, px, 0, 1);
-      expect(mouthW).toBeCloseTo(3.0 - tolErr, 2);
+      expect(mouthW).toBeCloseTo(3.0 - variant.toleranceErrorMm, 2);
       const pocketFloorZ = coupon.totalZMm - coupon.pocketDepthMm;
-      const endU = getMaxPocketEndDistance(blackA, pocketFloorZ, 'bot', 40);
+      const endU = getMaxPocketEndDistance(blackA, pocketFloorZ, 'bot', coupon.sideHeightMm);
       expect(endU).toBeCloseTo(12.0 + 0.15 * 0.5, 2);
       let endW = 0;
       for (let i = 0; i < blackA.vertices.length; i += 3) {
@@ -1806,10 +1813,14 @@ describe('Connectors v2: compliant wedge, draw, V-registration, elephant-foot & 
     }
   });
 
-  it('exports watertight 5-variant tolerance-sweep connector test coupon .3mf with embossed labels', async () => {
+  it('exports watertight single-color 6-variant snap-latch test coupon .3mf with embossed labels', async () => {
     for (const variant of COUPON_VARIANTS) {
       const built = buildConnectorCouponVariantMeshes(variant, baseLayout, baseFilament);
       assertWatertightAndPositiveVolume(built.keyMesh);
+      expect(built.sideAParts.length).toBe(1);
+      expect(built.sideBParts.length).toBe(1);
+      expect(built.sideAParts[0].extruder).toBe(1);
+      expect(built.sideBParts[0].extruder).toBe(1);
       let maxZA = -Infinity;
       for (const p of built.sideAParts) {
         assertWatertightAndPositiveVolume(p.mesh);
@@ -1831,7 +1842,7 @@ describe('Connectors v2: compliant wedge, draw, V-registration, elephant-foot & 
         for (let i = 0; i < p.mesh.vertices.length; i += 3) {
           const y = p.mesh.vertices[i + 1];
           const z = p.mesh.vertices[i + 2];
-          if (y >= 21 && y <= 29 && Math.abs(z - (built.slabTopZMm + 0.4)) < 0.02) {
+          if (y >= 21 && y <= 28 && Math.abs(z - (built.slabTopZMm + 0.4)) < 0.02) {
             hasLabelAboveSlab = true;
           }
         }
@@ -1840,8 +1851,8 @@ describe('Connectors v2: compliant wedge, draw, V-registration, elephant-foot & 
     }
 
     const result = await buildConnectorTestCoupon3mf(baseLayout, baseFilament);
-    expect(result.variants.length).toBe(5);
-    expect(result.objectNames.length).toBe(20);
+    expect(result.variants.length).toBe(6);
+    expect(result.objectNames.length).toBe(24);
     expect(result.plateCount).toBe(1);
 
     const zip = await JSZip.loadAsync(await result.blob.arrayBuffer());
@@ -1849,6 +1860,10 @@ describe('Connectors v2: compliant wedge, draw, V-registration, elephant-foot & 
     expect(zip.file('Metadata/model_settings.config')).not.toBeNull();
     expect(zip.file('Metadata/project_settings.config')).not.toBeNull();
     const ms = await zip.file('Metadata/model_settings.config')!.async('string');
+    const ps = JSON.parse(await zip.file('Metadata/project_settings.config')!.async('string'));
+    expect(ps.filament_colour.length).toBe(1);
+    expect(ms).not.toContain('key="extruder" value="2"');
+    expect(ms).not.toContain('key="extruder" value="3"');
     for (const name of result.objectNames) {
       expect(ms).toContain(`value="${name}"`);
     }
@@ -2088,7 +2103,7 @@ describe('Deep connectors: pocket depth, proud height, black floor, bosses, pull
     expect(Math.max(...cMaxZs)).toBeCloseTo(built.bossTopZMm, 3);
   });
 
-  it('delivers positive clamping, active pull, non-bottoming, and <= 0.05 mm seam gap across tolerance sweep', () => {
+  it('enforces self-locking angles, capped interference, latch retention forces, and honest geometric gap across coupon variants', () => {
     const sweep = sweepConnectorSeamPerformance({
       clearanceMm: 0.1,
       drawMm: 0.15,
@@ -2096,23 +2111,38 @@ describe('Deep connectors: pocket depth, proud height, black floor, bosses, pull
       keyTotalHeightMm: 2.8,
       keysOnSeam: 3,
     });
-    expect(sweep.length).toBe(5);
+    expect(sweep.length).toBe(6);
     const frictionAngleDeg = (Math.atan(CONNECTOR_PLA_FRICTION) * 180) / Math.PI;
     for (const pt of sweep) {
-      expect(pt.dovetailAngleDeg).toBeGreaterThan(frictionAngleDeg);
+      expect(pt.dovetailAngleDeg).toBeLessThanOrEqual(9);
+      expect(pt.zTaperAngleDeg).toBeLessThanOrEqual(9);
+      expect(pt.compoundEngagementAngleDeg).toBeLessThanOrEqual(9);
+      expect(pt.dovetailAngleDeg).toBeLessThan(frictionAngleDeg);
       expect(pt.zTaperAngleDeg).toBeLessThan(frictionAngleDeg);
+      expect(pt.compoundEngagementAngleDeg).toBeLessThan(frictionAngleDeg);
+      expect(pt.isSelfLocking).toBe(true);
       expect(pt.bottomsOutBeforeContact).toBe(false);
       expect(pt.radialInterferenceAtSeatMm).toBeGreaterThan(0);
+      expect(pt.radialInterferenceAtSeatMm).toBeLessThanOrEqual(CONNECTOR_MAX_SEATED_INTERFERENCE_MM);
+      expect(pt.withinInterferenceCap).toBe(true);
       expect(pt.maxBendingStrain).toBeLessThan(0.02);
+      expect(pt.peakSnapBendingStrain).toBeLessThan(0.02);
       expect(pt.clampingForcePerKeyN).toBeGreaterThan(0);
-      expect(pt.activePullForcePerKeyN).toBeGreaterThan(0);
       expect(pt.totalSeamClampingForceN).toBeCloseTo(pt.clampingForcePerKeyN * 3, 4);
-      expect(pt.estimatedResidualSeamGapMm).toBeLessThanOrEqual(0.05);
-      expect(pt.meetsGapTarget).toBe(true);
+      expect(pt.latchSeatingPreloadN).toBeGreaterThan(0);
+      expect(pt.insertionForceN).toBeGreaterThan(0);
+      expect(pt.pullOutForceN).toBeGreaterThan(pt.insertionForceN);
+      expect(pt.geometricSeamGapMm).toBe(0);
+      expect('estimatedResidualSeamGapMm' in pt).toBe(false);
     }
 
-    const single = estimateSeamGapAndClamping({ toleranceErrorMm: 0, keysOnSeam: 2 });
-    expect(single.totalActivePullForceN).toBeCloseTo(single.activePullForcePerKeyN * 2, 4);
+    const loose = estimateSeamGapAndClamping({ toleranceErrorMm: -0.2, keysOnSeam: 2 });
+    expect(loose.bottomsOutBeforeContact).toBe(true);
+    expect(loose.geometricSeamGapMm).toBeCloseTo(
+      (-2 * loose.radialInterferenceAtSeatMm) / CONNECTOR_DOVETAIL_SLOPE,
+      6
+    );
+    expect(loose.geometricSeamGapMm).toBeGreaterThan(0.5);
   });
 
   it('shifts content-aware seam lines into dark valleys and reports measurable darkness improvement', () => {
@@ -2453,14 +2483,14 @@ describe('Deep connectors: pocket depth, proud height, black floor, bosses, pull
       }
     }
 
-    const nominal = COUPON_VARIANTS.find((v) => v.toleranceErrorMm === 0)!;
+    const nominal = COUPON_VARIANTS.find((v) => v.toleranceErrorMm === 0 && v.latchStrength === 'M')!;
     const coupon = buildConnectorCouponVariantMeshes(nominal, baseLayout, baseFilament);
     const cBlackA = coupon.sideAParts.find((p) => p.name === 'Black')!.mesh;
     const cBlackB = coupon.sideBParts.find((p) => p.name === 'Black')!.mesh;
     assertWatertightAndPositiveVolume(cBlackA);
     assertWatertightAndPositiveVolume(cBlackB);
     const cFloorZ = coupon.totalZMm - coupon.pocketDepthMm;
-    checkSeamPair(cBlackA, cBlackB, 40, 60, 1.7, cFloorZ, coupon.pocketDepthMm, 0.55, 0.75, true);
+    checkSeamPair(cBlackA, cBlackB, coupon.sideHeightMm, 60, 1.7, cFloorZ, coupon.pocketDepthMm, 0.55, 0.75, true);
   });
 
   it('keeps dark-edge band within 0.30-0.60 mm on both sides while preserving light areas', () => {
@@ -2643,5 +2673,159 @@ describe('Deep connectors: pocket depth, proud height, black floor, bosses, pull
     expect(td1).toBeLessThanOrEqual(0.6);
     expect(td2).toBeGreaterThanOrEqual(0.3);
     expect(td2).toBeLessThanOrEqual(0.6);
+  });
+
+  it('adds snap-latch barbs on the key and a 45 deg printable undercut bay in the pocket', () => {
+    const uc = resolvePocketUndercutProfile(DEFAULT_CONNECTOR_POCKET_DEPTH_MM);
+    expect(uc.undercutDepthMm).toBeCloseTo(CONNECTOR_POCKET_UNDERCUT_MM, 4);
+    expect(uc.undercutBottomDzMm).toBeCloseTo(0.8, 4);
+    expect(uc.undercutTopDzMm).toBeCloseTo(1.4, 4);
+    expect(uc.overhangAngleDeg).toBeCloseTo(45, 2);
+
+    const keyH = DEFAULT_CONNECTOR_POCKET_DEPTH_MM + DEFAULT_CONNECTOR_PROUD_MM;
+    const keyMesh = buildConnectorKeyMesh(keyH, 0.1, {
+      pocketDepthMm: DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
+      drawMm: 0.15,
+      barbDepthMm: DEFAULT_CONNECTOR_BARB_DEPTH_MM,
+    });
+    assertWatertightAndPositiveVolume(keyMesh);
+
+    const maxKeyXAtZ = (zTarget: number): number => {
+      let best = 0;
+      for (let i = 0; i < keyMesh.vertices.length; i += 3) {
+        const x = Math.abs(keyMesh.vertices[i]);
+        const y = Math.abs(keyMesh.vertices[i + 1]);
+        const z = keyMesh.vertices[i + 2];
+        if (Math.abs(z - zTarget) < 0.02 && Math.abs(y - 10.8) < 0.05) {
+          best = Math.max(best, x);
+        }
+      }
+      return best;
+    };
+
+    const shaftX = maxKeyXAtZ(1.5);
+    const barbPeakX = maxKeyXAtZ(1.85);
+    const barbLandX = maxKeyXAtZ(1.95);
+    const tipX = maxKeyXAtZ(2.8);
+    expect(barbPeakX - shaftX).toBeCloseTo(DEFAULT_CONNECTOR_BARB_DEPTH_MM, 3);
+    expect(barbLandX).toBeCloseTo(barbPeakX, 3);
+    expect(tipX).toBeLessThan(shaftX);
+
+    const panel = makePanel(80, 120, 9, 13, (r, c) => ((r + c) / 20) * 10);
+    const built = buildPanelMultiMaterialParts(panel, baseFilament, {
+      segCol: 0,
+      segRow: 0,
+      segCols: 1,
+      segRows: 2,
+      connectorStyle: 'back-keys',
+      connectorPocketDepthMm: DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
+      connectorProudMm: DEFAULT_CONNECTOR_PROUD_MM,
+    });
+    const black = built.parts.find((p) => p.name === 'Black')!.mesh;
+    assertWatertightAndPositiveVolume(black);
+
+    const pocketPositions = getPocketPositionsAlongSeam(80);
+    const px = pocketPositions[0];
+    const maxPocketPadHalfW = (zTarget: number): number => {
+      let best = 0;
+      for (let i = 0; i < black.vertices.length; i += 3) {
+        const x = black.vertices[i];
+        const y = black.vertices[i + 1];
+        const z = black.vertices[i + 2];
+        if (Math.abs(z - zTarget) < 0.02 && y > 11.9 && y < 12.2 && Math.abs(x - px) < 7.0) {
+          best = Math.max(best, Math.abs(x - px));
+        }
+      }
+      return best;
+    };
+
+    const wFloor = maxPocketPadHalfW(built.pocketFloorZMm);
+    const wUcBot = maxPocketPadHalfW(built.pocketFloorZMm + uc.undercutBottomDzMm);
+    const wUcTop = maxPocketPadHalfW(built.pocketFloorZMm + uc.undercutTopDzMm);
+    const wTop = maxPocketPadHalfW(built.bossTopZMm);
+    expect(wFloor - wUcTop).toBeGreaterThan(0.55);
+    expect(wUcBot - wUcTop).toBeGreaterThan(0.55);
+    expect(wTop).toBeGreaterThan(wUcTop);
+  });
+
+  it('caps nominal and +0.05 lateral interference well below 0.33 mm', () => {
+    const nominal = computeConnectorCompliance({
+      clearanceMm: 0.1,
+      drawMm: 0.15,
+      pocketDepthMm: DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
+      keyTotalHeightMm: DEFAULT_CONNECTOR_POCKET_DEPTH_MM + DEFAULT_CONNECTOR_PROUD_MM,
+      toleranceErrorMm: 0,
+    });
+    const tight = computeConnectorCompliance({
+      clearanceMm: 0.1,
+      drawMm: 0.15,
+      pocketDepthMm: DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
+      keyTotalHeightMm: DEFAULT_CONNECTOR_POCKET_DEPTH_MM + DEFAULT_CONNECTOR_PROUD_MM,
+      toleranceErrorMm: 0.05,
+    });
+    expect(nominal.radialInterferenceAtSeatMm).toBeGreaterThan(0.08);
+    expect(nominal.radialInterferenceAtSeatMm).toBeLessThan(0.15);
+    expect(tight.radialInterferenceAtSeatMm).toBeLessThanOrEqual(CONNECTOR_MAX_SEATED_INTERFERENCE_MM);
+    expect(CONNECTOR_MAX_SEATED_INTERFERENCE_MM).toBeLessThan(0.2);
+    expect(CONNECTOR_MAX_SEATED_INTERFERENCE_MM).toBeLessThan(0.33);
+    expect(nominal.withinInterferenceCap).toBe(true);
+    expect(tight.withinInterferenceCap).toBe(true);
+  });
+
+  it('computes self-locking flank, taper, and compound angles <= 9 deg and removes fake residual gap', () => {
+    const res = computeConnectorCompliance({
+      clearanceMm: 0.1,
+      drawMm: 0.15,
+      pocketDepthMm: DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
+      keyTotalHeightMm: DEFAULT_CONNECTOR_POCKET_DEPTH_MM + DEFAULT_CONNECTOR_PROUD_MM,
+      toleranceErrorMm: 0,
+    });
+    expect(res.dovetailAngleDeg).toBeLessThanOrEqual(9);
+    expect(res.zTaperAngleDeg).toBeLessThanOrEqual(9);
+    expect(res.compoundEngagementAngleDeg).toBeLessThanOrEqual(9);
+    expect(res.isSelfLocking).toBe(true);
+    expect('estimatedResidualSeamGapMm' in res).toBe(false);
+
+    const loose = computeConnectorCompliance({
+      clearanceMm: 0.1,
+      drawMm: 0.15,
+      pocketDepthMm: DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
+      keyTotalHeightMm: DEFAULT_CONNECTOR_POCKET_DEPTH_MM + DEFAULT_CONNECTOR_PROUD_MM,
+      toleranceErrorMm: -0.2,
+    });
+    expect(loose.geometricSeamGapMm).toBeGreaterThan(0.5);
+    expect(loose.geometricSeamGapMm).toBeCloseTo(
+      (-2 * loose.radialInterferenceAtSeatMm) / CONNECTOR_DOVETAIL_SLOPE,
+      6
+    );
+  });
+
+  it('orders pull-out above insertion force monotonically across latch strengths and pocket errors', () => {
+    expect(CONNECTOR_COUPON_TOLERANCE_SWEEP_MM).toEqual([0, 0.05]);
+    const sweep = sweepConnectorSeamPerformance({
+      clearanceMm: 0.1,
+      drawMm: 0.15,
+      pocketDepthMm: DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
+      keyTotalHeightMm: DEFAULT_CONNECTOR_POCKET_DEPTH_MM + DEFAULT_CONNECTOR_PROUD_MM,
+    });
+    const byKey = new Map(sweep.map((s) => [`${s.toleranceErrorMm}_${s.latchStrength}`, s]));
+    for (const tol of [0, 0.05]) {
+      const l = byKey.get(`${tol}_L`)!;
+      const m = byKey.get(`${tol}_M`)!;
+      const h = byKey.get(`${tol}_H`)!;
+      expect(l.pullOutForceN).toBeGreaterThan(l.insertionForceN);
+      expect(m.pullOutForceN).toBeGreaterThan(m.insertionForceN);
+      expect(h.pullOutForceN).toBeGreaterThan(h.insertionForceN);
+      expect(m.insertionForceN).toBeGreaterThan(l.insertionForceN);
+      expect(h.insertionForceN).toBeGreaterThan(m.insertionForceN);
+      expect(m.pullOutForceN).toBeGreaterThan(l.pullOutForceN);
+      expect(h.pullOutForceN).toBeGreaterThan(m.pullOutForceN);
+    }
+    for (const s of ['L', 'M', 'H']) {
+      const p0 = byKey.get(`0_${s}`)!;
+      const p05 = byKey.get(`0.05_${s}`)!;
+      expect(p05.pullOutForceN).toBeGreaterThan(p0.pullOutForceN);
+      expect(p05.insertionForceN).toBeGreaterThan(p0.insertionForceN);
+    }
   });
 });

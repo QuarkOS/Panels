@@ -110,28 +110,44 @@ export const CONNECTOR_POCKET_LEN_MM = 12.0;
 export const CONNECTOR_KEY_HALF_LEN_MM = 11.5;
 export const CONNECTOR_THROAT_HALF_W_MM = 3.0;
 export const CONNECTOR_NECK_U_MM = 1.0;
-export const CONNECTOR_DOVETAIL_SLOPE = 0.38;
-export const CONNECTOR_LOBE_HALF_W_MM = 7.18;
-export const CONNECTOR_Z_TAPER_SLOPE = 0.16;
-export const CONNECTOR_BASE_PRELOAD_MM = 0.4;
+export const CONNECTOR_DOVETAIL_SLOPE = 0.14;
+export const CONNECTOR_LOBE_HALF_W_MM = 4.54;
+export const CONNECTOR_Z_TAPER_SLOPE = 0.07;
+export const CONNECTOR_BASE_PRELOAD_MM = 0.2;
+export const CONNECTOR_MAX_SEATED_INTERFERENCE_MM = 0.18;
 export const CONNECTOR_PLA_FRICTION = 0.2;
-export const CONNECTOR_ARM_THICKNESS_MM = 1.2;
+export const CONNECTOR_ARM_THICKNESS_MM = 1.1;
 export const CONNECTOR_ARM_ROOT_U_MM = 2.0;
 export const CONNECTOR_ARM_PAD_START_U_MM = 7.6;
 export const CONNECTOR_ARM_PAD_END_U_MM = 10.8;
 export const CONNECTOR_ARM_LEFF_MM = 7.2;
+export const CONNECTOR_POCKET_UNDERCUT_MM = 0.6;
+export const DEFAULT_CONNECTOR_BARB_DEPTH_MM = 0.35;
+export const CONNECTOR_BARB_CREST_HEIGHT_MM = 0.1;
+export const CONNECTOR_SEATED_TIP_CLEARANCE_MM = 0.1;
+export const CONNECTOR_TIP_LEAD_INSET_MM = 0.12;
+export const CONNECTOR_LATCH_RETENTION_ANGLE_DEG = 45;
 export const DEFAULT_SEAM_SEARCH_WINDOW_MM = 10;
 export const DEFAULT_SEAM_SHIPLAP_DEPTH_MM = 0.6;
 export const SEAM_SHIPLAP_CLEARANCE_MM = 0.2;
 export const DEFAULT_SEAM_DARK_EDGE_WIDTH_MM = 0.45;
 export const DEFAULT_SEAM_DARK_EDGE_THRESHOLD = 0.35;
 export const PLA_DENSITY_G_PER_MM3 = 0.00124;
-export const CONNECTOR_COUPON_TOLERANCE_SWEEP_MM = [-0.2, -0.1, 0, 0.1, 0.2] as const;
+export const CONNECTOR_COUPON_TOLERANCE_SWEEP_MM = [0, 0.05] as const;
 
 export interface ConnectorKeyOptions {
   pocketDepthMm?: number;
   drawMm?: number;
   toleranceOffsetMm?: number;
+  barbDepthMm?: number;
+  armThicknessMm?: number;
+}
+
+export interface PocketUndercutProfile {
+  undercutDepthMm: number;
+  undercutBottomDzMm: number;
+  undercutTopDzMm: number;
+  overhangAngleDeg: number;
 }
 
 export interface ResolvedConnectorGeometry {
@@ -162,36 +178,60 @@ export interface ConnectorComplianceResult {
   toleranceErrorMm: number;
   axialDrawMm: number;
   nominalPreloadMm: number;
-  radialInterferenceAtFullSeatMm: number;
+  barbDepthMm: number;
+  armThicknessMm: number;
   seatingDepthMm: number;
   radialInterferenceAtSeatMm: number;
+  peakSnapInterferenceMm: number;
   cantileverDeflectionMm: number;
+  peakSnapDeflectionMm: number;
   maxBendingStrain: number;
+  peakSnapBendingStrain: number;
   normalForcePerArmN: number;
+  peakNormalForcePerArmN: number;
   clampingForcePerKeyN: number;
-  activePullForcePerKeyN: number;
-  totalInsertionForceN: number;
-  estimatedResidualSeamGapMm: number;
+  latchSeatingPreloadN: number;
+  insertionForceN: number;
+  pullOutForceN: number;
+  geometricSeamGapMm: number;
   dovetailAngleDeg: number;
   zTaperAngleDeg: number;
+  compoundEngagementAngleDeg: number;
+  frictionAngleDeg: number;
+  barbLeadInAngleDeg: number;
+  barbRetentionAngleDeg: number;
+  isSelfLocking: boolean;
+  withinInterferenceCap: boolean;
   bottomsOutBeforeContact: boolean;
 }
 
 export interface SeamGapAndClampingResult {
+  variantId?: string;
+  label?: string;
+  latchStrength?: 'L' | 'M' | 'H';
   toleranceErrorMm: number;
+  barbDepthMm: number;
+  armThicknessMm: number;
   seatingDepthMm: number;
   bottomsOutBeforeContact: boolean;
   radialInterferenceAtSeatMm: number;
+  peakSnapInterferenceMm: number;
   maxBendingStrain: number;
+  peakSnapBendingStrain: number;
   clampingForcePerKeyN: number;
   totalSeamClampingForceN: number;
-  activePullForcePerKeyN: number;
-  totalActivePullForceN: number;
-  totalInsertionForceN: number;
-  estimatedResidualSeamGapMm: number;
-  meetsGapTarget: boolean;
+  latchSeatingPreloadN: number;
+  insertionForceN: number;
+  pullOutForceN: number;
+  geometricSeamGapMm: number;
   dovetailAngleDeg: number;
   zTaperAngleDeg: number;
+  compoundEngagementAngleDeg: number;
+  frictionAngleDeg: number;
+  barbLeadInAngleDeg: number;
+  barbRetentionAngleDeg: number;
+  isSelfLocking: boolean;
+  withinInterferenceCap: boolean;
 }
 
 export interface ConnectorFilamentImpact {
@@ -240,16 +280,36 @@ export interface CouponVariantSpec {
   id: string;
   label: string;
   toleranceErrorMm: number;
+  latchStrength: 'L' | 'M' | 'H';
+  barbDepthMm: number;
+  armThicknessMm: number;
   notchCount: number;
 }
 
 export const COUPON_VARIANTS: readonly CouponVariantSpec[] = [
-  { id: 'm02', label: '-0.2', toleranceErrorMm: -0.2, notchCount: 1 },
-  { id: 'm01', label: '-0.1', toleranceErrorMm: -0.1, notchCount: 2 },
-  { id: '00', label: '0.0', toleranceErrorMm: 0.0, notchCount: 3 },
-  { id: 'p01', label: '+0.1', toleranceErrorMm: 0.1, notchCount: 4 },
-  { id: 'p02', label: '+0.2', toleranceErrorMm: 0.2, notchCount: 5 },
+  { id: 'p00_L', label: '0.0 L', toleranceErrorMm: 0, latchStrength: 'L', barbDepthMm: 0.25, armThicknessMm: 1.0, notchCount: 1 },
+  { id: 'p00_M', label: '0.0 M', toleranceErrorMm: 0, latchStrength: 'M', barbDepthMm: 0.35, armThicknessMm: 1.1, notchCount: 2 },
+  { id: 'p00_H', label: '0.0 H', toleranceErrorMm: 0, latchStrength: 'H', barbDepthMm: 0.42, armThicknessMm: 1.2, notchCount: 3 },
+  { id: 'p05_L', label: '+0.05 L', toleranceErrorMm: 0.05, latchStrength: 'L', barbDepthMm: 0.25, armThicknessMm: 1.0, notchCount: 4 },
+  { id: 'p05_M', label: '+0.05 M', toleranceErrorMm: 0.05, latchStrength: 'M', barbDepthMm: 0.35, armThicknessMm: 1.1, notchCount: 5 },
+  { id: 'p05_H', label: '+0.05 H', toleranceErrorMm: 0.05, latchStrength: 'H', barbDepthMm: 0.42, armThicknessMm: 1.2, notchCount: 6 },
 ] as const;
+
+export function resolvePocketUndercutProfile(pocketDepthMm: number): PocketUndercutProfile {
+  const d = Math.max(0.1, pocketDepthMm);
+  const targetUc = Math.min(CONNECTOR_POCKET_UNDERCUT_MM, d * 0.3);
+  const ucTopDz = round4(Math.min(d - 0.2, d * (1.4 / 2.2)));
+  const ucBotDz = round4(Math.max(0.1, ucTopDz - targetUc));
+  const ucDepth = Math.max(0, round4(ucTopDz - ucBotDz));
+  const overhangAngleDeg =
+    ucDepth > 1e-6 ? (Math.atan(ucDepth / (ucTopDz - ucBotDz)) * 180) / Math.PI : 0;
+  return {
+    undercutDepthMm: ucDepth,
+    undercutBottomDzMm: ucBotDz,
+    undercutTopDzMm: ucTopDz,
+    overhangAngleDeg,
+  };
+}
 
 function round4(n: number): number {
   return Math.round(n * 10000) / 10000;
@@ -333,6 +393,8 @@ export function computeConnectorCompliance(params: {
   pocketDepthMm?: number;
   keyTotalHeightMm?: number;
   toleranceErrorMm?: number;
+  barbDepthMm?: number;
+  armThicknessMm?: number;
 }): ConnectorComplianceResult {
   const clearanceMm = Math.max(0, Math.min(0.6, params.clearanceMm ?? 0.1));
   const axialDrawMm = Math.max(0, params.drawMm ?? DEFAULT_CONNECTOR_DRAW_MM);
@@ -340,71 +402,101 @@ export function computeConnectorCompliance(params: {
   const keyTotalHeightMm = Math.max(0.4, params.keyTotalHeightMm ?? pocketDepthMm + DEFAULT_CONNECTOR_PROUD_MM);
   const toleranceErrorMm = params.toleranceErrorMm ?? 0;
 
+  const undercut = resolvePocketUndercutProfile(pocketDepthMm);
+  const tipClearanceMm = Math.min(CONNECTOR_SEATED_TIP_CLEARANCE_MM, pocketDepthMm * 0.08);
+  const barbDepthMm = Math.max(
+    0,
+    Math.min(params.barbDepthMm ?? DEFAULT_CONNECTOR_BARB_DEPTH_MM, Math.max(0, undercut.undercutDepthMm - 0.05))
+  );
+  const armThicknessMm = Math.max(0.6, params.armThicknessMm ?? CONNECTOR_ARM_THICKNESS_MM);
+
   const nominalPreloadMm = Math.max(
-    0.05,
-    Math.min(CONNECTOR_BASE_PRELOAD_MM, CONNECTOR_BASE_PRELOAD_MM - clearanceMm)
+    0.04,
+    Math.min(CONNECTOR_MAX_SEATED_INTERFERENCE_MM - 0.03, CONNECTOR_BASE_PRELOAD_MM - clearanceMm)
   );
   const drawRadial = (axialDrawMm / 2) * CONNECTOR_DOVETAIL_SLOPE;
-  const fullInterference = nominalPreloadMm + drawRadial + toleranceErrorMm;
+  const radialInterferenceAtSeatMm = nominalPreloadMm + drawRadial + toleranceErrorMm;
+  const seatingDepthMm = Math.max(0.05, pocketDepthMm - tipClearanceMm);
+  const bottomsOutBeforeContact = radialInterferenceAtSeatMm <= 0;
 
-  const targetInterference = 0.32;
-  const maxSeatCheck = pocketDepthMm < 0.25 ? pocketDepthMm * 0.9 : pocketDepthMm - 0.05;
-  let seatingDepthMm: number;
-  if (pocketDepthMm < 0.25) {
-    seatingDepthMm = maxSeatCheck;
-  } else {
-    const hInTarget =
-      pocketDepthMm + (targetInterference - fullInterference) / CONNECTOR_Z_TAPER_SLOPE;
-    const minSeat = Math.min(pocketDepthMm * 0.7, maxSeatCheck);
-    seatingDepthMm = Math.max(minSeat, Math.min(maxSeatCheck, hInTarget));
-  }
-
-  const interferenceAtMaxSeat =
-    fullInterference + CONNECTOR_Z_TAPER_SLOPE * (maxSeatCheck - pocketDepthMm);
-  const bottomsOutBeforeContact = interferenceAtMaxSeat <= 0;
-
-  const radialInterferenceAtSeatMm =
-    fullInterference + CONNECTOR_Z_TAPER_SLOPE * (seatingDepthMm - pocketDepthMm);
   const cosTheta = 1 / Math.hypot(1, CONNECTOR_DOVETAIL_SLOPE);
+  const sinTheta = CONNECTOR_DOVETAIL_SLOPE * cosTheta;
   const cantileverDeflectionMm = Math.max(0, radialInterferenceAtSeatMm * cosTheta);
+  const peakSnapInterferenceMm = Math.max(0, radialInterferenceAtSeatMm + barbDepthMm);
+  const peakSnapDeflectionMm = peakSnapInterferenceMm * cosTheta;
 
-  const t = CONNECTOR_ARM_THICKNESS_MM;
   const lEff = CONNECTOR_ARM_LEFF_MM;
-  const maxBendingStrain = (3 * t * cantileverDeflectionMm) / (2 * lEff * lEff);
+  const maxBendingStrain = (3 * armThicknessMm * cantileverDeflectionMm) / (2 * lEff * lEff);
+  const peakSnapBendingStrain = (3 * armThicknessMm * peakSnapDeflectionMm) / (2 * lEff * lEff);
 
   const ePlaMpa = 3200;
-  const iArm = (keyTotalHeightMm * t * t * t) / 12;
-  const normalForcePerArmN = (3 * ePlaMpa * iArm * cantileverDeflectionMm) / (lEff * lEff * lEff);
-  const normLen = Math.hypot(1, CONNECTOR_DOVETAIL_SLOPE, CONNECTOR_Z_TAPER_SLOPE);
-  const totalInsertionForceN =
-    4 * normalForcePerArmN * ((CONNECTOR_Z_TAPER_SLOPE + CONNECTOR_PLA_FRICTION) / normLen);
-  const clampingForcePerKeyN = 2 * normalForcePerArmN * (CONNECTOR_DOVETAIL_SLOPE / normLen);
-  const activePullForcePerKeyN =
-    2 * normalForcePerArmN * (Math.max(0, CONNECTOR_DOVETAIL_SLOPE - CONNECTOR_PLA_FRICTION) / normLen);
+  const iArm = (keyTotalHeightMm * armThicknessMm * armThicknessMm * armThicknessMm) / 12;
+  const kArm = (3 * ePlaMpa * iArm) / (lEff * lEff * lEff);
+  const normalForcePerArmN = kArm * cantileverDeflectionMm;
+  const peakNormalForcePerArmN = kArm * peakSnapDeflectionMm;
+  const clampingForcePerKeyN = 2 * normalForcePerArmN * sinTheta;
 
-  const gGeom =
-    interferenceAtMaxSeat > 0 ? 0 : (-2 * interferenceAtMaxSeat) / CONNECTOR_DOVETAIL_SLOPE;
-  const gFric = CONNECTOR_DOVETAIL_SLOPE > CONNECTOR_PLA_FRICTION ? 0 : 0.08;
-  const gContact =
-    radialInterferenceAtSeatMm > 0 ? 0.045 / (1 + clampingForcePerKeyN / 0.8) : 0.1;
-  const estimatedResidualSeamGapMm = gGeom + gFric + gContact;
+  const sBarbTop = Math.max(0.2, undercut.undercutTopDzMm - tipClearanceMm);
+  const sBarbPeak = Math.max(0.15, sBarbTop - barbDepthMm);
+  const sBarbLand = Math.max(0.1, sBarbPeak - CONNECTOR_BARB_CREST_HEIGHT_MM);
+  const tanLead = (barbDepthMm + CONNECTOR_TIP_LEAD_INSET_MM) / Math.max(0.1, sBarbLand);
+  const barbLeadInAngleDeg = (Math.atan(tanLead) * 180) / Math.PI;
+  const tanRet = Math.tan((CONNECTOR_LATCH_RETENTION_ANGLE_DEG * Math.PI) / 180);
+  const mu = CONNECTOR_PLA_FRICTION;
+
+  const insertFactor = (tanLead + mu) / Math.max(0.1, 1 - mu * tanLead);
+  const pullFactor = (tanRet + mu) / Math.max(0.1, 1 - mu * tanRet);
+  const seatPreloadFactor = (tanRet - mu) / (1 + mu * tanRet);
+
+  const insertionForceN = peakSnapInterferenceMm > 0 ? 4 * peakNormalForcePerArmN * insertFactor : 0;
+  const pullOutForceN =
+    peakSnapInterferenceMm > 0 && barbDepthMm > 0 ? 4 * peakNormalForcePerArmN * pullFactor : 0;
+  const latchSeatingPreloadN =
+    radialInterferenceAtSeatMm > 0 && barbDepthMm > 0 ? 4 * normalForcePerArmN * seatPreloadFactor : 0;
+
+  const geometricSeamGapMm =
+    radialInterferenceAtSeatMm >= 0 ? 0 : (-2 * radialInterferenceAtSeatMm) / CONNECTOR_DOVETAIL_SLOPE;
+
+  const dovetailAngleDeg = (Math.atan(CONNECTOR_DOVETAIL_SLOPE) * 180) / Math.PI;
+  const zTaperAngleDeg = (Math.atan(CONNECTOR_Z_TAPER_SLOPE) * 180) / Math.PI;
+  const compoundEngagementAngleDeg =
+    (Math.atan(Math.hypot(CONNECTOR_DOVETAIL_SLOPE, CONNECTOR_Z_TAPER_SLOPE)) * 180) / Math.PI;
+  const frictionAngleDeg = (Math.atan(CONNECTOR_PLA_FRICTION) * 180) / Math.PI;
+  const isSelfLocking =
+    dovetailAngleDeg < frictionAngleDeg &&
+    zTaperAngleDeg < frictionAngleDeg &&
+    compoundEngagementAngleDeg < frictionAngleDeg;
+  const withinInterferenceCap =
+    radialInterferenceAtSeatMm <= CONNECTOR_MAX_SEATED_INTERFERENCE_MM + 1e-6;
 
   return {
     toleranceErrorMm,
     axialDrawMm,
     nominalPreloadMm,
-    radialInterferenceAtFullSeatMm: fullInterference,
+    barbDepthMm,
+    armThicknessMm,
     seatingDepthMm,
     radialInterferenceAtSeatMm,
+    peakSnapInterferenceMm,
     cantileverDeflectionMm,
+    peakSnapDeflectionMm,
     maxBendingStrain,
+    peakSnapBendingStrain,
     normalForcePerArmN,
+    peakNormalForcePerArmN,
     clampingForcePerKeyN,
-    activePullForcePerKeyN,
-    totalInsertionForceN,
-    estimatedResidualSeamGapMm,
-    dovetailAngleDeg: (Math.atan(CONNECTOR_DOVETAIL_SLOPE) * 180) / Math.PI,
-    zTaperAngleDeg: (Math.atan(CONNECTOR_Z_TAPER_SLOPE) * 180) / Math.PI,
+    latchSeatingPreloadN,
+    insertionForceN,
+    pullOutForceN,
+    geometricSeamGapMm,
+    dovetailAngleDeg,
+    zTaperAngleDeg,
+    compoundEngagementAngleDeg,
+    frictionAngleDeg,
+    barbLeadInAngleDeg,
+    barbRetentionAngleDeg: CONNECTOR_LATCH_RETENTION_ANGLE_DEG,
+    isSelfLocking,
+    withinInterferenceCap,
     bottomsOutBeforeContact,
   };
 }
@@ -415,25 +507,36 @@ export function estimateSeamGapAndClamping(params: {
   pocketDepthMm?: number;
   keyTotalHeightMm?: number;
   toleranceErrorMm?: number;
+  barbDepthMm?: number;
+  armThicknessMm?: number;
   keysOnSeam?: number;
 }): SeamGapAndClampingResult {
   const keysOnSeam = Math.max(1, params.keysOnSeam ?? 1);
   const c = computeConnectorCompliance(params);
   return {
     toleranceErrorMm: c.toleranceErrorMm,
+    barbDepthMm: c.barbDepthMm,
+    armThicknessMm: c.armThicknessMm,
     seatingDepthMm: c.seatingDepthMm,
     bottomsOutBeforeContact: c.bottomsOutBeforeContact,
     radialInterferenceAtSeatMm: c.radialInterferenceAtSeatMm,
+    peakSnapInterferenceMm: c.peakSnapInterferenceMm,
     maxBendingStrain: c.maxBendingStrain,
+    peakSnapBendingStrain: c.peakSnapBendingStrain,
     clampingForcePerKeyN: c.clampingForcePerKeyN,
     totalSeamClampingForceN: c.clampingForcePerKeyN * keysOnSeam,
-    activePullForcePerKeyN: c.activePullForcePerKeyN,
-    totalActivePullForceN: c.activePullForcePerKeyN * keysOnSeam,
-    totalInsertionForceN: c.totalInsertionForceN,
-    estimatedResidualSeamGapMm: c.estimatedResidualSeamGapMm,
-    meetsGapTarget: c.estimatedResidualSeamGapMm <= 0.05,
+    latchSeatingPreloadN: c.latchSeatingPreloadN,
+    insertionForceN: c.insertionForceN,
+    pullOutForceN: c.pullOutForceN,
+    geometricSeamGapMm: c.geometricSeamGapMm,
     dovetailAngleDeg: c.dovetailAngleDeg,
     zTaperAngleDeg: c.zTaperAngleDeg,
+    compoundEngagementAngleDeg: c.compoundEngagementAngleDeg,
+    frictionAngleDeg: c.frictionAngleDeg,
+    barbLeadInAngleDeg: c.barbLeadInAngleDeg,
+    barbRetentionAngleDeg: c.barbRetentionAngleDeg,
+    isSelfLocking: c.isSelfLocking,
+    withinInterferenceCap: c.withinInterferenceCap,
   };
 }
 
@@ -444,9 +547,17 @@ export function sweepConnectorSeamPerformance(params: {
   keyTotalHeightMm?: number;
   keysOnSeam?: number;
 }): SeamGapAndClampingResult[] {
-  return CONNECTOR_COUPON_TOLERANCE_SWEEP_MM.map((toleranceErrorMm) =>
-    estimateSeamGapAndClamping({ ...params, toleranceErrorMm })
-  );
+  return COUPON_VARIANTS.map((variant) => ({
+    ...estimateSeamGapAndClamping({
+      ...params,
+      toleranceErrorMm: variant.toleranceErrorMm,
+      barbDepthMm: variant.barbDepthMm,
+      armThicknessMm: variant.armThicknessMm,
+    }),
+    variantId: variant.id,
+    label: variant.label,
+    latchStrength: variant.latchStrength,
+  }));
 }
 
 export function estimateConnectorFilamentImpact(
@@ -497,10 +608,10 @@ export function estimateConnectorFilamentImpact(
 
   const halfPockets = totalKeys * 2;
   const v2PocketAreaMm2 = 110;
-  const deepPocketAreaMm2 = 125;
-  const bossOuterAreaMm2 = 18.96 * 15.1;
+  const deepPocketAreaMm2 = 98;
+  const bossOuterAreaMm2 = 13.68 * 15.08;
   const bossCollarAreaMm2 = bossOuterAreaMm2 - deepPocketAreaMm2;
-  const keyAreaMm2 = 145;
+  const keyAreaMm2 = 115;
 
   const baselineVolMm3 =
     totalAreaMm2 * schedule.totalZMm -
@@ -1086,6 +1197,13 @@ function triangulateLoopWithExactBoundary(
   if (n < 4 || result.indices.length < 3) return result;
   let tris = result.indices.slice();
 
+  const area2 = (a: number, b: number, c: number): number => {
+    const pa = outer[a];
+    const pb = outer[b];
+    const pc = outer[c];
+    return (pb.x - pa.x) * (pc.y - pa.y) - (pb.y - pa.y) * (pc.x - pa.x);
+  };
+
   const getCollinearMids = (u: number, v: number): number[] | null => {
     const dist = (v - u + n) % n;
     if (dist <= 1 || dist > 64) return null;
@@ -1119,6 +1237,9 @@ function triangulateLoopWithExactBoundary(
       const a = tris[t];
       const b = tris[t + 1];
       const c = tris[t + 2];
+      if (Math.abs(area2(a, b, c)) <= 1e-5) {
+        continue;
+      }
       const edges: Array<[number, number, number]> = [
         [a, b, c],
         [b, c, a],
@@ -1486,14 +1607,51 @@ class MeshAccumulator {
       return feats;
     };
 
+    const ucProfile = resolvePocketUndercutProfile(pocketDepthMm);
+    const zUcBot = pocketFloorZ + ucProfile.undercutBottomDzMm;
+    const zUcTop = pocketFloorZ + ucProfile.undercutTopDzMm;
+    const undercutAtDz = (dz: number): number => {
+      if (dz <= ucProfile.undercutBottomDzMm + 1e-6) return ucProfile.undercutDepthMm;
+      if (dz >= ucProfile.undercutTopDzMm - 1e-6) return 0;
+      return (
+        ucProfile.undercutDepthMm *
+        ((ucProfile.undercutTopDzMm - dz) /
+          Math.max(1e-6, ucProfile.undercutTopDzMm - ucProfile.undercutBottomDzMm))
+      );
+    };
+
     const pocketHalfProfile = (feat: EdgeFeature, dz: number) => {
       const dims = pocketDimsFor(feat);
       const taper = CONNECTOR_Z_TAPER_SLOPE * (dz - pocketDepthMm);
+      const taperPad =
+        CONNECTOR_Z_TAPER_SLOPE * (Math.max(dz, ucProfile.undercutTopDzMm) - pocketDepthMm);
+      const uc = undercutAtDz(dz) * dims.scale;
       const wMouth = Math.max(1.2, (CONNECTOR_THROAT_HALF_W_MM + tol) * dims.scale + taper);
-      const wEnd = Math.max(wMouth + 0.4, (dims.lobeHalfW + tol) * dims.scale + taper);
       const uNeck = CONNECTOR_NECK_U_MM * dims.scale + drawHalf;
       const uEnd = dims.pocketLen + drawHalf;
-      return { wMouth, wEnd, uNeck, uEnd, bossHalfW: dims.bossHalfW, bossDepthU: dims.bossDepthU };
+      const flankSpan = Math.max(0.5, uEnd - uNeck);
+      const uPadStep = uNeck + Math.min(5.2, flankSpan * 0.47);
+      const uPadStart = uNeck + Math.min(5.9, flankSpan * 0.54);
+      const wBaseAt = (u: number) =>
+        CONNECTOR_THROAT_HALF_W_MM + CONNECTOR_DOVETAIL_SLOPE * (u - uNeck);
+      const wPadStep = Math.max(wMouth + 0.1, (wBaseAt(uPadStep) + tol) * dims.scale + taper);
+      const wPadStart = Math.max(
+        wMouth + 0.15,
+        (wBaseAt(uPadStart) + tol) * dims.scale + taperPad + uc
+      );
+      const wEnd = Math.max(wMouth + 0.25, (dims.lobeHalfW + tol) * dims.scale + taperPad + uc);
+      return {
+        wMouth,
+        wPadStep,
+        wPadStart,
+        wEnd,
+        uNeck,
+        uPadStep,
+        uPadStart,
+        uEnd,
+        bossHalfW: dims.bossHalfW,
+        bossDepthU: dims.bossDepthU,
+      };
     };
 
     const edges: Array<'bot' | 'right' | 'top' | 'left'> = ['bot', 'right', 'top', 'left'];
@@ -1521,7 +1679,8 @@ class MeshAccumulator {
 
         for (const feat of edgeFeats[ei]) {
           if (feat.kind === 'pocket') {
-            const { wMouth, wEnd, uNeck, uEnd, bossHalfW } = pocketHalfProfile(feat, dz);
+            const { wMouth, wPadStep, wPadStart, wEnd, uNeck, uPadStep, uPadStart, uEnd, bossHalfW } =
+              pocketHalfProfile(feat, dz);
             const m0 = toXY(side, feat.pos - dir * wMouth, uEdge);
             const m1 = toXY(side, feat.pos + dir * wMouth, uEdge);
             if (hasBoss) {
@@ -1531,10 +1690,14 @@ class MeshAccumulator {
               pts.push(m0, m1);
             } else {
               const n0 = toXY(side, feat.pos - dir * wMouth, uNeck);
+              const p0 = toXY(side, feat.pos - dir * wPadStep, uPadStep);
+              const q0 = toXY(side, feat.pos - dir * wPadStart, uPadStart);
               const b0 = toXY(side, feat.pos - dir * wEnd, uEnd);
               const b1 = toXY(side, feat.pos + dir * wEnd, uEnd);
+              const q1 = toXY(side, feat.pos + dir * wPadStart, uPadStart);
+              const p1 = toXY(side, feat.pos + dir * wPadStep, uPadStep);
               const n1 = toXY(side, feat.pos + dir * wMouth, uNeck);
-              pts.push(m0, n0, b0, b1, n1, m1);
+              pts.push(m0, n0, p0, q0, b0, b1, q1, p1, n1, m1);
             }
             if (hasBoss) {
               pts.push(toXY(side, feat.pos + dir * bossHalfW, uEdge));
@@ -1612,15 +1775,20 @@ class MeshAccumulator {
     };
 
     const buildPocketFloorLoop = (ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }): Point2D[] => {
-      const { wMouth, wEnd, uNeck, uEnd } = pocketHalfProfile(ref.feat, 0);
+      const { wMouth, wPadStep, wPadStart, wEnd, uNeck, uPadStep, uPadStart, uEnd } =
+        pocketHalfProfile(ref.feat, 0);
       const uFront = edgeLapU(ref.side, Math.min(slabTopZ, pocketFloorZ));
       const m0 = toXY(ref.side, ref.feat.pos - ref.dir * wMouth, uFront);
       const n0 = toXY(ref.side, ref.feat.pos - ref.dir * wMouth, uNeck);
+      const p0 = toXY(ref.side, ref.feat.pos - ref.dir * wPadStep, uPadStep);
+      const q0 = toXY(ref.side, ref.feat.pos - ref.dir * wPadStart, uPadStart);
       const b0 = toXY(ref.side, ref.feat.pos - ref.dir * wEnd, uEnd);
       const b1 = toXY(ref.side, ref.feat.pos + ref.dir * wEnd, uEnd);
+      const q1 = toXY(ref.side, ref.feat.pos + ref.dir * wPadStart, uPadStart);
+      const p1 = toXY(ref.side, ref.feat.pos + ref.dir * wPadStep, uPadStep);
       const n1 = toXY(ref.side, ref.feat.pos + ref.dir * wMouth, uNeck);
       const m1 = toXY(ref.side, ref.feat.pos + ref.dir * wMouth, uFront);
-      return ensureWinding([m0, m1, n1, b1, b0, n0], true);
+      return ensureWinding([m0, m1, n1, p1, q1, b1, b0, q0, p0, n0], true);
     };
 
     const buildBossPedestalLoop = (
@@ -1642,14 +1810,19 @@ class MeshAccumulator {
       ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature },
       dz: number
     ): Point2D[] => {
-      const { wMouth, wEnd, uNeck, uEnd, bossHalfW, bossDepthU } = pocketHalfProfile(ref.feat, dz);
+      const { wMouth, wPadStep, wPadStart, wEnd, uNeck, uPadStep, uPadStart, uEnd, bossHalfW, bossDepthU } =
+        pocketHalfProfile(ref.feat, dz);
       const uFront = edgeLapU(ref.side, slabTopZ);
       return [
         toXY(ref.side, ref.feat.pos - ref.dir * bossHalfW, uFront),
         toXY(ref.side, ref.feat.pos - ref.dir * wMouth, uFront),
         toXY(ref.side, ref.feat.pos - ref.dir * wMouth, uNeck),
+        toXY(ref.side, ref.feat.pos - ref.dir * wPadStep, uPadStep),
+        toXY(ref.side, ref.feat.pos - ref.dir * wPadStart, uPadStart),
         toXY(ref.side, ref.feat.pos - ref.dir * wEnd, uEnd),
         toXY(ref.side, ref.feat.pos + ref.dir * wEnd, uEnd),
+        toXY(ref.side, ref.feat.pos + ref.dir * wPadStart, uPadStart),
+        toXY(ref.side, ref.feat.pos + ref.dir * wPadStep, uPadStep),
         toXY(ref.side, ref.feat.pos + ref.dir * wMouth, uNeck),
         toXY(ref.side, ref.feat.pos + ref.dir * wMouth, uFront),
         toXY(ref.side, ref.feat.pos + ref.dir * bossHalfW, uFront),
@@ -1697,6 +1870,12 @@ class MeshAccumulator {
     if (pocketFloorZ > slabBottomZ + 1e-5 && pocketFloorZ < slabTopZ - 1e-5) {
       rawSlabZs.push(pocketFloorZ);
     }
+    if (zUcBot > pocketFloorZ + 1e-5 && zUcBot < slabTopZ - 1e-5) {
+      rawSlabZs.push(zUcBot);
+    }
+    if (zUcTop > pocketFloorZ + 1e-5 && zUcTop < slabTopZ - 1e-5) {
+      rawSlabZs.push(zUcTop);
+    }
     rawSlabZs.sort((a, b) => a - b);
     const slabZs: number[] = [];
     for (const z of rawSlabZs) {
@@ -1706,6 +1885,29 @@ class MeshAccumulator {
         slabZs.push(cz);
       }
     }
+
+    const emitBossBands = (
+      ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature },
+      zMin: number,
+      zMax: number
+    ) => {
+      const candidates = [zMin, zUcBot, zUcTop, zMax]
+        .filter((z) => z >= zMin - 1e-5 && z <= zMax + 1e-5)
+        .map((z) => Math.max(zMin, Math.min(zMax, z)))
+        .sort((a, b) => a - b);
+      const stops: number[] = [];
+      for (const z of candidates) {
+        if (stops.length === 0 || z - stops[stops.length - 1] > 1e-4) {
+          stops.push(z);
+        }
+      }
+      for (let i = 0; i < stops.length - 1; i++) {
+        const za = stops[i];
+        const zb = stops[i + 1];
+        if (zb - za <= 1e-5) continue;
+        emitBand(buildBossULoop(ref, za - pocketFloorZ), za, buildBossULoop(ref, zb - pocketFloorZ), zb);
+      }
+    };
 
     const emitSlabBands = (zMin: number, zMax: number, includePockets: boolean) => {
       const segZs = slabZs.filter((z) => z >= zMin - 1e-5 && z <= zMax + 1e-5);
@@ -1741,12 +1943,9 @@ class MeshAccumulator {
       }
       emitSlabBands(pocketFloorZ, slabTopZ, true);
       emitCap(buildSlabTopCapLoop(slabTopZ), slabTopZ, true);
-      const dzAtSlabTop = slabTopZ - pocketFloorZ;
       for (const ref of pocketRefs) {
-        const loopLow = buildBossULoop(ref, dzAtSlabTop);
-        const loopHigh = buildBossULoop(ref, pocketDepthMm);
-        emitBand(loopLow, slabTopZ, loopHigh, effectiveBossTopZ);
-        emitCap(loopHigh, effectiveBossTopZ, true);
+        emitBossBands(ref, slabTopZ, effectiveBossTopZ);
+        emitCap(buildBossULoop(ref, pocketDepthMm), effectiveBossTopZ, true);
       }
     } else {
       emitCap(buildLoop(false, slabBottomZ), slabBottomZ, false);
@@ -1758,10 +1957,8 @@ class MeshAccumulator {
           emitBand(pedLoop, slabTopZ, pedLoop, pocketFloorZ);
         }
         emitCap(buildPocketFloorLoop(ref), pocketFloorZ, true);
-        const loopLow = buildBossULoop(ref, 0);
-        const loopHigh = buildBossULoop(ref, pocketDepthMm);
-        emitBand(loopLow, pocketFloorZ, loopHigh, effectiveBossTopZ);
-        emitCap(loopHigh, effectiveBossTopZ, true);
+        emitBossBands(ref, pocketFloorZ, effectiveBossTopZ);
+        emitCap(buildBossULoop(ref, pocketDepthMm), effectiveBossTopZ, true);
       }
     }
 
@@ -2544,51 +2741,67 @@ export function buildConnectorKeyMesh(
   );
   const c = Math.max(0, Math.min(0.6, clearanceMm));
   const tolOffset = options.toleranceOffsetMm ?? 0;
+  const ucProfile = resolvePocketUndercutProfile(pocketDepth);
+  const tipClearance = Math.min(CONNECTOR_SEATED_TIP_CLEARANCE_MM, pocketDepth * 0.08);
+  const barbDepth = Math.max(
+    0,
+    Math.min(
+      options.barbDepthMm ?? DEFAULT_CONNECTOR_BARB_DEPTH_MM,
+      Math.max(0, ucProfile.undercutDepthMm - 0.05)
+    )
+  );
+  const armThickness = Math.max(0.6, options.armThicknessMm ?? CONNECTOR_ARM_THICKNESS_MM);
   const preload =
-    Math.max(0.05, Math.min(CONNECTOR_BASE_PRELOAD_MM, CONNECTOR_BASE_PRELOAD_MM - c)) + tolOffset;
+    Math.max(
+      0.04,
+      Math.min(CONNECTOR_MAX_SEATED_INTERFERENCE_MM - 0.03, CONNECTOR_BASE_PRELOAD_MM - c)
+    ) + tolOffset;
 
-  const bevelH = Math.min(0.24, pocketDepth * 0.35, keyTotalH * 0.3);
-  const bevelInset = Math.min(0.22, bevelH * 0.95);
-  const overTravel = 0.4;
-  const zTip = keyTotalH;
-  const zBevel = keyTotalH - bevelH;
-  const zTaperStart = Math.max(0, keyTotalH - pocketDepth - overTravel);
+  const sBarbTop = Math.max(0.2, ucProfile.undercutTopDzMm - tipClearance);
+  const sBarbPeak = Math.max(0.15, sBarbTop - barbDepth);
+  const sBarbLand = Math.max(0.1, sBarbPeak - CONNECTOR_BARB_CREST_HEIGHT_MM);
 
-  const rawLevels: Array<{ z: number; extraTipBevel: number }> = [
-    { z: 0, extraTipBevel: 0 },
-    { z: zTaperStart, extraTipBevel: 0 },
-    { z: Math.max(0, keyTotalH - pocketDepth), extraTipBevel: 0 },
-    { z: zBevel, extraTipBevel: 0 },
-    { z: zTip, extraTipBevel: bevelInset },
+  const rawZLevels = [
+    0,
+    Math.max(0, keyTotalH - pocketDepth),
+    Math.max(0, keyTotalH - sBarbTop),
+    Math.max(0, keyTotalH - sBarbPeak),
+    Math.max(0, keyTotalH - sBarbLand),
+    keyTotalH,
   ];
-  rawLevels.sort((a, b) => a.z - b.z);
+  rawZLevels.sort((a, b) => a - b);
 
-  const slices: Array<{ z: number; extraTipBevel: number }> = [];
-  for (const lv of rawLevels) {
-    const prev = slices[slices.length - 1];
-    if (prev && Math.abs(lv.z - prev.z) < 1e-4) {
-      if (lv.extraTipBevel > prev.extraTipBevel) prev.extraTipBevel = lv.extraTipBevel;
-    } else {
-      slices.push({ z: lv.z, extraTipBevel: lv.extraTipBevel });
+  const zSlices: number[] = [];
+  for (const z of rawZLevels) {
+    if (zSlices.length === 0 || Math.abs(z - zSlices[zSlices.length - 1]) > 1e-4) {
+      zSlices.push(z);
     }
   }
 
   const vBase = (u: number) =>
     CONNECTOR_THROAT_HALF_W_MM + CONNECTOR_DOVETAIL_SLOPE * (u - CONNECTOR_NECK_U_MM);
 
-  const buildSliceLoop = (z: number, extraTipBevel: number): Point2D[] => {
-    const s = keyTotalH - z;
-    let taperInset: number;
-    if (s <= bevelH) {
-      taperInset = CONNECTOR_Z_TAPER_SLOPE * (pocketDepth - bevelH);
-    } else if (s < pocketDepth + overTravel) {
-      taperInset = CONNECTOR_Z_TAPER_SLOPE * (pocketDepth - s);
-    } else {
-      taperInset = -CONNECTOR_Z_TAPER_SLOPE * overTravel;
+  const barbOffsetAtS = (s: number): number => {
+    if (barbDepth <= 1e-6) return 0;
+    if (s >= sBarbTop - 1e-6) return 0;
+    if (s >= sBarbPeak - 1e-6) {
+      return barbDepth * ((sBarbTop - s) / Math.max(1e-6, sBarbTop - sBarbPeak));
     }
-    const outerShift = taperInset + extraTipBevel;
-    const innerShift = 0.5 * taperInset;
-    const t = CONNECTOR_ARM_THICKNESS_MM;
+    if (s >= sBarbLand - 1e-6) return barbDepth;
+    return (
+      -CONNECTOR_TIP_LEAD_INSET_MM +
+      (barbDepth + CONNECTOR_TIP_LEAD_INSET_MM) * (s / Math.max(1e-6, sBarbLand))
+    );
+  };
+
+  const buildSliceLoop = (z: number): Point2D[] => {
+    const s = keyTotalH - z;
+    const effDz = Math.min(pocketDepth, s + tipClearance);
+    const shaftTaper = CONNECTOR_Z_TAPER_SLOPE * (pocketDepth - effDz);
+    const padTaper =
+      CONNECTOR_Z_TAPER_SLOPE * (pocketDepth - Math.max(effDz, ucProfile.undercutTopDzMm));
+    const bOff = barbOffsetAtS(s);
+    const tipBevel = s < 0.01 ? 0.12 : 0;
 
     const u1 = CONNECTOR_NECK_U_MM;
     const u2 = CONNECTOR_ARM_ROOT_U_MM;
@@ -2597,23 +2810,26 @@ export function buildConnectorKeyMesh(
     const u108 = CONNECTOR_ARM_PAD_END_U_MM;
     const u115 = CONNECTOR_KEY_HALF_LEN_MM;
 
-    const xOut1 = Math.max(2.1, vBase(u1) - 0.25 - outerShift * 0.4);
-    const xOut6 = Math.max(2.6, vBase(u6) - 0.25 - outerShift * 0.5);
-    const xOut76 = Math.max(2.9, vBase(u76) + preload - outerShift);
-    const xOut108 = Math.max(3.4, vBase(u108) + preload - outerShift);
-    const xOut115 = Math.max(3.3, vBase(u115) + preload - 0.35 - outerShift);
+    const xOut1 = Math.max(2.1, vBase(u1) - 0.25 - shaftTaper * 0.4 - tipBevel * 0.5);
+    const xOut6 = Math.max(2.4, vBase(u6) - 0.25 - shaftTaper * 0.5 - tipBevel * 0.5);
+    const xOut76Shaft = Math.max(2.7, vBase(u76) + preload - padTaper);
+    const xOut108Shaft = Math.max(3.0, vBase(u108) + preload - padTaper);
+    const xOut115Shaft = Math.max(2.9, vBase(u115) + preload - 0.3 - padTaper);
+    const xOut76 = Math.max(2.6, xOut76Shaft + bOff);
+    const xOut108 = Math.max(2.9, xOut108Shaft + bOff);
+    const xOut115 = Math.max(2.8, xOut115Shaft + Math.min(bOff * 0.5, barbDepth * 0.5));
 
-    const xIn115 = Math.min(xOut115 - 0.7, vBase(u115) + preload - 0.35 - t - innerShift);
-    const xIn108 = Math.min(xOut108 - 0.7, vBase(u108) + preload - t - innerShift);
-    const xIn76 = Math.min(xOut76 - 0.7, vBase(u76) + preload - t - innerShift);
-    const xIn6 = Math.min(xOut6 - 0.7, vBase(u6) - 0.25 - t - innerShift * 0.5);
-    const xIn2 = Math.min(xOut1 - 0.7, vBase(u2) - 0.25 - t);
+    const xIn115 = Math.min(xOut115 - 0.65, xOut115Shaft - armThickness);
+    const xIn108 = Math.min(xOut108 - 0.65, xOut108Shaft - armThickness);
+    const xIn76 = Math.min(xOut76 - 0.65, xOut76Shaft - armThickness);
+    const xIn6 = Math.min(xOut6 - 0.65, xOut6 - armThickness);
+    const xIn2 = Math.min(xOut1 - 0.65, vBase(u2) - 0.25 - armThickness);
 
-    const xSp2 = Math.max(0.5, Math.min(xIn2 - 0.6, 0.95));
-    const xSp6 = Math.max(0.6, Math.min(xIn6 - 0.6, 1.4));
-    const xSp76 = Math.max(0.7, Math.min(xIn76 - 0.6, 1.8));
-    const xSp108 = Math.max(0.8, Math.min(xIn108 - 0.6, 2.3));
-    const xSp115 = Math.max(0.8, Math.min(xIn115 - 0.6, 2.3));
+    const xSp2 = Math.max(0.5, Math.min(xIn2 - 0.65, 0.8));
+    const xSp6 = Math.max(0.6, Math.min(xIn6 - 0.65, 1.05));
+    const xSp76 = Math.max(0.7, Math.min(xIn76 - 0.65, 1.25));
+    const xSp108 = Math.max(0.8, Math.min(xIn108 - 0.65, 1.45));
+    const xSp115 = Math.max(0.8, Math.min(xIn115 - 0.65, 1.45));
 
     return [
       { x: xOut1, y: u1 },
@@ -2682,11 +2898,11 @@ export function buildConnectorKeyMesh(
     ];
   };
 
-  const loops = slices.map((sl) => buildSliceLoop(sl.z, sl.extraTipBevel));
+  const loops = zSlices.map((z) => buildSliceLoop(z));
   const ringN = loops[0].length;
-  const vertices = new Float32Array(slices.length * ringN * 3);
-  for (let s = 0; s < slices.length; s++) {
-    const z = slices[s].z;
+  const vertices = new Float32Array(zSlices.length * ringN * 3);
+  for (let s = 0; s < zSlices.length; s++) {
+    const z = zSlices[s];
     const loop = loops[s];
     for (let i = 0; i < ringN; i++) {
       const off = (s * ringN + i) * 3;
@@ -2701,8 +2917,8 @@ export function buildConnectorKeyMesh(
   for (let t = 0; t < botTri.indices.length; t += 3) {
     triangles.push(botTri.indices[t], botTri.indices[t + 2], botTri.indices[t + 1]);
   }
-  const topBase = (slices.length - 1) * ringN;
-  const topTri = triangulatePolyWithHoles(loops[slices.length - 1], []);
+  const topBase = (zSlices.length - 1) * ringN;
+  const topTri = triangulatePolyWithHoles(loops[zSlices.length - 1], []);
   for (let t = 0; t < topTri.indices.length; t += 3) {
     triangles.push(
       topBase + topTri.indices[t],
@@ -2710,7 +2926,7 @@ export function buildConnectorKeyMesh(
       topBase + topTri.indices[t + 2]
     );
   }
-  for (let s = 0; s < slices.length - 1; s++) {
+  for (let s = 0; s < zSlices.length - 1; s++) {
     const base0 = s * ringN;
     const base1 = (s + 1) * ringN;
     for (let i = 0; i < ringN; i++) {
@@ -2936,10 +3152,12 @@ function buildBambuProjectSettings(
   metadata: PrintMetadata
 ): string {
   const ps: Record<string, unknown> = structuredClone(bambuProjectTemplate) as Record<string, unknown>;
-  const targetCount = metadata.useGrayFilament ? 3 : 2;
-  const colours = metadata.useGrayFilament
-    ? ['#18181B', '#F8F8FA', '#7A7E86']
-    : ['#18181B', '#F8F8FA'];
+  const targetCount = metadata.singleColor ? 1 : metadata.useGrayFilament ? 3 : 2;
+  const colours = metadata.singleColor
+    ? ['#18181B']
+    : metadata.useGrayFilament
+      ? ['#18181B', '#F8F8FA', '#7A7E86']
+      : ['#18181B', '#F8F8FA'];
 
   // Synchronize all per-filament arrays (both `filament_*` and the 57 extra keys) to exact length `targetCount`
   for (const [key, val] of Object.entries(ps)) {
@@ -3632,8 +3850,8 @@ export function buildPrintInstructions(
       `  Registration:             Self-aligning backing V-lugs and V-sockets`,
       `  Seam elephant-foot comp:  ${efVal.toFixed(2)} mm chamfer on seam edges only`,
       '  Assembly:                 Lay segments face-down on a flat table, align V-registration lugs,',
-      '                            and press the compliant wedge keys rib-up into the back pockets',
-      '                            (narrow beveled tip in first) until snug.'
+      '                            and press the snap-latch keys rib-up into the back pockets',
+      '                            (narrow beveled tip in first) until the barbs click under the undercut ledges.'
     );
   }
 
@@ -3830,6 +4048,13 @@ const STROKE_FONT: Record<string, Array<[number, number, number, number]>> = {
     [0.08, 0.15, 0.28, 0.42],
     [0.08, 0.0, 0.92, 0.15],
   ],
+  '5': [
+    [0.08, 0.85, 0.92, 1.0],
+    [0.08, 0.55, 0.28, 0.85],
+    [0.08, 0.42, 0.92, 0.55],
+    [0.72, 0.15, 0.92, 0.42],
+    [0.08, 0.0, 0.92, 0.15],
+  ],
   A: [
     [0.05, 0.0, 0.25, 0.85],
     [0.75, 0.0, 0.95, 0.85],
@@ -3843,6 +4068,22 @@ const STROKE_FONT: Record<string, Array<[number, number, number, number]>> = {
     [0.25, 0.0, 0.85, 0.15],
     [0.72, 0.58, 0.92, 0.85],
     [0.72, 0.15, 0.92, 0.45],
+  ],
+  H: [
+    [0.05, 0.0, 0.25, 1.0],
+    [0.75, 0.0, 0.95, 1.0],
+    [0.25, 0.42, 0.75, 0.58],
+  ],
+  L: [
+    [0.08, 0.15, 0.28, 1.0],
+    [0.08, 0.0, 0.92, 0.15],
+  ],
+  M: [
+    [0.05, 0.0, 0.22, 1.0],
+    [0.78, 0.0, 0.95, 1.0],
+    [0.22, 0.75, 0.42, 0.95],
+    [0.58, 0.75, 0.78, 0.95],
+    [0.42, 0.42, 0.58, 0.75],
   ],
 };
 
@@ -3888,22 +4129,10 @@ function makeCouponProcessedPanel(
   heightMm: number,
   filament: FilamentConfig
 ): ProcessedPanel {
-  const totalDetail = getTotalDetailLayers(filament);
   const cols = 13;
   const rows = 9;
   const layerGrid = new Uint8Array(cols * rows);
   const floatLayerGrid = new Float32Array(cols * rows);
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const x = (c / (cols - 1)) * widthMm;
-      const onStripe =
-        Math.abs(x - 15) <= 2.6 || Math.abs(x - 30) <= 2.6 || Math.abs(x - 45) <= 2.6;
-      const v = onStripe ? totalDetail : 0;
-      const idx = r * cols + c;
-      layerGrid[idx] = v;
-      floatLayerGrid[idx] = v;
-    }
-  }
   const schedule = getLayerHeightSchedule(filament);
   const emptyImg = {
     width: cols,
@@ -3928,6 +4157,21 @@ function makeCouponProcessedPanel(
   };
 }
 
+function measureEmbossedTextWidth(text: string, charHeightMm: number): number {
+  const charW = charHeightMm * 0.62;
+  const gapW = charHeightMm * 0.24;
+  let width = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === ' ') {
+      width += charW * 0.55;
+    } else {
+      width += charW + gapW;
+    }
+  }
+  return text.length > 0 && text[text.length - 1] !== ' ' ? Math.max(0, width - gapW) : width;
+}
+
 export function buildConnectorCouponVariantMeshes(
   variant: CouponVariantSpec,
   layout: LayoutConfig,
@@ -3937,6 +4181,8 @@ export function buildConnectorCouponVariantMeshes(
   sideAParts: MultiMaterialPart[];
   sideBParts: MultiMaterialPart[];
   keyMesh: MeshData;
+  sideWidthMm: number;
+  sideHeightMm: number;
   pocketDepthMm: number;
   totalZMm: number;
   slabTopZMm: number;
@@ -3945,7 +4191,7 @@ export function buildConnectorCouponVariantMeshes(
   keyTotalHeightMm: number;
 } {
   const sideW = 60;
-  const sideH = 40;
+  const sideH = 36;
   const panelHeightTotal = sideH * 2;
   const couponFilament: FilamentConfig = {
     ...filament,
@@ -3996,29 +4242,25 @@ export function buildConnectorCouponVariantMeshes(
   });
 
   const labelHeightMm = 0.4;
+  const charHeightMm = 4.6;
   const labelTextA = `${variant.label} A`;
   const labelTextB = `${variant.label} B`;
-  const textMeshA = buildEmbossedTextMesh(labelTextA, 16, 22, geom.slabTopZMm, labelHeightMm, 5.2, 0.9);
-  const textMeshB = buildEmbossedTextMesh(labelTextB, 16, 12, geom.slabTopZMm, labelHeightMm, 5.2, 0.9);
+  const originXA = Math.max(4, (sideW - measureEmbossedTextWidth(labelTextA, charHeightMm)) * 0.5);
+  const originXB = Math.max(4, (sideW - measureEmbossedTextWidth(labelTextB, charHeightMm)) * 0.5);
+  const textMeshA = buildEmbossedTextMesh(labelTextA, originXA, 22, geom.slabTopZMm, labelHeightMm, charHeightMm, 0.85);
+  const textMeshB = buildEmbossedTextMesh(labelTextB, originXB, 9, geom.slabTopZMm, labelHeightMm, charHeightMm, 0.85);
 
   const attachLabel = (parts: MultiMaterialPart[], labelMesh: MeshData): MultiMaterialPart[] => {
-    let attached = false;
-    const next = parts.map((p) => {
-      if (p.name === 'Black') {
-        attached = true;
-        return { ...p, mesh: mergeMeshData([p.mesh, labelMesh]) };
-      }
-      return p;
-    });
-    if (!attached) {
-      next.push({ name: 'Black', mesh: labelMesh, extruder: 1, colorHex: FILAMENT_COLORS.black });
-    }
-    return next;
+    const meshes = parts.map((p) => p.mesh);
+    meshes.push(labelMesh);
+    return [{ name: 'Black', mesh: mergeMeshData(meshes), extruder: 1, colorHex: FILAMENT_COLORS.black }];
   };
 
   const keyMesh = buildConnectorKeyMesh(geom.keyTotalHeightMm, layout.connectorClearanceMm, {
     pocketDepthMm: geom.pocketDepthMm,
     drawMm,
+    barbDepthMm: variant.barbDepthMm,
+    armThicknessMm: variant.armThicknessMm,
   });
 
   return {
@@ -4026,6 +4268,8 @@ export function buildConnectorCouponVariantMeshes(
     sideAParts: attachLabel(builtA.parts, textMeshA),
     sideBParts: attachLabel(builtB.parts, textMeshB),
     keyMesh,
+    sideWidthMm: sideW,
+    sideHeightMm: sideH,
     pocketDepthMm: geom.pocketDepthMm,
     totalZMm: geom.bossTopZMm,
     slabTopZMm: geom.slabTopZMm,
@@ -4064,15 +4308,15 @@ export async function buildConnectorTestCoupon3mf(
     const built = buildConnectorCouponVariantMeshes(variant, layout, filament);
     const plateIndex = singlePlate ? 1 : i < 3 ? 1 : 2;
     const rowInPlate = singlePlate ? i : i < 3 ? i : i - 3;
-    const rowsOnThisPlate = singlePlate ? 5 : plateIndex === 1 ? 3 : 2;
-    const rowPitch = 44;
-    const totalGridH = rowsOnThisPlate * rowPitch - 4;
+    const rowsOnThisPlate = singlePlate ? COUPON_VARIANTS.length : 3;
+    const rowPitch = 38.5;
+    const totalGridH = (rowsOnThisPlate - 1) * rowPitch + built.sideHeightMm;
     const rowY = -totalGridH * 0.5 + rowInPlate * rowPitch;
 
-    const sideAX = singlePlate ? -83 : -72;
-    const sideBX = singlePlate ? -17 : -6;
-    const key1X = singlePlate ? 54 : 58;
-    const key2X = singlePlate ? 74 : 78;
+    const sideAX = singlePlate ? -88 : -72;
+    const sideBX = singlePlate ? -22 : -6;
+    const key1X = singlePlate ? 55 : 58;
+    const key2X = singlePlate ? 73 : 76;
 
     const nameA = `coupon_${variant.id}_A`;
     const nameB = `coupon_${variant.id}_B`;
@@ -4107,7 +4351,7 @@ export async function buildConnectorTestCoupon3mf(
       widthMm: 0,
       heightMm: 0,
       offsetX: key1X,
-      offsetY: rowY + 20,
+      offsetY: rowY + built.sideHeightMm * 0.5,
       skipLayerRanges: true,
       parts: [{ name: nameK1, mesh: built.keyMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
     });
@@ -4118,7 +4362,7 @@ export async function buildConnectorTestCoupon3mf(
       widthMm: 0,
       heightMm: 0,
       offsetX: key2X,
-      offsetY: rowY + 20,
+      offsetY: rowY + built.sideHeightMm * 0.5,
       skipLayerRanges: true,
       parts: [{ name: nameK2, mesh: built.keyMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
     });
@@ -4128,7 +4372,7 @@ export async function buildConnectorTestCoupon3mf(
   const blob = await generateMultiMaterial3mfBlob(
     groups,
     {
-      title: 'PanelForge Connector Test Coupon (-0.2 to +0.2 mm)',
+      title: 'PanelForge Snap-Latch Test Coupon (0 & +0.05 mm, L/M/H)',
       orientation: 'face-down',
       layerHeightMm: filament.layerHeightMm,
       initialLayerHeightMm: filament.initialLayerHeightMm,
@@ -4140,6 +4384,7 @@ export async function buildConnectorTestCoupon3mf(
       whiteLayers: filament.whiteLayers,
       useGrayFilament: false,
       grayLayers: 0,
+      singleColor: true,
       profileName: filament.profileName,
     },
     { plateWidthMm: plateW, plateHeightMm: plateH }
