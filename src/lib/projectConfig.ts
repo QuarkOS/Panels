@@ -108,11 +108,29 @@ export function parseProjectConfig(jsonText: string): ProjectConfigFile {
     activeRamps: rawFilament.activeRamps,
   };
 
+  const rawLayout = obj.layout;
+  const pocketDepthMm = rawLayout.connectorPocketDepthMm ?? 2.2;
+  const proudMm = rawLayout.connectorProudMm ?? 0.6;
+  const layout: LayoutConfig = {
+    ...rawLayout,
+    connectorDrawMm: rawLayout.connectorDrawMm ?? 0.15,
+    connectorPocketDepthMm: pocketDepthMm,
+    connectorProudMm: proudMm,
+    connectorRibHeightMm: rawLayout.connectorRibHeightMm ?? pocketDepthMm + proudMm,
+    connectorElephantFootMm: rawLayout.connectorElephantFootMm ?? 0.15,
+    seamContentAware: rawLayout.seamContentAware ?? true,
+    seamSearchWindowMm: rawLayout.seamSearchWindowMm ?? 10,
+    seamShiplap: rawLayout.seamShiplap ?? true,
+    seamDarkEdgeEnabled: rawLayout.seamDarkEdgeEnabled ?? true,
+    seamDarkEdgeWidthMm: rawLayout.seamDarkEdgeWidthMm ?? 0.45,
+    seamDarkEdgeThreshold: rawLayout.seamDarkEdgeThreshold ?? 0.35,
+  };
+
   return {
     version: 1,
     savedAt: typeof obj.savedAt === 'string' ? obj.savedAt : new Date().toISOString(),
     imageDataUrl: obj.imageDataUrl ?? null,
-    layout: obj.layout,
+    layout,
     panels: obj.panels,
     filament,
     tone: obj.tone,

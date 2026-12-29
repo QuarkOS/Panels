@@ -50,6 +50,17 @@ export interface LayoutConfig {
   sectionsPerPanel: number; // 0 = Auto fit plate, 1..4 = manual vertical sections
   connectorStyle: ConnectorStyle;
   connectorClearanceMm: number; // X/Y shrink clearance for snap-in bowtie keys
+  connectorDrawMm?: number;
+  connectorPocketDepthMm?: number;
+  connectorProudMm?: number;
+  connectorRibHeightMm?: number;
+  connectorElephantFootMm?: number;
+  seamContentAware?: boolean;
+  seamSearchWindowMm?: number;
+  seamShiplap?: boolean;
+  seamDarkEdgeEnabled?: boolean;
+  seamDarkEdgeWidthMm?: number;
+  seamDarkEdgeThreshold?: number;
   mappingMode: MappingMode;
   imageScale: number;
   imagePanX: number; // -1 to 1
@@ -144,10 +155,12 @@ export interface PrintMetadata {
   earlyLayerHeightMm?: number;
   backingLayerHeightMm?: number;
   baseLayers: number;
+  bossExtraLayers?: number;
   whiteLayers: number;
   useGrayFilament: boolean;
   grayLayers: number;
   profileName: string;
+  singleColor?: boolean;
   notes?: string;
 }
 
