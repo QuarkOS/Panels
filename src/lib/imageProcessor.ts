@@ -1,0 +1,447 @@
+import type {
+  CropBox,
+  FilamentConfig,
+  LayoutConfig,
+  PanelConfig,
+  ProcessedPanel,
+  ToneConfig,
+} from '../types';
+import {
+  buildDualBackingPalette,
+  getActiveCurve,
+  getActiveRampKeys,
+  getLayerHeightSchedule,
+  getTotalDetailLayers,
+  luminanceToContinuousLayer,
+  luminanceToLayer,
+  luminanceToPaletteEntry,
+} from './calibration';
+
+// Normalized 4x4 Bayer threshold matrix centered around 0 (-0.5..+0.5)
+const BAYER_4X4 = [
+  0, 8, 2, 10,
+  12, 4, 14, 6,
+  3, 11, 1, 9,
+  15, 7, 13, 5,
+].map((v) => (v + 0.5) / 16 - 0.5);
+
+export function getPanelHeightMm(panel: PanelConfig, layout: LayoutConfig): number {
+  return panel.heightMmOverride !== null ? panel.heightMmOverride : layout.panelHeightMm;
+}
+
+export interface WallBounds {
+  totalWidthMm: number;
+  minYMm: number;
+  maxYMm: number;
+  totalHeightMm: number;
+  panelRects: Array<{
+    id: number;
+    x: number;
+    y: number; // Top edge in wall coords where lower y = higher on wall
+    width: number;
+    height: number;
+    yOffsetMm: number;
+  }>;
+}
+
+/** Compute the physical wall bounding box and each panel's position in mm. */
+export function computeWallBounds(panels: PanelConfig[], layout: LayoutConfig): WallBounds {
+  const count = panels.length;
+  const totalWidthMm = count * layout.panelWidthMm + Math.max(0, count - 1) * layout.gapMm;
+
+  let minYMm = Infinity;
+  let maxYMm = -Infinity;
+
+  const panelRects = panels.map((p, i) => {
+    const x = i * (layout.panelWidthMm + layout.gapMm);
+    const height = getPanelHeightMm(p, layout);
+    // Positive yOffsetMm lifts the panel UP on the wall (smaller CSS/image top Y)
+    const centerY = 0;
+    const y = centerY - height / 2 - p.yOffsetMm;
+    if (y < minYMm) minYMm = y;
+    if (y + height > maxYMm) maxYMm = y + height;
+    return {
+      id: p.id,
+      x,
+      y,
+      width: layout.panelWidthMm,
+      height,
+      yOffsetMm: p.yOffsetMm,
+    };
+  });
+
+  if (!Number.isFinite(minYMm)) {
+    minYMm = -layout.panelHeightMm / 2;
+    maxYMm = layout.panelHeightMm / 2;
+  }
+
+  return {
+    totalWidthMm,
+    minYMm,
+    maxYMm,
+    totalHeightMm: maxYMm - minYMm,
+    panelRects,
+  };
+}
+
+function getSourceDimensions(img: HTMLImageElement | HTMLCanvasElement): { w: number; h: number } {
+  if (img instanceof HTMLCanvasElement) {
+    return { w: img.width, h: img.height };
+  }
+  return { w: img.naturalWidth || img.width, h: img.naturalHeight || img.height };
+}
+
+/**
+ * Adjust a crop box so its physical aspect ratio in image pixels matches
+ * the panel's physical aspect ratio (panelWidthMm / panelHeightMm),
+ * keeping its center and normalized height preserved.
+ */
+export function adjustCropBoxAspect(
+  box: CropBox,
+  srcW: number,
+  srcH: number,
+  panelWidthMm: number,
+  panelHeightMm: number
+): CropBox {
+  const safeSrcW = Math.max(1, srcW);
+  const safeSrcH = Math.max(1, srcH);
+  const targetAspect = panelWidthMm / Math.max(1, panelHeightMm);
+  const h = Math.max(0.08, box.h);
+  const w = (h * safeSrcH * targetAspect) / safeSrcW;
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  return {
+    x: cx - w / 2,
+    y: cy - h / 2,
+    w,
+    h,
+  };
+}
+
+/**
+ * Project the current staggered wall layout onto the source image to create
+ * initial aspect-locked normalized crop boxes for every panel.
+ */
+export function computeDefaultCropBoxes(
+  source: HTMLImageElement | HTMLCanvasElement,
+  panels: PanelConfig[],
+  layout: LayoutConfig
+): CropBox[] {
+  const { w: srcW, h: srcH } = getSourceDimensions(source);
+  const bounds = computeWallBounds(panels, layout);
+  const wallW = bounds.totalWidthMm;
+  const wallH = bounds.totalHeightMm;
+  const imgAspect = srcW / Math.max(1, srcH);
+  const wallAspect = wallW / Math.max(1, wallH);
+  const userScale = Math.max(0.2, layout.imageScale);
+
+  let fitW: number;
+  let fitH: number;
+  if (imgAspect > wallAspect) {
+    fitH = wallH;
+    fitW = fitH * imgAspect;
+  } else {
+    fitW = wallW;
+    fitH = fitW / imgAspect;
+  }
+
+  const drawW = fitW * userScale;
+  const drawH = fitH * userScale;
+  const centerWallX = wallW / 2 + layout.imagePanX * (wallW * 0.45);
+  const centerWallY = bounds.minYMm + wallH / 2 + layout.imagePanY * (wallH * 0.45);
+  const imgLeftWall = centerWallX - drawW / 2;
+  const imgTopWall = centerWallY - drawH / 2;
+
+  return bounds.panelRects.map((rect) => ({
+    x: (rect.x - imgLeftWall) / drawW,
+    y: (rect.y - imgTopWall) / drawH,
+    w: rect.width / drawW,
+    h: rect.height / drawH,
+  }));
+}
+
+/** Apply tone controls (brightness, contrast, gamma, black crush, white clip, invert). */
+function applyTone(rawLum: number, tone: ToneConfig): number {
+  let v = rawLum;
+  if (tone.invert) v = 1 - v;
+
+  // Brightness shift
+  v += (tone.brightness / 100) * 0.45;
+
+  // Contrast around 0.5
+  const cFactor = Math.pow((tone.contrast + 100) / 100, 1.4);
+  v = (v - 0.5) * cFactor + 0.5;
+
+  v = Math.max(0, Math.min(1, v));
+
+  // Gamma
+  if (tone.gamma !== 1) {
+    v = Math.pow(v, 1 / Math.max(0.2, tone.gamma));
+  }
+
+  // Black crush & white clip remap
+  const bMin = (tone.blackCrush / 100) * 0.48;
+  const wMax = 1 - (tone.whiteClip / 100) * 0.48;
+  if (wMax > bMin + 0.01) {
+    v = (v - bMin) / (wMax - bMin);
+  } else {
+    v = v >= bMin ? 1 : 0;
+  }
+
+  return Math.max(0, Math.min(1, v));
+}
+
+/**
+ * Color ramp for the "Layer map" preview mode: deep slate-black -> cool blue -> cyan -> bright white.
+ */
+function layerStepToMapColor(step: number, maxStep: number): [number, number, number] {
+  const t = maxStep > 0 ? step / maxStep : 0;
+  if (t <= 0) return [18, 22, 29];
+  if (t < 0.33) {
+    const u = t / 0.33;
+    return [
+      Math.round(18 + u * 22),
+      Math.round(22 + u * 75),
+      Math.round(29 + u * 168),
+    ];
+  }
+  if (t < 0.66) {
+    const u = (t - 0.33) / 0.33;
+    return [
+      Math.round(40 + u * 18),
+      Math.round(97 + u * 100),
+      Math.round(197 + u * 35),
+    ];
+  }
+  const u = (t - 0.66) / 0.34;
+  return [
+    Math.round(58 + u * 192),
+    Math.round(197 + u * 55),
+    Math.round(232 + u * 20),
+  ];
+}
+
+/**
+ * Process a single panel into a discrete layer grid and 3 preview ImageDatas.
+ * When `forExport` is true, uses exact mesh resolution (`panelWidth / resolutionMm`).
+ * For interactive previews, caps grid resolution so dragging/sliders stay 60fps.
+ */
+export function processPanel(
+  source: HTMLImageElement | HTMLCanvasElement,
+  panel: PanelConfig,
+  allPanels: PanelConfig[],
+  layout: LayoutConfig,
+  filament: FilamentConfig,
+  tone: ToneConfig,
+  options: { forExport?: boolean; maxPreviewDim?: number } = {}
+): ProcessedPanel {
+  const { w: srcW, h: srcH } = getSourceDimensions(source);
+  const bounds = computeWallBounds(allPanels, layout);
+  const rect = bounds.panelRects.find((r) => r.id === panel.id) ?? bounds.panelRects[0];
+  const widthMm = rect.width;
+  const heightMm = rect.height;
+
+  const exactCols = Math.max(2, Math.round(widthMm / Math.max(0.2, filament.resolutionMm)) + 1);
+  const exactRows = Math.max(2, Math.round(heightMm / Math.max(0.2, filament.resolutionMm)) + 1);
+
+  let cols = exactCols;
+  let rows = exactRows;
+
+  if (!options.forExport) {
+    const maxDim = options.maxPreviewDim ?? 220;
+    const scale = Math.min(1, maxDim / Math.max(cols, rows));
+    if (scale < 1) {
+      cols = Math.max(2, Math.round(cols * scale));
+      rows = Math.max(2, Math.round(rows * scale));
+    }
+  }
+
+  // Draw cropped portion of source image into an offscreen canvas of size (cols x rows)
+  const canvas = document.createElement('canvas');
+  canvas.width = cols;
+  canvas.height = rows;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    throw new Error('Could not acquire 2D canvas context');
+  }
+
+  // Fill black background outside image bounds
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, cols, rows);
+
+  if (tone.smoothing > 0) {
+    ctx.filter = `blur(${(tone.smoothing * 0.65).toFixed(2)}px)`;
+  }
+
+  const userScale = Math.max(0.2, layout.imageScale);
+
+  const drawSourceRegion = (sx: number, sy: number, sw: number, sh: number) => {
+    const dx = sx < 0 ? (-sx / sw) * cols : 0;
+    const dy = sy < 0 ? (-sy / sh) * rows : 0;
+    const sxClamped = Math.max(0, sx);
+    const syClamped = Math.max(0, sy);
+    const sRight = Math.min(srcW, sx + sw);
+    const sBottom = Math.min(srcH, sy + sh);
+    const swClamped = sRight - sxClamped;
+    const shClamped = sBottom - syClamped;
+
+    if (swClamped > 0 && shClamped > 0) {
+      const dw = (swClamped / sw) * cols;
+      const dh = (shClamped / sh) * rows;
+      ctx.drawImage(source, sxClamped, syClamped, swClamped, shClamped, dx, dy, dw, dh);
+    }
+  };
+
+  if (layout.mappingMode === 'boxes' && panel.cropBox) {
+    const box = panel.cropBox;
+    drawSourceRegion(box.x * srcW, box.y * srcH, box.w * srcW, box.h * srcH);
+  } else if (layout.mappingMode === 'wall') {
+    // Cover the entire staggered wall bounding box with the artwork
+    const wallW = bounds.totalWidthMm;
+    const wallH = bounds.totalHeightMm;
+    const imgAspect = srcW / Math.max(1, srcH);
+    const wallAspect = wallW / Math.max(1, wallH);
+
+    let fitW: number;
+    let fitH: number;
+    if (imgAspect > wallAspect) {
+      fitH = wallH;
+      fitW = fitH * imgAspect;
+    } else {
+      fitW = wallW;
+      fitH = fitW / imgAspect;
+    }
+
+    const drawW = fitW * userScale;
+    const drawH = fitH * userScale;
+    const centerWallX = wallW / 2 + layout.imagePanX * (wallW * 0.45);
+    const centerWallY = bounds.minYMm + wallH / 2 + layout.imagePanY * (wallH * 0.45);
+
+    const imgLeftWall = centerWallX - drawW / 2;
+    const imgTopWall = centerWallY - drawH / 2;
+
+    // Map wall mm to source px
+    const sx = ((rect.x - imgLeftWall) / drawW) * srcW;
+    const sy = ((rect.y - imgTopWall) / drawH) * srcH;
+    const sw = (rect.width / drawW) * srcW;
+    const sh = (rect.height / drawH) * srcH;
+
+    drawSourceRegion(sx, sy, sw, sh);
+  } else {
+    // Panel-locked: fit entire image inside each panel independently
+    const imgAspect = srcW / Math.max(1, srcH);
+    const panelAspect = widthMm / Math.max(1, heightMm);
+    let drawW: number;
+    let drawH: number;
+    if (imgAspect > panelAspect) {
+      drawH = rows * userScale;
+      drawW = drawH * imgAspect;
+    } else {
+      drawW = cols * userScale;
+      drawH = drawW / imgAspect;
+    }
+    const dx = (cols - drawW) / 2 - layout.imagePanX * cols * 0.4;
+    const dy = (rows - drawH) / 2 - layout.imagePanY * rows * 0.4;
+    ctx.drawImage(source, 0, 0, srcW, srcH, dx, dy, drawW, drawH);
+  }
+
+  ctx.filter = 'none';
+
+  const sourceData = ctx.getImageData(0, 0, cols, rows);
+  const srcBytes = sourceData.data;
+
+  const curve = getActiveCurve(filament);
+  const activeKeys = getActiveRampKeys(filament);
+  const useMultiPalette = activeKeys.length > 1 || activeKeys[0] !== 'white-on-black';
+  const palette = useMultiPalette ? buildDualBackingPalette(filament) : null;
+  const totalSteps = getTotalDetailLayers(filament);
+  const layerGrid = new Uint8Array(cols * rows);
+  const floatLayerGrid = new Float32Array(cols * rows);
+  const backingGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
+  const fgGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
+  const bgGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
+  const colorCode = (id: 'black' | 'gray' | 'white') => (id === 'black' ? 0 : id === 'gray' ? 1 : 2);
+  const simulatedData = new ImageData(cols, rows);
+  const layerMapData = new ImageData(cols, rows);
+  const simBytes = simulatedData.data;
+  const mapBytes = layerMapData.data;
+
+  const ditherStrength = filament.dithering === 'bayer' ? 1 / Math.max(4, totalSteps * 1.1) : 0;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const idx = r * cols + c;
+      const p = idx * 4;
+      const lumRaw = (0.2126 * srcBytes[p] + 0.7152 * srcBytes[p + 1] + 0.0722 * srcBytes[p + 2]) / 255;
+      let lum = applyTone(lumRaw, tone);
+
+      if (ditherStrength > 0) {
+        const b = BAYER_4X4[(r & 3) * 4 + (c & 3)];
+        lum = Math.max(0, Math.min(1, lum + b * ditherStrength));
+      }
+
+      let step: number;
+      let fStep: number;
+      let simBrightness: number;
+
+      if (palette && backingGrid && fgGrid && bgGrid) {
+        const entry = luminanceToPaletteEntry(lum, palette);
+        step = entry.layers;
+        fStep = entry.layers;
+        fgGrid[idx] = colorCode(entry.foreground);
+        bgGrid[idx] = colorCode(entry.background);
+        backingGrid[idx] = entry.background === 'gray' ? 1 : 0;
+        simBrightness = entry.brightness;
+      } else {
+        fStep = luminanceToContinuousLayer(lum, curve);
+        step = luminanceToLayer(lum, curve);
+        simBrightness = curve[step];
+      }
+
+      floatLayerGrid[idx] = fStep;
+      layerGrid[idx] = step;
+
+      // Simulated print uses the exact calibrated curve brightness for that tone
+      const simVal = Math.round(simBrightness * 255);
+      simBytes[p] = simVal;
+      simBytes[p + 1] = simVal;
+      simBytes[p + 2] = simVal;
+      simBytes[p + 3] = 255;
+
+      // Layer map tint
+      const [mr, mg, mb] = layerStepToMapColor(step, totalSteps);
+      mapBytes[p] = mr;
+      mapBytes[p + 1] = mg;
+      mapBytes[p + 2] = mb;
+      mapBytes[p + 3] = 255;
+    }
+  }
+
+  const schedule = getLayerHeightSchedule(filament);
+  const baseZMm = schedule.backingZMm;
+  const maxZMm = schedule.totalZMm;
+
+  // Estimate final export triangle count (top grid + sides + bottom fan)
+  const perimeter = 2 * (exactCols - 1) + 2 * (exactRows - 1);
+  const triangleCount = 2 * (exactCols - 1) * (exactRows - 1) + 2 * perimeter + perimeter;
+
+  return {
+    id: panel.id,
+    widthMm,
+    heightMm,
+    yOffsetMm: panel.yOffsetMm,
+    cols,
+    rows,
+    layerGrid,
+    floatLayerGrid,
+    ...(backingGrid ? { backingGrid } : {}),
+    ...(fgGrid ? { fgGrid } : {}),
+    ...(bgGrid ? { bgGrid } : {}),
+    simulatedData,
+    sourceData,
+    layerMapData,
+    maxZMm,
+    baseZMm,
+    triangleCount,
+  };
+}

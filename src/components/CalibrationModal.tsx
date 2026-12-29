@@ -1,0 +1,968 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Download, FileJson, RotateCcw, Save, Trash2, Upload, X } from 'lucide-react';
+import type { CalibrationProfile, FilamentColorId, FilamentConfig, RampPairKey } from '../types';
+import {
+  buildDualBackingPalette,
+  buildPaletteJson,
+  clearCalibrationProfile,
+  computeTheoreticalPairCurve,
+  deleteSavedPalette,
+  getActiveRampKeys,
+  getLayerHeightSchedule,
+  getRampCurve,
+  getTotalDetailLayers,
+  loadSavedPalettes,
+  normalizeCurveMonotonic,
+  parsePaletteJson,
+  parseRampPairKey,
+  resampleCurve,
+  samplePhotoAlongLine,
+  samplePhotoWithA4Reference,
+  saveCalibrationProfile,
+  upsertSavedPalette,
+} from '../lib/calibration';
+import {
+  buildCalibrationSwatchParts,
+  downloadBlob,
+  generateMultiMaterial3mfBlob,
+} from '../lib/mesh3mf';
+
+interface CalibrationModalProps {
+  filament: FilamentConfig;
+  onFilamentChange: (patch: Partial<FilamentConfig>) => void;
+  onClose: () => void;
+}
+
+const COLOR_OPTIONS: Array<{ id: FilamentColorId; label: string; slot: number; dot: string }> = [
+  { id: 'white', label: 'White', slot: 2, dot: '#f8f8fa' },
+  { id: 'gray', label: 'Gray', slot: 3, dot: '#7a7e86' },
+  { id: 'black', label: 'Black', slot: 1, dot: '#18181b' },
+];
+
+const COLOR_META: Record<FilamentColorId, { label: string; slot: number; dot: string }> = {
+  black: { label: 'Black', slot: 1, dot: '#18181b' },
+  white: { label: 'White', slot: 2, dot: '#f8f8fa' },
+  gray: { label: 'Gray', slot: 3, dot: '#7a7e86' },
+};
+
+function pairKey(fg: FilamentColorId, bg: FilamentColorId): RampPairKey {
+  return `${fg}-on-${bg}` as RampPairKey;
+}
+
+const DEFAULT_CHECKLIST_KEYS: RampPairKey[] = [
+  'white-on-black',
+  'white-on-gray',
+  'gray-on-black',
+];
+
+export function CalibrationModal({
+  filament,
+  onFilamentChange,
+  onClose,
+}: CalibrationModalProps) {
+  const totalSteps = getTotalDetailLayers(filament);
+  const stepCount = totalSteps + 1;
+  const schedule = getLayerHeightSchedule(filament);
+
+  const [foreground, setForeground] = useState<FilamentColorId>('white');
+  const [background, setBackground] = useState<FilamentColorId>('black');
+
+  const [pairDrafts, setPairDrafts] = useState<Record<string, number[]>>(() => {
+    const init: Record<string, number[]> = {
+      'white-on-black': getRampCurve(filament, 'white-on-black'),
+      'white-on-gray': getRampCurve(filament, 'white-on-gray'),
+      'gray-on-black': getRampCurve(filament, 'gray-on-black'),
+      ...(filament.calibratedRamps
+        ? Object.fromEntries(
+            Object.entries(filament.calibratedRamps).map(([k, v]) => [
+              k,
+              resampleCurve(v ?? [], stepCount),
+            ])
+          )
+        : {}),
+    };
+    return init;
+  });
+
+  const [activeRamps, setActiveRamps] = useState<RampPairKey[]>(() =>
+    getActiveRampKeys(filament)
+  );
+
+  const [editedPairs, setEditedPairs] = useState<Record<string, boolean>>(() => ({
+    'white-on-black': Boolean(
+      filament.calibratedRamps?.['white-on-black']?.length || filament.measuredSteps.length >= 2
+    ),
+    'white-on-gray': Boolean(
+      filament.calibratedRamps?.['white-on-gray']?.length ||
+        (filament.measuredGraySteps && filament.measuredGraySteps.length >= 2)
+    ),
+    'gray-on-black': Boolean(
+      filament.calibratedRamps?.['gray-on-black']?.length ||
+        (filament.measuredGrayOnBlackSteps && filament.measuredGrayOnBlackSteps.length >= 2)
+    ),
+  }));
+
+  const [profileName, setProfileName] = useState(
+    filament.calibrationMode === 'measured' ? filament.profileName : 'My White PLA'
+  );
+  const [savedPalettes, setSavedPalettes] = useState<CalibrationProfile[]>(() => loadSavedPalettes());
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [isGenerating, setIsGenerating] = useState(false);
+
+  const photoCanvasRef = useRef<HTMLCanvasElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const paletteInputRef = useRef<HTMLInputElement>(null);
+  const [photoImg, setPhotoImg] = useState<HTMLImageElement | null>(null);
+  const [linePts, setLinePts] = useState({ x1: 0.12, y1: 0.5, x2: 0.88, y2: 0.5 });
+  const [useA4Ref, setUseA4Ref] = useState(true);
+  const [a4OffsetFrac, setA4OffsetFrac] = useState(0.18);
+  const draggingHandle = useRef<'p1' | 'p2' | null>(null);
+
+  const activeKey = pairKey(foreground, background);
+  const theoretical = computeTheoreticalPairCurve(filament, foreground, background);
+  const draftSteps = pairDrafts[activeKey] ?? theoretical;
+  const isActiveCalibrated = Boolean(editedPairs[activeKey]);
+
+  const setActiveDraft = (steps: number[], markEdited = true) => {
+    setPairDrafts((prev) => ({ ...prev, [activeKey]: steps }));
+    if (markEdited) {
+      setEditedPairs((prev) => ({ ...prev, [activeKey]: true }));
+      setActiveRamps((prev) => (prev.includes(activeKey) ? prev : [...prev, activeKey]));
+    }
+  };
+
+  const toggleRampActive = (key: RampPairKey) => {
+    setActiveRamps((prev) => {
+      if (prev.includes(key)) {
+        return prev.length > 1 ? prev.filter((k) => k !== key) : prev;
+      }
+      return [...prev, key];
+    });
+  };
+
+  const selectForeground = (nextFg: FilamentColorId) => {
+    if (nextFg === background) {
+      setBackground(foreground);
+    }
+    setForeground(nextFg);
+    setStatusMsg(null);
+  };
+
+  const selectBackground = (nextBg: FilamentColorId) => {
+    if (nextBg === foreground) {
+      setForeground(background);
+    }
+    setBackground(nextBg);
+    setStatusMsg(null);
+  };
+
+  // Capture Ctrl+V directly inside the calibration modal so pasted swatch photos
+  // do NOT replace the main wall artwork behind the modal.
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            e.stopPropagation();
+            loadPhotoFile(file);
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste, true);
+    return () => window.removeEventListener('paste', onPaste, true);
+  }, []);
+
+  useEffect(() => {
+    setPairDrafts((prev) => {
+      const next: Record<string, number[]> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        next[k] = resampleCurve(v, stepCount);
+      }
+      return next;
+    });
+  }, [stepCount]);
+
+  useEffect(() => {
+    const canvas = photoCanvasRef.current;
+    if (!canvas || !photoImg) return;
+    const maxW = 560;
+    const scale = Math.min(1, maxW / Math.max(1, photoImg.naturalWidth));
+    const cw = Math.round(photoImg.naturalWidth * scale);
+    const ch = Math.round(photoImg.naturalHeight * scale);
+    canvas.width = cw;
+    canvas.height = ch;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(photoImg, 0, 0, cw, ch);
+
+    const x1 = linePts.x1 * cw;
+    const y1 = linePts.y1 * ch;
+    const x2 = linePts.x2 * cw;
+    const y2 = linePts.y2 * ch;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lineLen = Math.max(1, Math.hypot(dx, dy));
+    const nx = -dy / lineLen;
+    const ny = dx / lineLen;
+    const offPx = Math.max(14, lineLen * a4OffsetFrac);
+
+    if (useA4Ref) {
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.85)';
+      ctx.lineWidth = 1.5;
+      for (const sign of [1, -1]) {
+        ctx.beginPath();
+        ctx.moveTo(x1 + nx * offPx * sign, y1 + ny * offPx * sign);
+        ctx.lineTo(x2 + nx * offPx * sign, y2 + ny * offPx * sign);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    ctx.strokeStyle = '#2563eb';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    for (let i = 0; i < stepCount; i++) {
+      const t = i / (stepCount - 1);
+      const px = x1 + dx * t;
+      const py = y1 + dy * t;
+
+      if (useA4Ref) {
+        ctx.fillStyle = '#10b981';
+        ctx.beginPath();
+        ctx.arc(px + nx * offPx, py + ny * offPx, 2.5, 0, Math.PI * 2);
+        ctx.arc(px - nx * offPx, py - ny * offPx, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(px, py, i === 0 || i === stepCount - 1 ? 8 : 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }, [photoImg, linePts, stepCount, useA4Ref, a4OffsetFrac]);
+
+  const handleDownloadSwatch = async () => {
+    setIsGenerating(true);
+    setStatusMsg(null);
+    try {
+      const { parts, widthMm, heightMm } = buildCalibrationSwatchParts(filament, {
+        foreground,
+        background,
+      });
+      const fgMeta = COLOR_META[foreground];
+      const bgMeta = COLOR_META[background];
+      const usesGray = foreground === 'gray' || background === 'gray';
+
+      const blob = await generateMultiMaterial3mfBlob(
+        [
+          {
+            name: 'calibration_swatch',
+            parts,
+            plateIndex: 1,
+            plateName: `${fgMeta.label}_on_${bgMeta.label}`,
+            widthMm,
+            heightMm,
+          },
+        ],
+        {
+          title: `PanelForge Calibration Swatch (${fgMeta.label} on ${bgMeta.label})`,
+          orientation: filament.orientation,
+          layerHeightMm: filament.layerHeightMm,
+          initialLayerHeightMm: filament.initialLayerHeightMm,
+          variableLayerHeights: filament.variableLayerHeights,
+          earlyLayerHeightMm: filament.earlyLayerHeightMm,
+          backingLayerHeightMm: filament.backingLayerHeightMm,
+          baseLayers: filament.baseLayers,
+          whiteLayers: filament.whiteLayers,
+          useGrayFilament: usesGray,
+          grayLayers: 0,
+          profileName: `${fgMeta.label} on ${bgMeta.label}`,
+        },
+        { plateWidthMm: 256, plateHeightMm: 256 }
+      );
+      downloadBlob(
+        blob,
+        `panelforge_calibration_${foreground}-on-${background}_${filament.orientation}_${filament.initialLayerHeightMm}mm${filament.variableLayerHeights ? '_var' : ''}.3mf`
+      );
+      setStatusMsg(
+        `Downloaded ${fgMeta.label} (Slot ${fgMeta.slot}) on ${bgMeta.label} (Slot ${bgMeta.slot}) · ${widthMm.toFixed(0)} × ${heightMm.toFixed(0)} mm${filament.variableLayerHeights ? ' · variable layers embedded' : ''}.`
+      );
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const loadPhotoFile = (file: File) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      setPhotoImg(img);
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  };
+
+  const handlePhotoPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = photoCanvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const ny = (e.clientY - rect.top) / Math.max(1, rect.height);
+    const d1 = Math.hypot(nx - linePts.x1, ny - linePts.y1);
+    const d2 = Math.hypot(nx - linePts.x2, ny - linePts.y2);
+    draggingHandle.current = d1 <= d2 ? 'p1' : 'p2';
+    canvas.setPointerCapture(e.pointerId);
+    setLinePts((prev) =>
+      draggingHandle.current === 'p1'
+        ? { ...prev, x1: Math.max(0.02, Math.min(0.98, nx)), y1: Math.max(0.02, Math.min(0.98, ny)) }
+        : { ...prev, x2: Math.max(0.02, Math.min(0.98, nx)), y2: Math.max(0.02, Math.min(0.98, ny)) }
+    );
+  };
+
+  const handlePhotoPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!draggingHandle.current) return;
+    const canvas = photoCanvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const nx = Math.max(0.02, Math.min(0.98, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const ny = Math.max(0.02, Math.min(0.98, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    setLinePts((prev) =>
+      draggingHandle.current === 'p1' ? { ...prev, x1: nx, y1: ny } : { ...prev, x2: nx, y2: ny }
+    );
+  };
+
+  const handleSampleFromPhoto = () => {
+    if (!photoImg) return;
+    const off = document.createElement('canvas');
+    off.width = photoImg.naturalWidth;
+    off.height = photoImg.naturalHeight;
+    const ctx = off.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.drawImage(photoImg, 0, 0);
+    const imgData = ctx.getImageData(0, 0, off.width, off.height);
+
+    const fgLabel = COLOR_META[foreground].label;
+    const bgLabel = COLOR_META[background].label;
+
+    if (useA4Ref) {
+      const res = samplePhotoWithA4Reference(
+        imgData,
+        linePts.x1 * off.width,
+        linePts.y1 * off.height,
+        linePts.x2 * off.width,
+        linePts.y2 * off.height,
+        stepCount,
+        a4OffsetFrac
+      );
+      setActiveDraft(res.curve, true);
+      setStatusMsg(
+        `A4-calibrated ${fgLabel} on ${bgLabel}! Compensated ${res.lightingDriftPct}% drift · Max: ${res.maxReflectancePct}%.`
+      );
+    } else {
+      const sampled = samplePhotoAlongLine(
+        imgData,
+        linePts.x1 * off.width,
+        linePts.y1 * off.height,
+        linePts.x2 * off.width,
+        linePts.y2 * off.height,
+        stepCount
+      );
+      setActiveDraft(sampled, true);
+      setStatusMsg(`Sampled ${fgLabel} on ${bgLabel}. Click Save & apply when ready.`);
+    }
+  };
+
+  const buildCurrentProfile = (): CalibrationProfile => {
+    const cleanMap: Partial<Record<RampPairKey, number[]>> = {};
+    for (const [k, v] of Object.entries(pairDrafts)) {
+      const { foreground: kFg, background: kBg } = parseRampPairKey(k as RampPairKey);
+      const isAsc = v[v.length - 1] >= v[0] || kFg === 'white' || kBg === 'black';
+      cleanMap[k as RampPairKey] = isAsc ? normalizeCurveMonotonic(v) : [...v];
+    }
+    const cleanBlack =
+      cleanMap['white-on-black'] ??
+      normalizeCurveMonotonic(computeTheoreticalPairCurve(filament, 'white', 'black'));
+    const cleanGray =
+      cleanMap['white-on-gray'] ??
+      normalizeCurveMonotonic(computeTheoreticalPairCurve(filament, 'white', 'gray'));
+    const cleanGrayOnBlack =
+      cleanMap['gray-on-black'] ??
+      normalizeCurveMonotonic(computeTheoreticalPairCurve(filament, 'gray', 'black'));
+    const nextActive: RampPairKey[] = activeRamps.length > 0 ? activeRamps : ['white-on-black'];
+
+    return {
+      name: profileName.trim() || 'Measured Filament',
+      layerHeightMm: filament.layerHeightMm,
+      initialLayerHeightMm: filament.initialLayerHeightMm,
+      variableLayerHeights: filament.variableLayerHeights,
+      earlyLayerHeightMm: filament.earlyLayerHeightMm,
+      backingLayerHeightMm: filament.backingLayerHeightMm,
+      whiteLayers: filament.whiteLayers,
+      whiteTDMm: filament.whiteTDMm,
+      measuredSteps: cleanBlack,
+      measuredGraySteps: cleanGray,
+      measuredGrayOnBlackSteps: cleanGrayOnBlack,
+      calibratedRamps: cleanMap,
+      activeRamps: nextActive,
+      calibrationMode: 'measured',
+      updatedAt: Date.now(),
+    };
+  };
+
+  const applyLoadedProfile = (profile: CalibrationProfile) => {
+    const targetCount = (profile.whiteLayers || filament.whiteLayers) + 1;
+    const nextDrafts: Record<string, number[]> = {
+      'white-on-black': resampleCurve(
+        profile.calibratedRamps?.['white-on-black'] ?? profile.measuredSteps,
+        targetCount
+      ),
+      'white-on-gray': resampleCurve(
+        profile.calibratedRamps?.['white-on-gray'] ??
+          profile.measuredGraySteps ??
+          computeTheoreticalPairCurve(filament, 'white', 'gray'),
+        targetCount
+      ),
+      'gray-on-black': resampleCurve(
+        profile.calibratedRamps?.['gray-on-black'] ??
+          profile.measuredGrayOnBlackSteps ??
+          computeTheoreticalPairCurve(filament, 'gray', 'black'),
+        targetCount
+      ),
+    };
+    if (profile.calibratedRamps) {
+      for (const [k, v] of Object.entries(profile.calibratedRamps)) {
+        if (Array.isArray(v) && v.length >= 2) {
+          nextDrafts[k] = resampleCurve(v, targetCount);
+        }
+      }
+    }
+    const nextEdited: Record<string, boolean> = {
+      'white-on-black': Boolean(
+        profile.calibratedRamps?.['white-on-black']?.length || profile.measuredSteps.length >= 2
+      ),
+      'white-on-gray': Boolean(
+        profile.calibratedRamps?.['white-on-gray']?.length ||
+          (profile.measuredGraySteps && profile.measuredGraySteps.length >= 2)
+      ),
+      'gray-on-black': Boolean(
+        profile.calibratedRamps?.['gray-on-black']?.length ||
+          (profile.measuredGrayOnBlackSteps && profile.measuredGrayOnBlackSteps.length >= 2)
+      ),
+    };
+    const nextActive: RampPairKey[] =
+      profile.activeRamps && profile.activeRamps.length > 0
+        ? profile.activeRamps
+        : ['white-on-black'];
+
+    setPairDrafts(nextDrafts);
+    setEditedPairs(nextEdited);
+    setActiveRamps(nextActive);
+    setProfileName(profile.name);
+    onFilamentChange({
+      layerHeightMm: profile.layerHeightMm || filament.layerHeightMm,
+      initialLayerHeightMm: profile.initialLayerHeightMm ?? filament.initialLayerHeightMm,
+      variableLayerHeights: profile.variableLayerHeights ?? filament.variableLayerHeights,
+      earlyLayerHeightMm: profile.earlyLayerHeightMm ?? filament.earlyLayerHeightMm,
+      backingLayerHeightMm: profile.backingLayerHeightMm ?? filament.backingLayerHeightMm,
+      whiteLayers: profile.whiteLayers || filament.whiteLayers,
+    });
+    setStatusMsg(`Loaded palette "${profile.name}". Click Save & apply to use it on your panels.`);
+  };
+
+  const handleExportPaletteJson = () => {
+    const profile = buildCurrentProfile();
+    const json = buildPaletteJson(profile);
+    const safeName = profile.name.toLowerCase().replace(/[^a-z0-9-_]+/g, '_') || 'palette';
+    downloadBlob(new Blob([json], { type: 'application/json;charset=utf-8' }), `panelforge_palette_${safeName}.json`);
+    setStatusMsg(`Exported "${profile.name}" to JSON.`);
+  };
+
+  const handleImportPaletteFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const loaded = parsePaletteJson(text);
+      applyLoadedProfile(loaded);
+      setSavedPalettes(upsertSavedPalette(loaded));
+    } catch (err) {
+      setStatusMsg(`Import failed: ${(err as Error).message}`);
+    }
+  };
+
+  const handleSave = () => {
+    const profile = buildCurrentProfile();
+    const nextActive = profile.activeRamps ?? ['white-on-black'];
+    const shouldEnableGray = nextActive.some((k) => k.includes('gray'));
+
+    saveCalibrationProfile(profile);
+    setSavedPalettes(upsertSavedPalette(profile));
+    onFilamentChange({
+      calibrationMode: 'measured',
+      measuredSteps: profile.measuredSteps,
+      measuredGraySteps: profile.measuredGraySteps ?? [],
+      measuredGrayOnBlackSteps: profile.measuredGrayOnBlackSteps ?? [],
+      calibratedRamps: profile.calibratedRamps,
+      activeRamps: nextActive,
+      useGrayFilament: shouldEnableGray,
+      profileName: profile.name,
+    });
+    onClose();
+  };
+
+  const handleReset = () => {
+    clearCalibrationProfile();
+    setPairDrafts({
+      'white-on-black': computeTheoreticalPairCurve(filament, 'white', 'black'),
+      'white-on-gray': computeTheoreticalPairCurve(filament, 'white', 'gray'),
+      'gray-on-black': computeTheoreticalPairCurve(filament, 'gray', 'black'),
+    });
+    setEditedPairs({});
+    setActiveRamps(['white-on-black']);
+    onFilamentChange({
+      calibrationMode: 'td',
+      measuredSteps: [],
+      measuredGraySteps: [],
+      measuredGrayOnBlackSteps: [],
+      calibratedRamps: {},
+      activeRamps: ['white-on-black'],
+      useGrayFilament: false,
+      profileName: `TD ${filament.whiteTDMm.toFixed(1)} mm`,
+    });
+    setStatusMsg('Reset all ramps to default Beer-Lambert curves.');
+  };
+
+  const fgMeta = COLOR_META[foreground];
+  const bgMeta = COLOR_META[background];
+  const checklistKeys = Array.from(
+    new Set<RampPairKey>([
+      ...DEFAULT_CHECKLIST_KEYS,
+      ...activeRamps,
+      ...(Object.keys(editedPairs).filter((k) => editedPairs[k]) as RampPairKey[]),
+    ])
+  );
+  const previewConfig: FilamentConfig = {
+    ...filament,
+    calibratedRamps: pairDrafts as Partial<Record<RampPairKey, number[]>>,
+    activeRamps,
+    useGrayFilament: activeRamps.some((k) => k.includes('gray')),
+  };
+  const combinedPalette = buildDualBackingPalette(previewConfig);
+
+  const isAscending = draftSteps[draftSteps.length - 1] >= draftSteps[0];
+  const step1Dropped =
+    draftSteps.length >= 2 && Math.abs(draftSteps[1] - draftSteps[0]) < 0.015;
+  const lastIdx = draftSteps.length - 1;
+  const lastVal = draftSteps[lastIdx] ?? 0;
+  let satIdx = lastIdx;
+  if (isAscending) {
+    while (satIdx > 0 && lastVal - draftSteps[satIdx - 1] <= 0.015) satIdx -= 1;
+  }
+  const saturatesEarly = isAscending && satIdx < lastIdx - 1 && lastVal > draftSteps[0] + 0.05;
+  const satZ = schedule.detailZBoundaries[satIdx] ?? 0;
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Calibrate filament">
+      <div className="modal-sheet">
+        <div className="modal-header">
+          <div>
+            <h2>Calibrate filament</h2>
+            <p>
+              Pick foreground and background colors, print the swatch flat on white A4 paper, then paste (<code>Ctrl+V</code>) a photo to auto-calibrate.
+            </p>
+          </div>
+          <button type="button" className="btn" onClick={onClose} aria-label="Close calibration">
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* Simple 3-control setup bar */}
+        <div className="cal-setup-bar">
+          <div className="cal-setup-group">
+            <span className="cal-setup-label">Foreground (front)</span>
+            <div className="cal-color-chips">
+              {COLOR_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`cal-chip ${foreground === opt.id ? 'active' : ''}`}
+                  onClick={() => selectForeground(opt.id)}
+                >
+                  <span className="cal-chip-dot" style={{ backgroundColor: opt.dot }} />
+                  <span>{opt.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="cal-setup-group">
+            <span className="cal-setup-label">Background (backing)</span>
+            <div className="cal-color-chips">
+              {COLOR_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`cal-chip ${background === opt.id ? 'active' : ''}`}
+                  onClick={() => selectBackground(opt.id)}
+                >
+                  <span className="cal-chip-dot" style={{ backgroundColor: opt.dot }} />
+                  <span>{opt.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="cal-setup-group">
+            <span className="cal-setup-label">Variable layer height</span>
+            <button
+              type="button"
+              className={`cal-var-toggle ${filament.variableLayerHeights ? 'active' : ''}`}
+              onClick={() =>
+                onFilamentChange({ variableLayerHeights: !filament.variableLayerHeights })
+              }
+              aria-pressed={filament.variableLayerHeights}
+            >
+              <strong>{filament.variableLayerHeights ? 'On' : 'Off'}</strong>
+              <span className="tabular">
+                {filament.variableLayerHeights
+                  ? `${schedule.initialLayerHeightMm.toFixed(2)} · ${schedule.earlyLayerHeightMm.toFixed(2)} · ${schedule.backingLayerHeightMm.toFixed(2)} mm`
+                  : `${filament.layerHeightMm.toFixed(2)} mm uniform`}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div className="calibration-grid">
+          <section className="cal-panel">
+            <div className="field-row" style={{ marginBottom: 8 }}>
+              <h2 style={{ margin: 0 }}>
+                1. {fgMeta.label} on {bgMeta.label}
+              </h2>
+              <span className={`cal-badge ${isActiveCalibrated ? 'ok' : ''}`}>
+                {isActiveCalibrated ? 'Calibrated' : 'Default curve'}
+              </span>
+            </div>
+            <p>
+              {stepCount} steps ({fgMeta.label} Slot {fgMeta.slot} over {bgMeta.label} Slot {bgMeta.slot}). Opens centered on Plate 1 in Bambu Studio.
+            </p>
+            <div className="wedge-preview">
+              {draftSteps.map((v, i) => {
+                const c = Math.round(v * 255);
+                return (
+                  <div key={i} className="wedge-step">
+                    <div className="wedge-pad" style={{ backgroundColor: `rgb(${c},${c},${c})` }} />
+                    <span className="wedge-num tabular">{i}</span>
+                  </div>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-full"
+              onClick={handleDownloadSwatch}
+              disabled={isGenerating}
+            >
+              <Download size={15} />
+              <span>{isGenerating ? 'Generating...' : 'Download swatch .3MF'}</span>
+            </button>
+
+            <div style={{ marginTop: 14 }}>
+              <div className="field-row" style={{ marginBottom: 6 }}>
+                <span className="field-label">Active palettes (nearest color picked)</span>
+                <span className="field-value tabular">{combinedPalette.length} tones</span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 10 }}>
+                {checklistKeys.map((key) => {
+                  const { foreground: kFg, background: kBg } = parseRampPairKey(key);
+                  const isChecked = activeRamps.includes(key);
+                  const isSelected = key === activeKey;
+                  const isCal = Boolean(editedPairs[key]);
+                  return (
+                    <div
+                      key={key}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '5px 8px',
+                        borderRadius: 5,
+                        border: `1px solid ${isSelected ? 'var(--accent)' : 'var(--border-dark)'}`,
+                        background: isSelected ? 'rgba(37,99,235,0.12)' : 'var(--bg-chrome)',
+                        fontSize: 12,
+                      }}
+                    >
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer', flex: 1 }}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleRampActive(key)}
+                        />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            setForeground(kFg);
+                            setBackground(kBg);
+                          }}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            padding: 0,
+                            color: 'var(--text-light)',
+                            fontSize: 12,
+                            fontWeight: 500,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          {COLOR_META[kFg].label} on {COLOR_META[kBg].label}
+                        </button>
+                      </label>
+                      <span className={`cal-badge ${isCal ? 'ok' : ''}`}>
+                        {isCal ? 'Calibrated' : 'Default'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="curve-strip" title="Merged active palettes sorted dark to light">
+                {combinedPalette.map((t, idx) => {
+                  const v = Math.round(t.brightness * 255);
+                  return (
+                    <div
+                      key={idx}
+                      className="curve-swatch"
+                      title={`${t.layers}L ${COLOR_META[t.foreground].label} on ${COLOR_META[t.background].label} · ${Math.round(t.brightness * 100)}%`}
+                      style={{ backgroundColor: `rgb(${v},${v},${v})` }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          <section className="cal-panel">
+            <h2>2. Sample photo &amp; save</h2>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) loadPhotoFile(f);
+              }}
+            />
+            <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button type="button" className="btn" onClick={() => fileInputRef.current?.click()}>
+                <Upload size={14} />
+                <span>{photoImg ? 'Replace photo' : 'Upload or Ctrl+V photo'}</span>
+              </button>
+              {photoImg && (
+                <button type="button" className="btn btn-primary" onClick={handleSampleFromPhoto}>
+                  {useA4Ref ? 'Auto-calibrate vs A4' : 'Auto-sample'}
+                </button>
+              )}
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={useA4Ref}
+                  onChange={(e) => setUseA4Ref(e.target.checked)}
+                />
+                <span>White A4</span>
+              </label>
+            </div>
+
+            {photoImg && useA4Ref && (
+              <div className="field" style={{ marginBottom: 10 }}>
+                <div className="field-row">
+                  <span className="field-label">A4 reference distance</span>
+                  <span className="field-value tabular">{Math.round(a4OffsetFrac * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.08}
+                  max={0.38}
+                  step={0.01}
+                  value={a4OffsetFrac}
+                  onChange={(e) => setA4OffsetFrac(Number(e.target.value))}
+                />
+              </div>
+            )}
+
+            {photoImg && (
+              <div className="photo-sampler-wrap">
+                <canvas
+                  ref={photoCanvasRef}
+                  onPointerDown={handlePhotoPointerDown}
+                  onPointerMove={handlePhotoPointerMove}
+                  onPointerUp={() => (draggingHandle.current = null)}
+                  onPointerCancel={() => (draggingHandle.current = null)}
+                  style={{ cursor: 'crosshair' }}
+                />
+              </div>
+            )}
+
+            <div className="steps-list" style={{ maxHeight: 200 }}>
+              {draftSteps.map((val, i) => {
+                const c = Math.round(val * 255);
+                const zMm = schedule.detailZBoundaries[i] ?? 0;
+                return (
+                  <div key={i} className="step-slider-row tabular">
+                    <span style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                      Step {i} · {zMm.toFixed(2)}mm
+                    </span>
+                    <div className="step-chip-color" style={{ backgroundColor: `rgb(${c},${c},${c})` }} />
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={Math.round(val * 100)}
+                      onChange={(e) => {
+                        const next = Number(e.target.value) / 100;
+                        const copy = [...draftSteps];
+                        copy[i] = next;
+                        setActiveDraft(copy, true);
+                      }}
+                    />
+                    <span style={{ textAlign: 'right' }}>{Math.round(val * 100)}%</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {(step1Dropped || saturatesEarly) && (
+              <div
+                style={{
+                  fontSize: 12,
+                  lineHeight: 1.45,
+                  color: '#fcd34d',
+                  background: 'rgba(245, 158, 11, 0.12)',
+                  border: '1px solid rgba(245, 158, 11, 0.3)',
+                  borderRadius: 6,
+                  padding: '8px 10px',
+                  marginBottom: 10,
+                }}
+              >
+                {step1Dropped && (
+                  <div>
+                    <strong>Step 1 matches Step 0:</strong> First layer may have been sliced too thick. Re-download the swatch — first layer is locked to {schedule.initialLayerHeightMm.toFixed(2)} mm.
+                  </div>
+                )}
+                {saturatesEarly && (
+                  <div style={{ marginTop: step1Dropped ? 4 : 0 }}>
+                    Saturates around <strong>Step {satIdx}</strong> ({satZ.toFixed(2)} mm).
+                  </div>
+                )}
+              </div>
+            )}
+
+            <input
+              ref={paletteInputRef}
+              type="file"
+              accept=".json,application/json"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleImportPaletteFile(f);
+                e.target.value = '';
+              }}
+            />
+
+            {savedPalettes.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+                <select
+                  className="select"
+                  value={
+                    savedPalettes.some(
+                      (p) => p.name.trim().toLowerCase() === profileName.trim().toLowerCase()
+                    )
+                      ? savedPalettes.find(
+                          (p) => p.name.trim().toLowerCase() === profileName.trim().toLowerCase()
+                        )!.name
+                      : ''
+                  }
+                  onChange={(e) => {
+                    const match = savedPalettes.find((p) => p.name === e.target.value);
+                    if (match) applyLoadedProfile(match);
+                  }}
+                >
+                  <option value="">Load saved palette…</option>
+                  {savedPalettes.map((p) => (
+                    <option key={p.name} value={p.name}>
+                      {p.name} ({p.activeRamps?.length ?? 1} ramp{(p.activeRamps?.length ?? 1) === 1 ? '' : 's'})
+                    </option>
+                  ))}
+                </select>
+                {savedPalettes.some(
+                  (p) => p.name.trim().toLowerCase() === profileName.trim().toLowerCase()
+                ) && (
+                  <button
+                    type="button"
+                    className="btn"
+                    title="Delete saved palette"
+                    onClick={() => {
+                      const next = deleteSavedPalette(profileName);
+                      setSavedPalettes(next);
+                      setStatusMsg(`Deleted saved palette "${profileName}".`);
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="field">
+              <input
+                className="input"
+                type="text"
+                value={profileName}
+                onChange={(e) => setProfileName(e.target.value)}
+                placeholder="Palette name"
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+              <button type="button" className="btn btn-primary" onClick={handleSave} style={{ flex: 1 }}>
+                <Save size={14} />
+                <span>Save &amp; apply</span>
+              </button>
+              <button type="button" className="btn" onClick={handleReset}>
+                <RotateCcw size={14} />
+                <span>Reset</span>
+              </button>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="btn" onClick={handleExportPaletteJson} style={{ flex: 1 }}>
+                <FileJson size={14} />
+                <span>Export .json</span>
+              </button>
+              <button type="button" className="btn" onClick={() => paletteInputRef.current?.click()} style={{ flex: 1 }}>
+                <Upload size={14} />
+                <span>Import .json</span>
+              </button>
+            </div>
+            {statusMsg && <div className="status-ok" style={{ marginTop: 10 }}>{statusMsg}</div>}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
