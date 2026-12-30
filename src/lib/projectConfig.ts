@@ -111,8 +111,14 @@ export function parseProjectConfig(jsonText: string): ProjectConfigFile {
   const rawLayout = obj.layout;
   const pocketDepthMm = rawLayout.connectorPocketDepthMm ?? 2.2;
   const proudMm = rawLayout.connectorProudMm ?? 0.6;
+  const rawStyle = rawLayout.connectorStyle;
+  const connectorStyle =
+    rawStyle === 'tab-hook' || rawStyle === 'tab-dovetail' || rawStyle === 'back-keys' || rawStyle === 'none'
+      ? rawStyle
+      : 'tab-hook';
   const layout: LayoutConfig = {
     ...rawLayout,
+    connectorStyle,
     connectorDrawMm: rawLayout.connectorDrawMm ?? 0.15,
     connectorPocketDepthMm: pocketDepthMm,
     connectorProudMm: proudMm,

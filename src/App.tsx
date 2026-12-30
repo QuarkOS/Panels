@@ -30,9 +30,11 @@ import {
   computeContentAwareSeamCuts,
   computePanelSections,
   countKeysForSectionPlan,
+  DEFAULT_CONNECTOR_STYLE,
   downloadBlob,
   exportPerPanelMultiPlateZip,
   generateAllPanelsZip,
+  isConnectorEnabled,
 } from './lib/mesh3mf';
 import { buildLayeredSvgString } from './lib/vectorize';
 import { createSampleArtworkCanvas } from './lib/sampleArt';
@@ -121,7 +123,7 @@ export function App() {
     plateWidthMm: 256,
     plateHeightMm: 256,
     sectionsPerPanel: 0, // Auto 2D fit build plate
-    connectorStyle: 'back-keys',
+    connectorStyle: DEFAULT_CONNECTOR_STYLE,
     connectorClearanceMm: 0.1,
     connectorDrawMm: 0.15,
     connectorPocketDepthMm: 2.2,
@@ -514,7 +516,7 @@ export function App() {
       }
     }
     const keyCount =
-      filament.orientation === 'face-down' && layout.connectorStyle === 'back-keys'
+      filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)
         ? countKeysForSectionPlan(plan, processed.widthMm, processed.heightMm)
         : 0;
     return {

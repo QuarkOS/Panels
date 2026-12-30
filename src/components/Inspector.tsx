@@ -24,7 +24,10 @@ import {
   DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
   DEFAULT_CONNECTOR_PROUD_MM,
   estimateConnectorFilamentImpact,
+  isConnectorEnabled,
+  isTabConnectorStyle,
   resolveConnectorGeometry,
+  TAB_PLATE_SHRINKAGE_PER_SIDE_MM,
 } from '../lib/mesh3mf';
 
 export type StaggerPresetId =
@@ -116,12 +119,12 @@ export function Inspector({
   });
   const totalFiles = plans.reduce((a, b) => a + b.plan.sectionCount, 0);
   const totalKeys =
-    filament.orientation === 'face-down' && layout.connectorStyle === 'back-keys'
+    filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)
       ? plans.reduce((a, b) => a + countKeysForSectionPlan(b.plan, b.w, b.h), 0)
       : 0;
   const firstEntry = plans[0];
   const firstKeys =
-    firstEntry && filament.orientation === 'face-down' && layout.connectorStyle === 'back-keys'
+    firstEntry && filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)
       ? countKeysForSectionPlan(firstEntry.plan, firstEntry.w, firstEntry.h)
       : 0;
   const firstPlates = firstEntry
@@ -134,6 +137,7 @@ export function Inspector({
 
   const firstPlan = plans[0]?.plan;
   const connGeom = resolveConnectorGeometry(filament, {
+    connectorStyle: layout.connectorStyle,
     connectorPocketDepthMm: layout.connectorPocketDepthMm,
     connectorProudMm: layout.connectorProudMm,
     isThreeColor: filament.useGrayFilament,
@@ -455,17 +459,19 @@ export function Inspector({
                       onLayoutChange({ connectorStyle: e.target.value as ConnectorStyle })
                     }
                   >
-                    <option value="back-keys">Back keys</option>
+                    <option value="tab-hook">Hooked split tab</option>
+                    <option value="tab-dovetail">Rigid dovetail tab</option>
+                    <option value="back-keys">Legacy bowtie keys</option>
                     <option value="none">None</option>
                   </select>
                 </div>
               </div>
 
-              {filament.orientation === 'face-down' && layout.connectorStyle === 'back-keys' && (
+              {filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle) && (
                 <>
                   <div className="field">
                     <div className="field-row">
-                      <span className="field-label">Key fit clearance</span>
+                      <span className="field-label">Connector fit clearance</span>
                       <span className="field-value tabular">
                         {layout.connectorClearanceMm.toFixed(2)} mm
                       </span>
@@ -481,70 +487,80 @@ export function Inspector({
                       }
                     />
                   </div>
-                  <div className="field">
-                    <div className="field-row">
-                      <span className="field-label">Seam draw preload</span>
-                      <span className="field-value tabular">
-                        {(layout.connectorDrawMm ?? 0.15).toFixed(2)} mm
-                      </span>
+                  {layout.connectorStyle === 'back-keys' && (
+                    <>
+                      <div className="field">
+                        <div className="field-row">
+                          <span className="field-label">Seam draw preload</span>
+                          <span className="field-value tabular">
+                            {(layout.connectorDrawMm ?? 0.15).toFixed(2)} mm
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={0.3}
+                          step={0.05}
+                          value={layout.connectorDrawMm ?? 0.15}
+                          onChange={(e) =>
+                            onLayoutChange({ connectorDrawMm: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                      <div className="field">
+                        <div className="field-row">
+                          <span className="field-label">Pocket depth</span>
+                          <span className="field-value tabular">
+                            {connGeom.pocketDepthMm.toFixed(2)} mm ({connGeom.pocketDepthLayers}L)
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.8}
+                          max={3.6}
+                          step={0.2}
+                          value={layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM}
+                          onChange={(e) => {
+                            const depth = Number(e.target.value);
+                            const proud = layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM;
+                            onLayoutChange({
+                              connectorPocketDepthMm: depth,
+                              connectorRibHeightMm: depth + proud,
+                            });
+                          }}
+                        />
+                      </div>
+                      <div className="field">
+                        <div className="field-row">
+                          <span className="field-label">Key proud height</span>
+                          <span className="field-value tabular">
+                            {connGeom.proudMm.toFixed(2)} mm
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={2.0}
+                          step={0.1}
+                          value={layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM}
+                          onChange={(e) => {
+                            const proud = Number(e.target.value);
+                            const depth = layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM;
+                            onLayoutChange({
+                              connectorProudMm: proud,
+                              connectorRibHeightMm: depth + proud,
+                            });
+                          }}
+                        />
+                      </div>
+                    </>
+                  )}
+                  {isTabConnectorStyle(layout.connectorStyle) && (
+                    <div className="field-row tabular" style={{ marginBottom: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                      <span>Assumed plate shrinkage</span>
+                      <span>{TAB_PLATE_SHRINKAGE_PER_SIDE_MM.toFixed(3)} mm/side</span>
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={0.3}
-                      step={0.05}
-                      value={layout.connectorDrawMm ?? 0.15}
-                      onChange={(e) =>
-                        onLayoutChange({ connectorDrawMm: Number(e.target.value) })
-                      }
-                    />
-                  </div>
-                  <div className="field">
-                    <div className="field-row">
-                      <span className="field-label">Pocket depth</span>
-                      <span className="field-value tabular">
-                        {connGeom.pocketDepthMm.toFixed(2)} mm ({connGeom.pocketDepthLayers}L)
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.8}
-                      max={3.6}
-                      step={0.2}
-                      value={layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM}
-                      onChange={(e) => {
-                        const depth = Number(e.target.value);
-                        const proud = layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM;
-                        onLayoutChange({
-                          connectorPocketDepthMm: depth,
-                          connectorRibHeightMm: depth + proud,
-                        });
-                      }}
-                    />
-                  </div>
-                  <div className="field">
-                    <div className="field-row">
-                      <span className="field-label">Key proud height</span>
-                      <span className="field-value tabular">
-                        {connGeom.proudMm.toFixed(2)} mm
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={2.0}
-                      step={0.1}
-                      value={layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM}
-                      onChange={(e) => {
-                        const proud = Number(e.target.value);
-                        const depth = layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM;
-                        onLayoutChange({
-                          connectorProudMm: proud,
-                          connectorRibHeightMm: depth + proud,
-                        });
-                      }}
-                    />
-                  </div>
+                  )}
                   <div className="field">
                     <div className="field-row">
                       <span className="field-label">Seam elephant-foot comp</span>
@@ -677,13 +693,22 @@ export function Inspector({
                 {totalKeys > 0 && (
                   <>
                     <div className="summary-line">
-                      <span>Connector keys</span>
-                      <strong>{totalKeys} compliant wedge</strong>
+                      <span>Connectors</span>
+                      <strong>
+                        {totalKeys}{' '}
+                        {layout.connectorStyle === 'tab-hook'
+                          ? 'hooked split tabs (+ wedges)'
+                          : layout.connectorStyle === 'tab-dovetail'
+                            ? 'rigid dovetail tabs'
+                            : 'compliant bowtie keys'}
+                      </strong>
                     </div>
                     <div className="summary-line">
-                      <span>Key total height</span>
+                      <span>{isTabConnectorStyle(layout.connectorStyle) ? 'Slot depth' : 'Key total height'}</span>
                       <strong>
-                        {connGeom.keyTotalHeightMm.toFixed(2)} mm ({Math.round(connGeom.engagementRatio * 100)}% seated)
+                        {isTabConnectorStyle(layout.connectorStyle)
+                          ? `${connGeom.pocketDepthMm.toFixed(2)} mm (${connGeom.pocketDepthLayers}L)`
+                          : `${connGeom.keyTotalHeightMm.toFixed(2)} mm (${Math.round(connGeom.engagementRatio * 100)}% seated)`}
                       </strong>
                     </div>
                     <div className="summary-line">

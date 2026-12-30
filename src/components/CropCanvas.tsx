@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { CropBox, LayoutConfig, PanelConfig } from '../types';
 import { getPanelHeightMm } from '../lib/imageProcessor';
-import { computePanelSections, getPocketPositionsAlongSeam } from '../lib/mesh3mf';
+import { computePanelSections, getPocketPositionsAlongSeam, isConnectorEnabled } from '../lib/mesh3mf';
 
 interface CropCanvasProps {
   source: HTMLImageElement | HTMLCanvasElement;
@@ -160,7 +160,7 @@ export function CropCanvas({
               layout.panelWidthMm,
               layout.sectionsPerPanel
             );
-            const showPockets = layout.connectorStyle === 'back-keys';
+            const showPockets = isConnectorEnabled(layout.connectorStyle);
             const hPocketPcts = showPockets
               ? getPocketPositionsAlongSeam(plan.sectionWidthMm).map(
                   (pos) => (pos / Math.max(1, plan.sectionWidthMm)) * 100
