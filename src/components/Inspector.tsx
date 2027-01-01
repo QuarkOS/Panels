@@ -33,8 +33,9 @@ import {
   TAB_PLATE_SHRINKAGE_PER_SIDE_MM,
 } from '../lib/panelPlanning';
 import {
+  getPresetBadgeLabel,
   getPresetGroups,
-  getPresetSectionPlan,
+  getPresetTooltip,
   resolvePresetAssetUrl,
   type ArtworkPreset,
 } from '../lib/presets';
@@ -272,8 +273,7 @@ export function Inspector({
                       {group.presets.map((preset) => {
                         const isActive = activePresetId === preset.id;
                         const isLoading = loadingPresetId === preset.id;
-                        const plan = getPresetSectionPlan(preset);
-                        const gridLabel = `${plan.segCols}×${plan.segRows}`;
+                        const badgeLabel = getPresetBadgeLabel(preset);
                         return (
                           <button
                             key={preset.id}
@@ -283,7 +283,7 @@ export function Inspector({
                             aria-pressed={isActive}
                             aria-busy={isLoading}
                             disabled={isLoading}
-                            title={`${preset.name} · ${gridLabel} (${Math.round(plan.sectionWidthMm)}×${Math.round(plan.sectionHeightMm)} mm plates)`}
+                            title={getPresetTooltip(preset)}
                             onClick={() => onSelectPreset(preset)}
                           >
                             <span className="artwork-preset-thumb-wrap">
@@ -302,7 +302,7 @@ export function Inspector({
                             </span>
                             <span className="artwork-preset-meta">
                               <span className="artwork-preset-name">{preset.name}</span>
-                              <span className="artwork-preset-grid-badge tabular">{gridLabel}</span>
+                              <span className="artwork-preset-grid-badge tabular">{badgeLabel}</span>
                             </span>
                           </button>
                         );
@@ -578,6 +578,83 @@ export function Inspector({
                       }
                     />
                   )}
+                </Field>
+                <Field
+                  label="Height override"
+                  value={
+                    selectedPanel.heightMmOverride === null
+                      ? `Shared (${layout.panelHeightMm} mm)`
+                      : undefined
+                  }
+                  action={
+                    selectedPanel.heightMmOverride !== null ? (
+                      <span className="panel-height-override-actions">
+                        <span className="field-value tabular">
+                          {selectedPanel.heightMmOverride} mm
+                        </span>
+                        <button
+                          type="button"
+                          className="link-inline"
+                          style={{ fontSize: 11.5 }}
+                          onClick={() =>
+                            onUpdatePanel(selectedPanel.id, { heightMmOverride: null })
+                          }
+                        >
+                          Clear
+                        </button>
+                      </span>
+                    ) : undefined
+                  }
+                >
+                  {(id) => {
+                    const effectiveHeight =
+                      selectedPanel.heightMmOverride ?? layout.panelHeightMm;
+                    return (
+                      <div className="panel-height-override-row">
+                        <input
+                          type="range"
+                          aria-label={`Panel ${selectedIndex + 1} height override slider`}
+                          {...sliderGestureProps}
+                          min={40}
+                          max={600}
+                          step={5}
+                          value={Math.max(40, Math.min(600, effectiveHeight))}
+                          onChange={(e) =>
+                            onUpdatePanel(selectedPanel.id, {
+                              heightMmOverride: Number(e.target.value),
+                            })
+                          }
+                        />
+                        <input
+                          id={id}
+                          className="input tabular panel-height-input"
+                          type="number"
+                          min={40}
+                          max={600}
+                          step={5}
+                          placeholder={String(layout.panelHeightMm)}
+                          value={
+                            selectedPanel.heightMmOverride === null
+                              ? ''
+                              : selectedPanel.heightMmOverride
+                          }
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            if (raw === '') {
+                              onUpdatePanel(selectedPanel.id, { heightMmOverride: null });
+                              return;
+                            }
+                            const parsed = Number(raw);
+                            if (Number.isFinite(parsed) && parsed > 0) {
+                              onUpdatePanel(selectedPanel.id, {
+                                heightMmOverride: Math.max(40, Math.min(600, Math.round(parsed))),
+                              });
+                            }
+                          }}
+                        />
+                      </div>
+                    );
+                  }}
                 </Field>
               </div>
             )}

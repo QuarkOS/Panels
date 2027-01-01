@@ -881,6 +881,25 @@ input[type='range'] {
   color: #dbeafe;
 }
 
+.panel-height-override-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.panel-height-override-row {
+  display: grid;
+  grid-template-columns: 1fr 74px;
+  align-items: center;
+  gap: 8px;
+}
+
+.panel-height-input {
+  height: 28px;
+  padding: 0 7px;
+  font-size: 12px;
+}
+
 .summary-box {
   background: var(--bg-chrome);
   border: 1px solid var(--border-dark);

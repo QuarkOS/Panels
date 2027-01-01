@@ -9,8 +9,10 @@ import {
   ARTWORK_PRESETS,
   applyPresetLayout,
   createPresetPanels,
+  getPresetBadgeLabel,
   getPresetGroups,
-  getPresetSectionPlan,
+  getPresetPanelSectionPlans,
+  getPresetTooltip,
   resolvePresetAssetUrl,
 } from '../presets';
 
@@ -45,9 +47,36 @@ function hasWebpHeader(bytes: Uint8Array): boolean {
   return riff === 'RIFF' && webp === 'WEBP';
 }
 
-describe('panorama artwork presets', () => {
+const BASE_LAYOUT: LayoutConfig = {
+  panelCount: 6,
+  panelWidthMm: 80,
+  panelHeightMm: 240,
+  gapMm: 10,
+  plateWidthMm: 256,
+  plateHeightMm: 256,
+  sectionsPerPanel: 0,
+  connectorStyle: 'tab-hook',
+  connectorClearanceMm: 0.1,
+  connectorDrawMm: 0.15,
+  connectorPocketDepthMm: 2.2,
+  connectorProudMm: 0.6,
+  connectorRibHeightMm: 2.8,
+  connectorElephantFootMm: 0,
+  seamContentAware: true,
+  seamSearchWindowMm: 10,
+  seamShiplap: true,
+  seamDarkEdgeEnabled: true,
+  seamDarkEdgeWidthMm: 0.45,
+  seamDarkEdgeThreshold: 0.35,
+  mappingMode: 'wall',
+  imageScale: 1,
+  imagePanX: 0,
+  imagePanY: 0,
+};
+
+describe('artwork presets', () => {
   it('resolves every preset full image and thumbnail in public/ assets', () => {
-    expect(ARTWORK_PRESETS.length).toBeGreaterThanOrEqual(4);
+    expect(ARTWORK_PRESETS).toHaveLength(8);
     const ids = new Set<string>();
 
     for (const preset of ARTWORK_PRESETS) {
@@ -69,102 +98,103 @@ describe('panorama artwork presets', () => {
       expect(hasWebpHeader(thumbBytes)).toBe(true);
       expect(preset.widthPx).toBeLessThanOrEqual(2400);
       expect(thumbBytes.byteLength).toBeLessThan(fullBytes.byteLength);
+      expect(getPresetBadgeLabel(preset).length).toBeGreaterThan(0);
+      expect(getPresetTooltip(preset)).toContain(preset.name);
     }
   });
 
-  it('gives every preset a wide Keystone layout whose plates fit a 256x256 mm bed', () => {
-    const baseLayout: LayoutConfig = {
-      panelCount: 6,
-      panelWidthMm: 80,
-      panelHeightMm: 240,
-      gapMm: 10,
-      plateWidthMm: 256,
-      plateHeightMm: 256,
-      sectionsPerPanel: 0,
-      connectorStyle: 'tab-hook',
-      connectorClearanceMm: 0.1,
-      connectorDrawMm: 0.15,
-      connectorPocketDepthMm: 2.2,
-      connectorProudMm: 0.6,
-      connectorRibHeightMm: 2.8,
-      connectorElephantFootMm: 0,
-      seamContentAware: true,
-      seamSearchWindowMm: 10,
-      seamShiplap: true,
-      seamDarkEdgeEnabled: true,
-      seamDarkEdgeWidthMm: 0.45,
-      seamDarkEdgeThreshold: 0.35,
-      mappingMode: 'wall',
-      imageScale: 1,
-      imagePanX: 0,
-      imagePanY: 0,
-    };
-
+  it('fits every panel and plate segment of every preset onto a 256x256 mm bed', () => {
     for (const preset of ARTWORK_PRESETS) {
-      const merged = applyPresetLayout(baseLayout, preset);
+      const merged = applyPresetLayout(BASE_LAYOUT, preset);
       const panels = createPresetPanels(preset);
+      const plans = getPresetPanelSectionPlans(preset);
+
       expect(panels).toHaveLength(merged.panelCount);
+      expect(plans).toHaveLength(merged.panelCount);
       expect(merged.plateWidthMm).toBe(256);
       expect(merged.plateHeightMm).toBe(256);
       expect(merged.connectorStyle).toBe('tab-hook');
       expect(merged.seamContentAware).toBe(true);
 
-      const plan = getPresetSectionPlan(preset);
-      expect(plan.segCols).toBeGreaterThanOrEqual(5);
-      expect(plan.segRows).toBeGreaterThanOrEqual(2);
-      expect(plan.segCols).toBeGreaterThan(plan.segRows);
-      expect(plan.sectionWidthMm).toBeLessThanOrEqual(240);
-      expect(plan.sectionHeightMm).toBeLessThanOrEqual(240);
-      expect(
-        countKeysForSectionPlan(plan, merged.panelWidthMm, merged.panelHeightMm)
-      ).toBeGreaterThan(0);
-
-      const cols = 201;
-      const rows = 81;
-      const field = new Float32Array(cols * rows);
-      const grid = new Uint8Array(cols * rows);
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const val = ((r * 7 + c * 3) % 11);
-          field[r * cols + c] = val;
-          grid[r * cols + c] = val;
-        }
+      if (preset.group === 'scenery') {
+        expect(merged.panelCount).toBe(1);
+        expect(preset.filament?.useGrayFilament).toBe(true);
+        expect(plans[0].segCols).toBeGreaterThanOrEqual(5);
+        expect(plans[0].segRows).toBeGreaterThanOrEqual(2);
+        expect(plans[0].segCols).toBeGreaterThan(plans[0].segRows);
+      } else {
+        expect(merged.panelCount).toBeGreaterThanOrEqual(6);
+        expect(merged.panelCount).toBeLessThanOrEqual(8);
+        expect(merged.gapMm).toBeGreaterThanOrEqual(10);
+        expect(merged.gapMm).toBeLessThanOrEqual(15);
+        expect(preset.filament?.useGrayFilament).toBe(false);
+        const uniqueHeights = new Set(
+          panels.map((panel) => panel.heightMmOverride ?? merged.panelHeightMm)
+        );
+        const uniqueOffsets = new Set(panels.map((panel) => panel.yOffsetMm));
+        expect(uniqueHeights.size).toBeGreaterThanOrEqual(3);
+        expect(uniqueOffsets.size).toBeGreaterThanOrEqual(3);
       }
-      const mockProcessed = {
-        cols,
-        rows,
-        widthMm: merged.panelWidthMm,
-        heightMm: merged.panelHeightMm,
-        layerGrid: grid,
-        floatLayerGrid: field,
-      };
-      const cuts = computeContentAwareSeamCuts(mockProcessed, plan, {
-        enabled: merged.seamContentAware,
-        searchWindowMm: merged.seamSearchWindowMm,
-        maxStep: 10,
-        orientation: 'face-down',
-        plateWidthMm: merged.plateWidthMm,
-        plateHeightMm: merged.plateHeightMm,
-      });
-      const dims = computeSegmentDimensions(
-        mockProcessed,
-        cuts,
-        merged.plateWidthMm,
-        merged.plateHeightMm
-      );
-      expect(dims).toHaveLength(plan.sectionCount);
-      for (const seg of dims) {
-        expect(seg.overflowsPlate).toBe(false);
-        expect(seg.widthMm).toBeLessThanOrEqual(256);
-        expect(seg.heightMm).toBeLessThanOrEqual(256);
+
+      for (let i = 0; i < panels.length; i++) {
+        const panelHeightMm = panels[i].heightMmOverride ?? merged.panelHeightMm;
+        const plan = plans[i];
+
+        expect(plan.sectionWidthMm).toBeLessThanOrEqual(240);
+        expect(plan.sectionHeightMm).toBeLessThanOrEqual(240);
+        if (plan.sectionCount > 1) {
+          expect(
+            countKeysForSectionPlan(plan, merged.panelWidthMm, panelHeightMm)
+          ).toBeGreaterThan(0);
+        }
+
+        const cols = 101;
+        const rows = 81;
+        const field = new Float32Array(cols * rows);
+        const grid = new Uint8Array(cols * rows);
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const val = (r * 7 + c * 3) % 11;
+            field[r * cols + c] = val;
+            grid[r * cols + c] = val;
+          }
+        }
+        const mockProcessed = {
+          cols,
+          rows,
+          widthMm: merged.panelWidthMm,
+          heightMm: panelHeightMm,
+          layerGrid: grid,
+          floatLayerGrid: field,
+        };
+        const cuts = computeContentAwareSeamCuts(mockProcessed, plan, {
+          enabled: merged.seamContentAware,
+          searchWindowMm: merged.seamSearchWindowMm,
+          maxStep: 10,
+          orientation: 'face-down',
+          plateWidthMm: merged.plateWidthMm,
+          plateHeightMm: merged.plateHeightMm,
+        });
+        const dims = computeSegmentDimensions(
+          mockProcessed,
+          cuts,
+          merged.plateWidthMm,
+          merged.plateHeightMm
+        );
+        expect(dims).toHaveLength(plan.sectionCount);
+        for (const seg of dims) {
+          expect(seg.overflowsPlate).toBe(false);
+          expect(seg.widthMm).toBeLessThanOrEqual(256);
+          expect(seg.heightMm).toBeLessThanOrEqual(256);
+        }
       }
     }
   });
 
-  it('groups presets cleanly and omits empty groups', () => {
+  it('groups scenery and character presets into distinct ordered groups', () => {
     const groups = getPresetGroups();
-    expect(groups.length).toBeGreaterThanOrEqual(1);
-    expect(groups[0].id).toBe('scenery');
-    expect(groups[0].presets.length).toBe(4);
+    expect(groups.map((g) => g.id)).toEqual(['scenery', 'characters']);
+    expect(groups[0].presets).toHaveLength(4);
+    expect(groups[1].presets).toHaveLength(4);
   });
 });
