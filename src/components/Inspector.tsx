@@ -565,7 +565,7 @@ export function Inspector({
                     <div className="field-row">
                       <span className="field-label">Seam elephant-foot comp</span>
                       <span className="field-value tabular">
-                        {(layout.connectorElephantFootMm ?? 0.15).toFixed(2)} mm
+                        {(layout.connectorElephantFootMm ?? 0).toFixed(2)} mm
                       </span>
                     </div>
                     <input
@@ -573,7 +573,7 @@ export function Inspector({
                       min={0}
                       max={0.3}
                       step={0.05}
-                      value={layout.connectorElephantFootMm ?? 0.15}
+                      value={layout.connectorElephantFootMm ?? 0}
                       onChange={(e) =>
                         onLayoutChange({ connectorElephantFootMm: Number(e.target.value) })
                       }
