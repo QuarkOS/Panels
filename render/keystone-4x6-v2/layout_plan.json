@@ -1,0 +1,5202 @@
+{
+  "source": "src/lib/mesh3mf.ts (main)",
+  "wasm_ready": true,
+  "wall_size_mm": [
+    880,
+    1080
+  ],
+  "grid": [
+    4,
+    6
+  ],
+  "nominal_plate_mm": [
+    220,
+    180
+  ],
+  "resolution_mm": 0.4,
+  "z_schedule_mm": {
+    "detail_z": 0.74,
+    "pocket_floor_z": 1.34,
+    "slab_top_z": 1.94,
+    "boss_top_z": 4.34,
+    "boss_extra_height": 2.4
+  },
+  "app_defaults": {
+    "connector_style": "tab-hook",
+    "connector_clearance_mm": 0.1,
+    "tab_slot_wall_clearance_mm": 0.175,
+    "connector_elephant_foot_mm": 0,
+    "seam_search_window_mm": 10,
+    "seam_shiplap": true,
+    "seam_shiplap_depth_mm": 0.6,
+    "seam_shiplap_clearance_mm": 0.2,
+    "seam_rear_relief_mm": 0.1,
+    "tab_slot_lead_in_mm": 0.3,
+    "seam_dark_edge_width_mm": 0.45,
+    "seam_dark_edge_threshold": 0.35
+  },
+  "pr18_measured_features_R4C3": {
+    "male_shiplap_overhang_mm": 0.6,
+    "female_shiplap_recess_mm": 0.8,
+    "male_lug_peak_mm": 0.8,
+    "male_lug_shoulder_mm": 0.6,
+    "female_socket_peak_mm": 1,
+    "female_socket_shoulder_mm": 0.8,
+    "slot_throat_half_w_mm": null,
+    "slot_mouth_half_w_mm": null,
+    "slot_lead_in_w_mm": null,
+    "slot_end_u_mm": 18.5,
+    "slot_mouth_end_u_mm": 18.8,
+    "slot_lead_in_u_mm": 0.3
+  },
+  "col_cuts_cells": [
+    0,
+    575,
+    1097,
+    1652,
+    2200
+  ],
+  "row_cuts_cells": [
+    0,
+    430,
+    908,
+    1355,
+    1821,
+    2266,
+    2700
+  ],
+  "col_cuts_mm_back": [
+    0,
+    230,
+    438.8,
+    660.8,
+    880
+  ],
+  "row_cuts_mm_top": [
+    0,
+    172,
+    363.2,
+    542,
+    728.4,
+    906.4,
+    1080
+  ],
+  "row_cuts_mm_world": [
+    1080,
+    908,
+    716.8,
+    538,
+    351.6,
+    173.6,
+    0
+  ],
+  "plate_width_range_mm": [
+    208.8,
+    230
+  ],
+  "plate_height_range_mm": [
+    172,
+    191.2
+  ],
+  "max_printed_bed_mm": [
+    230.8,
+    192
+  ],
+  "bed_margin_256_mm": [
+    25.2,
+    64
+  ],
+  "overall_max_dev_mm": 10,
+  "counts": {
+    "plates": 24,
+    "vertical_seam_segments": 18,
+    "horizontal_seam_segments": 20,
+    "keystones_vertical": 48,
+    "keystones_horizontal": 60,
+    "keystones_total": 108
+  },
+  "app_seam_plan": {
+    "avg_nominal_luminance": 0.2143,
+    "avg_chosen_luminance": 0.2,
+    "avg_darkness_improvement_pct": 6.7,
+    "seams": [
+      {
+        "axis": "horizontal",
+        "seam_index": 1,
+        "nominal_pos_mm": 180,
+        "chosen_pos_mm": 172,
+        "shift_mm": -8,
+        "nominal_mean_luminance": 0.3072,
+        "chosen_mean_luminance": 0.2934,
+        "nominal_score": 0.3881,
+        "chosen_score": 0.3757,
+        "darkness_improvement_pct": 4.49
+      },
+      {
+        "axis": "horizontal",
+        "seam_index": 2,
+        "nominal_pos_mm": 360,
+        "chosen_pos_mm": 363.2,
+        "shift_mm": 3.2,
+        "nominal_mean_luminance": 0.1826,
+        "chosen_mean_luminance": 0.1784,
+        "nominal_score": 0.3018,
+        "chosen_score": 0.2985,
+        "darkness_improvement_pct": 2.29
+      },
+      {
+        "axis": "horizontal",
+        "seam_index": 3,
+        "nominal_pos_mm": 540,
+        "chosen_pos_mm": 542,
+        "shift_mm": 2,
+        "nominal_mean_luminance": 0.1423,
+        "chosen_mean_luminance": 0.1314,
+        "nominal_score": 0.2735,
+        "chosen_score": 0.2669,
+        "darkness_improvement_pct": 7.66
+      },
+      {
+        "axis": "horizontal",
+        "seam_index": 4,
+        "nominal_pos_mm": 720,
+        "chosen_pos_mm": 728.4,
+        "shift_mm": 8.4,
+        "nominal_mean_luminance": 0.175,
+        "chosen_mean_luminance": 0.158,
+        "nominal_score": 0.2961,
+        "chosen_score": 0.2833,
+        "darkness_improvement_pct": 9.71
+      },
+      {
+        "axis": "horizontal",
+        "seam_index": 5,
+        "nominal_pos_mm": 900,
+        "chosen_pos_mm": 906.4,
+        "shift_mm": 6.4,
+        "nominal_mean_luminance": 0.2216,
+        "chosen_mean_luminance": 0.196,
+        "nominal_score": 0.3264,
+        "chosen_score": 0.3092,
+        "darkness_improvement_pct": 11.54
+      },
+      {
+        "axis": "vertical",
+        "seam_index": 1,
+        "nominal_pos_mm": 220,
+        "chosen_pos_mm": 230,
+        "shift_mm": 10,
+        "nominal_mean_luminance": 0.3157,
+        "chosen_mean_luminance": 0.2845,
+        "nominal_score": 0.3949,
+        "chosen_score": 0.3731,
+        "darkness_improvement_pct": 9.89
+      },
+      {
+        "axis": "vertical",
+        "seam_index": 2,
+        "nominal_pos_mm": 440,
+        "chosen_pos_mm": 438.8,
+        "shift_mm": -1.2,
+        "nominal_mean_luminance": 0.2037,
+        "chosen_mean_luminance": 0.1931,
+        "nominal_score": 0.3166,
+        "chosen_score": 0.3105,
+        "darkness_improvement_pct": 5.23
+      },
+      {
+        "axis": "vertical",
+        "seam_index": 3,
+        "nominal_pos_mm": 660,
+        "chosen_pos_mm": 660.8,
+        "shift_mm": 0.8,
+        "nominal_mean_luminance": 0.1663,
+        "chosen_mean_luminance": 0.1648,
+        "nominal_score": 0.2924,
+        "chosen_score": 0.2905,
+        "darkness_improvement_pct": 0.93
+      }
+    ]
+  },
+  "connector_meshes": {
+    "tab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/connector_tab_hook.bin",
+    "wedge_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/connector_tab_wedge.bin",
+    "tab_audit": {
+      "vertices": 200,
+      "triangles": 396,
+      "nan_or_inf": 0,
+      "degenerate": 0,
+      "non_manifold": 0,
+      "boundary": 0,
+      "volume_mm3": 289.7204,
+      "bounds_mm": {
+        "min_x": -4.2,
+        "max_x": 4.2,
+        "min_y": -18,
+        "max_y": 18,
+        "min_z": 0,
+        "max_z": 2.4,
+        "span_x": 8.4,
+        "span_y": 36
+      }
+    },
+    "wedge_audit": {
+      "vertices": 32,
+      "triangles": 60,
+      "nan_or_inf": 0,
+      "degenerate": 0,
+      "non_manifold": 0,
+      "boundary": 0,
+      "volume_mm3": 232.8747,
+      "bounds_mm": {
+        "min_x": -1.6,
+        "max_x": 1.6,
+        "min_y": -15,
+        "max_y": 15,
+        "min_z": 0,
+        "max_z": 2.8,
+        "span_x": 3.2,
+        "span_y": 30
+      }
+    }
+  },
+  "sample_3mf_bytes": 8971200,
+  "closeup_corner": {
+    "col_seam_index": 3,
+    "row_seam_index": 2,
+    "x_mm_back": 660.8,
+    "y_mm": 351.6,
+    "plates": {
+      "back_bottom_left": {
+        "order": 6,
+        "label": "R5C3",
+        "col": 2,
+        "row_world": 1
+      },
+      "back_bottom_right": {
+        "order": 5,
+        "label": "R5C4",
+        "col": 3,
+        "row_world": 1
+      },
+      "back_top_left": {
+        "order": 10,
+        "label": "R4C3",
+        "col": 2,
+        "row_world": 2
+      },
+      "back_top_right": {
+        "order": 9,
+        "label": "R4C4",
+        "col": 3,
+        "row_world": 2
+      }
+    }
+  },
+  "keystones": [
+    {
+      "id": "KS_V_1_5_0",
+      "seam_id": "V_1_5",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R1C1",
+      "owner_neg": "R1C2",
+      "mid_mm": [
+        230,
+        951
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_5_1",
+      "seam_id": "V_1_5",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R1C1",
+      "owner_neg": "R1C2",
+      "mid_mm": [
+        230,
+        1037
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_5_0",
+      "seam_id": "V_2_5",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R1C2",
+      "owner_neg": "R1C3",
+      "mid_mm": [
+        438.8,
+        951
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_5_1",
+      "seam_id": "V_2_5",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R1C2",
+      "owner_neg": "R1C3",
+      "mid_mm": [
+        438.8,
+        1037
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_5_0",
+      "seam_id": "V_3_5",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R1C3",
+      "owner_neg": "R1C4",
+      "mid_mm": [
+        660.8,
+        951
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_5_1",
+      "seam_id": "V_3_5",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R1C3",
+      "owner_neg": "R1C4",
+      "mid_mm": [
+        660.8,
+        1037
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_4_0",
+      "seam_id": "V_1_4",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R2C1",
+      "owner_neg": "R2C2",
+      "mid_mm": [
+        230,
+        748.6667
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_4_1",
+      "seam_id": "V_1_4",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R2C1",
+      "owner_neg": "R2C2",
+      "mid_mm": [
+        230,
+        812.4
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_4_2",
+      "seam_id": "V_1_4",
+      "seam_type": "vertical",
+      "site_index": 2,
+      "owner_pos": "R2C1",
+      "owner_neg": "R2C2",
+      "mid_mm": [
+        230,
+        876.1333
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_4_0",
+      "seam_id": "V_2_4",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R2C2",
+      "owner_neg": "R2C3",
+      "mid_mm": [
+        438.8,
+        748.6667
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_4_1",
+      "seam_id": "V_2_4",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R2C2",
+      "owner_neg": "R2C3",
+      "mid_mm": [
+        438.8,
+        812.4
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_4_2",
+      "seam_id": "V_2_4",
+      "seam_type": "vertical",
+      "site_index": 2,
+      "owner_pos": "R2C2",
+      "owner_neg": "R2C3",
+      "mid_mm": [
+        438.8,
+        876.1333
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_4_0",
+      "seam_id": "V_3_4",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R2C3",
+      "owner_neg": "R2C4",
+      "mid_mm": [
+        660.8,
+        748.6667
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_4_1",
+      "seam_id": "V_3_4",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R2C3",
+      "owner_neg": "R2C4",
+      "mid_mm": [
+        660.8,
+        812.4
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_4_2",
+      "seam_id": "V_3_4",
+      "seam_type": "vertical",
+      "site_index": 2,
+      "owner_pos": "R2C3",
+      "owner_neg": "R2C4",
+      "mid_mm": [
+        660.8,
+        876.1333
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_3_0",
+      "seam_id": "V_1_3",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R3C1",
+      "owner_neg": "R3C2",
+      "mid_mm": [
+        230,
+        567.8
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_3_1",
+      "seam_id": "V_1_3",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R3C1",
+      "owner_neg": "R3C2",
+      "mid_mm": [
+        230,
+        627.4
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_3_2",
+      "seam_id": "V_1_3",
+      "seam_type": "vertical",
+      "site_index": 2,
+      "owner_pos": "R3C1",
+      "owner_neg": "R3C2",
+      "mid_mm": [
+        230,
+        687
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_3_0",
+      "seam_id": "V_2_3",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R3C2",
+      "owner_neg": "R3C3",
+      "mid_mm": [
+        438.8,
+        567.8
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_3_1",
+      "seam_id": "V_2_3",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R3C2",
+      "owner_neg": "R3C3",
+      "mid_mm": [
+        438.8,
+        627.4
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_3_2",
+      "seam_id": "V_2_3",
+      "seam_type": "vertical",
+      "site_index": 2,
+      "owner_pos": "R3C2",
+      "owner_neg": "R3C3",
+      "mid_mm": [
+        438.8,
+        687
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_3_0",
+      "seam_id": "V_3_3",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R3C3",
+      "owner_neg": "R3C4",
+      "mid_mm": [
+        660.8,
+        567.8
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_3_1",
+      "seam_id": "V_3_3",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R3C3",
+      "owner_neg": "R3C4",
+      "mid_mm": [
+        660.8,
+        627.4
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_3_2",
+      "seam_id": "V_3_3",
+      "seam_type": "vertical",
+      "site_index": 2,
+      "owner_pos": "R3C3",
+      "owner_neg": "R3C4",
+      "mid_mm": [
+        660.8,
+        687
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_2_0",
+      "seam_id": "V_1_2",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R4C1",
+      "owner_neg": "R4C2",
+      "mid_mm": [
+        230,
+        382.6667
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_2_1",
+      "seam_id": "V_1_2",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R4C1",
+      "owner_neg": "R4C2",
+      "mid_mm": [
+        230,
+        444.8
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_2_2",
+      "seam_id": "V_1_2",
+      "seam_type": "vertical",
+      "site_index": 2,
+      "owner_pos": "R4C1",
+      "owner_neg": "R4C2",
+      "mid_mm": [
+        230,
+        506.9333
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_2_0",
+      "seam_id": "V_2_2",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R4C2",
+      "owner_neg": "R4C3",
+      "mid_mm": [
+        438.8,
+        382.6667
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_2_1",
+      "seam_id": "V_2_2",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R4C2",
+      "owner_neg": "R4C3",
+      "mid_mm": [
+        438.8,
+        444.8
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_2_2",
+      "seam_id": "V_2_2",
+      "seam_type": "vertical",
+      "site_index": 2,
+      "owner_pos": "R4C2",
+      "owner_neg": "R4C3",
+      "mid_mm": [
+        438.8,
+        506.9333
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_2_0",
+      "seam_id": "V_3_2",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R4C3",
+      "owner_neg": "R4C4",
+      "mid_mm": [
+        660.8,
+        382.6667
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_2_1",
+      "seam_id": "V_3_2",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R4C3",
+      "owner_neg": "R4C4",
+      "mid_mm": [
+        660.8,
+        444.8
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_2_2",
+      "seam_id": "V_3_2",
+      "seam_type": "vertical",
+      "site_index": 2,
+      "owner_pos": "R4C3",
+      "owner_neg": "R4C4",
+      "mid_mm": [
+        660.8,
+        506.9333
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_1_0",
+      "seam_id": "V_1_1",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R5C1",
+      "owner_neg": "R5C2",
+      "mid_mm": [
+        230,
+        203.2667
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_1_1",
+      "seam_id": "V_1_1",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R5C1",
+      "owner_neg": "R5C2",
+      "mid_mm": [
+        230,
+        262.6
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_1_2",
+      "seam_id": "V_1_1",
+      "seam_type": "vertical",
+      "site_index": 2,
+      "owner_pos": "R5C1",
+      "owner_neg": "R5C2",
+      "mid_mm": [
+        230,
+        321.9333
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_1_0",
+      "seam_id": "V_2_1",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R5C2",
+      "owner_neg": "R5C3",
+      "mid_mm": [
+        438.8,
+        203.2667
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_1_1",
+      "seam_id": "V_2_1",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R5C2",
+      "owner_neg": "R5C3",
+      "mid_mm": [
+        438.8,
+        262.6
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_1_2",
+      "seam_id": "V_2_1",
+      "seam_type": "vertical",
+      "site_index": 2,
+      "owner_pos": "R5C2",
+      "owner_neg": "R5C3",
+      "mid_mm": [
+        438.8,
+        321.9333
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_1_0",
+      "seam_id": "V_3_1",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R5C3",
+      "owner_neg": "R5C4",
+      "mid_mm": [
+        660.8,
+        203.2667
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_1_1",
+      "seam_id": "V_3_1",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R5C3",
+      "owner_neg": "R5C4",
+      "mid_mm": [
+        660.8,
+        262.6
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_1_2",
+      "seam_id": "V_3_1",
+      "seam_type": "vertical",
+      "site_index": 2,
+      "owner_pos": "R5C3",
+      "owner_neg": "R5C4",
+      "mid_mm": [
+        660.8,
+        321.9333
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_0_0",
+      "seam_id": "V_1_0",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R6C1",
+      "owner_neg": "R6C2",
+      "mid_mm": [
+        230,
+        43.4
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_1_0_1",
+      "seam_id": "V_1_0",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R6C1",
+      "owner_neg": "R6C2",
+      "mid_mm": [
+        230,
+        130.2
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_0_0",
+      "seam_id": "V_2_0",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R6C2",
+      "owner_neg": "R6C3",
+      "mid_mm": [
+        438.8,
+        43.4
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_2_0_1",
+      "seam_id": "V_2_0",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R6C2",
+      "owner_neg": "R6C3",
+      "mid_mm": [
+        438.8,
+        130.2
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_0_0",
+      "seam_id": "V_3_0",
+      "seam_type": "vertical",
+      "site_index": 0,
+      "owner_pos": "R6C3",
+      "owner_neg": "R6C4",
+      "mid_mm": [
+        660.8,
+        43.4
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_V_3_0_1",
+      "seam_id": "V_3_0",
+      "seam_type": "vertical",
+      "site_index": 1,
+      "owner_pos": "R6C3",
+      "owner_neg": "R6C4",
+      "mid_mm": [
+        660.8,
+        130.2
+      ],
+      "tangent": [
+        0,
+        1
+      ],
+      "normal": [
+        -1,
+        0
+      ],
+      "theta_rad": 1.570796
+    },
+    {
+      "id": "KS_H_5_0_0",
+      "seam_id": "H_5_0",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R1C1",
+      "owner_neg": "R2C1",
+      "mid_mm": [
+        38.3333,
+        908
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_5_0_1",
+      "seam_id": "H_5_0",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R1C1",
+      "owner_neg": "R2C1",
+      "mid_mm": [
+        115,
+        908
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_5_0_2",
+      "seam_id": "H_5_0",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R1C1",
+      "owner_neg": "R2C1",
+      "mid_mm": [
+        191.6667,
+        908
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_5_1_0",
+      "seam_id": "H_5_1",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R1C2",
+      "owner_neg": "R2C2",
+      "mid_mm": [
+        264.8,
+        908
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_5_1_1",
+      "seam_id": "H_5_1",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R1C2",
+      "owner_neg": "R2C2",
+      "mid_mm": [
+        334.4,
+        908
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_5_1_2",
+      "seam_id": "H_5_1",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R1C2",
+      "owner_neg": "R2C2",
+      "mid_mm": [
+        404,
+        908
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_5_2_0",
+      "seam_id": "H_5_2",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R1C3",
+      "owner_neg": "R2C3",
+      "mid_mm": [
+        475.8,
+        908
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_5_2_1",
+      "seam_id": "H_5_2",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R1C3",
+      "owner_neg": "R2C3",
+      "mid_mm": [
+        549.8,
+        908
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_5_2_2",
+      "seam_id": "H_5_2",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R1C3",
+      "owner_neg": "R2C3",
+      "mid_mm": [
+        623.8,
+        908
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_5_3_0",
+      "seam_id": "H_5_3",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R1C4",
+      "owner_neg": "R2C4",
+      "mid_mm": [
+        697.3333,
+        908
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_5_3_1",
+      "seam_id": "H_5_3",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R1C4",
+      "owner_neg": "R2C4",
+      "mid_mm": [
+        770.4,
+        908
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_5_3_2",
+      "seam_id": "H_5_3",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R1C4",
+      "owner_neg": "R2C4",
+      "mid_mm": [
+        843.4667,
+        908
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_4_0_0",
+      "seam_id": "H_4_0",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R2C1",
+      "owner_neg": "R3C1",
+      "mid_mm": [
+        38.3333,
+        716.8
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_4_0_1",
+      "seam_id": "H_4_0",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R2C1",
+      "owner_neg": "R3C1",
+      "mid_mm": [
+        115,
+        716.8
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_4_0_2",
+      "seam_id": "H_4_0",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R2C1",
+      "owner_neg": "R3C1",
+      "mid_mm": [
+        191.6667,
+        716.8
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_4_1_0",
+      "seam_id": "H_4_1",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R2C2",
+      "owner_neg": "R3C2",
+      "mid_mm": [
+        264.8,
+        716.8
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_4_1_1",
+      "seam_id": "H_4_1",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R2C2",
+      "owner_neg": "R3C2",
+      "mid_mm": [
+        334.4,
+        716.8
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_4_1_2",
+      "seam_id": "H_4_1",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R2C2",
+      "owner_neg": "R3C2",
+      "mid_mm": [
+        404,
+        716.8
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_4_2_0",
+      "seam_id": "H_4_2",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R2C3",
+      "owner_neg": "R3C3",
+      "mid_mm": [
+        475.8,
+        716.8
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_4_2_1",
+      "seam_id": "H_4_2",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R2C3",
+      "owner_neg": "R3C3",
+      "mid_mm": [
+        549.8,
+        716.8
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_4_2_2",
+      "seam_id": "H_4_2",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R2C3",
+      "owner_neg": "R3C3",
+      "mid_mm": [
+        623.8,
+        716.8
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_4_3_0",
+      "seam_id": "H_4_3",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R2C4",
+      "owner_neg": "R3C4",
+      "mid_mm": [
+        697.3333,
+        716.8
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_4_3_1",
+      "seam_id": "H_4_3",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R2C4",
+      "owner_neg": "R3C4",
+      "mid_mm": [
+        770.4,
+        716.8
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_4_3_2",
+      "seam_id": "H_4_3",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R2C4",
+      "owner_neg": "R3C4",
+      "mid_mm": [
+        843.4667,
+        716.8
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_3_0_0",
+      "seam_id": "H_3_0",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R3C1",
+      "owner_neg": "R4C1",
+      "mid_mm": [
+        38.3333,
+        538
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_3_0_1",
+      "seam_id": "H_3_0",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R3C1",
+      "owner_neg": "R4C1",
+      "mid_mm": [
+        115,
+        538
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_3_0_2",
+      "seam_id": "H_3_0",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R3C1",
+      "owner_neg": "R4C1",
+      "mid_mm": [
+        191.6667,
+        538
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_3_1_0",
+      "seam_id": "H_3_1",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R3C2",
+      "owner_neg": "R4C2",
+      "mid_mm": [
+        264.8,
+        538
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_3_1_1",
+      "seam_id": "H_3_1",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R3C2",
+      "owner_neg": "R4C2",
+      "mid_mm": [
+        334.4,
+        538
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_3_1_2",
+      "seam_id": "H_3_1",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R3C2",
+      "owner_neg": "R4C2",
+      "mid_mm": [
+        404,
+        538
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_3_2_0",
+      "seam_id": "H_3_2",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R3C3",
+      "owner_neg": "R4C3",
+      "mid_mm": [
+        475.8,
+        538
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_3_2_1",
+      "seam_id": "H_3_2",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R3C3",
+      "owner_neg": "R4C3",
+      "mid_mm": [
+        549.8,
+        538
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_3_2_2",
+      "seam_id": "H_3_2",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R3C3",
+      "owner_neg": "R4C3",
+      "mid_mm": [
+        623.8,
+        538
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_3_3_0",
+      "seam_id": "H_3_3",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R3C4",
+      "owner_neg": "R4C4",
+      "mid_mm": [
+        697.3333,
+        538
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_3_3_1",
+      "seam_id": "H_3_3",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R3C4",
+      "owner_neg": "R4C4",
+      "mid_mm": [
+        770.4,
+        538
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_3_3_2",
+      "seam_id": "H_3_3",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R3C4",
+      "owner_neg": "R4C4",
+      "mid_mm": [
+        843.4667,
+        538
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_2_0_0",
+      "seam_id": "H_2_0",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R4C1",
+      "owner_neg": "R5C1",
+      "mid_mm": [
+        38.3333,
+        351.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_2_0_1",
+      "seam_id": "H_2_0",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R4C1",
+      "owner_neg": "R5C1",
+      "mid_mm": [
+        115,
+        351.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_2_0_2",
+      "seam_id": "H_2_0",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R4C1",
+      "owner_neg": "R5C1",
+      "mid_mm": [
+        191.6667,
+        351.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_2_1_0",
+      "seam_id": "H_2_1",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R4C2",
+      "owner_neg": "R5C2",
+      "mid_mm": [
+        264.8,
+        351.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_2_1_1",
+      "seam_id": "H_2_1",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R4C2",
+      "owner_neg": "R5C2",
+      "mid_mm": [
+        334.4,
+        351.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_2_1_2",
+      "seam_id": "H_2_1",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R4C2",
+      "owner_neg": "R5C2",
+      "mid_mm": [
+        404,
+        351.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_2_2_0",
+      "seam_id": "H_2_2",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R4C3",
+      "owner_neg": "R5C3",
+      "mid_mm": [
+        475.8,
+        351.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_2_2_1",
+      "seam_id": "H_2_2",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R4C3",
+      "owner_neg": "R5C3",
+      "mid_mm": [
+        549.8,
+        351.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_2_2_2",
+      "seam_id": "H_2_2",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R4C3",
+      "owner_neg": "R5C3",
+      "mid_mm": [
+        623.8,
+        351.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_2_3_0",
+      "seam_id": "H_2_3",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R4C4",
+      "owner_neg": "R5C4",
+      "mid_mm": [
+        697.3333,
+        351.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_2_3_1",
+      "seam_id": "H_2_3",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R4C4",
+      "owner_neg": "R5C4",
+      "mid_mm": [
+        770.4,
+        351.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_2_3_2",
+      "seam_id": "H_2_3",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R4C4",
+      "owner_neg": "R5C4",
+      "mid_mm": [
+        843.4667,
+        351.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_1_0_0",
+      "seam_id": "H_1_0",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R5C1",
+      "owner_neg": "R6C1",
+      "mid_mm": [
+        38.3333,
+        173.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_1_0_1",
+      "seam_id": "H_1_0",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R5C1",
+      "owner_neg": "R6C1",
+      "mid_mm": [
+        115,
+        173.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_1_0_2",
+      "seam_id": "H_1_0",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R5C1",
+      "owner_neg": "R6C1",
+      "mid_mm": [
+        191.6667,
+        173.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_1_1_0",
+      "seam_id": "H_1_1",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R5C2",
+      "owner_neg": "R6C2",
+      "mid_mm": [
+        264.8,
+        173.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_1_1_1",
+      "seam_id": "H_1_1",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R5C2",
+      "owner_neg": "R6C2",
+      "mid_mm": [
+        334.4,
+        173.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_1_1_2",
+      "seam_id": "H_1_1",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R5C2",
+      "owner_neg": "R6C2",
+      "mid_mm": [
+        404,
+        173.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_1_2_0",
+      "seam_id": "H_1_2",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R5C3",
+      "owner_neg": "R6C3",
+      "mid_mm": [
+        475.8,
+        173.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_1_2_1",
+      "seam_id": "H_1_2",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R5C3",
+      "owner_neg": "R6C3",
+      "mid_mm": [
+        549.8,
+        173.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_1_2_2",
+      "seam_id": "H_1_2",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R5C3",
+      "owner_neg": "R6C3",
+      "mid_mm": [
+        623.8,
+        173.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_1_3_0",
+      "seam_id": "H_1_3",
+      "seam_type": "horizontal",
+      "site_index": 0,
+      "owner_pos": "R5C4",
+      "owner_neg": "R6C4",
+      "mid_mm": [
+        697.3333,
+        173.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_1_3_1",
+      "seam_id": "H_1_3",
+      "seam_type": "horizontal",
+      "site_index": 1,
+      "owner_pos": "R5C4",
+      "owner_neg": "R6C4",
+      "mid_mm": [
+        770.4,
+        173.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    },
+    {
+      "id": "KS_H_1_3_2",
+      "seam_id": "H_1_3",
+      "seam_type": "horizontal",
+      "site_index": 2,
+      "owner_pos": "R5C4",
+      "owner_neg": "R6C4",
+      "mid_mm": [
+        843.4667,
+        173.6
+      ],
+      "tangent": [
+        1,
+        0
+      ],
+      "normal": [
+        0,
+        1
+      ],
+      "theta_rad": 0
+    }
+  ],
+  "plates": [
+    {
+      "order": 1,
+      "label": "R6C4",
+      "col": 3,
+      "row_top": 5,
+      "row_world": 0,
+      "origin_mm": [
+        660.8,
+        0
+      ],
+      "width_mm": 219.2,
+      "height_mm": 173.6,
+      "bed_x_mm": 219.2,
+      "bed_y_mm": 173.6,
+      "label_center_mm": [
+        770.4,
+        86.8
+      ],
+      "has_top": true,
+      "has_bot": false,
+      "has_left": true,
+      "has_right": false,
+      "pocket_count": 5,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R6C4.bin",
+      "slab_audit": {
+        "vertices": 744,
+        "triangles": 1484,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 46620.6849,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": 0,
+          "max_y": 173.6,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 219.2,
+          "span_y": 173.6
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 48364,
+        "triangles": 97464,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 2,
+        "boundary": 0,
+        "volume_mm3": 70658.5975,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": 0,
+          "max_y": 173.6,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 219.2,
+          "span_y": 173.6
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 47540,
+        "triangles": 93928,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 4121.3971,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": 0,
+          "max_y": 173.6,
+          "min_z": 0,
+          "max_z": 0.5,
+          "span_x": 219.2,
+          "span_y": 173.6
+        }
+      },
+      "slot_positions": {
+        "bot": [],
+        "top": [
+          36.53333333333333,
+          109.6,
+          182.66666666666666
+        ],
+        "left": [
+          43.4,
+          130.2
+        ],
+        "right": []
+      }
+    },
+    {
+      "order": 2,
+      "label": "R6C3",
+      "col": 2,
+      "row_top": 5,
+      "row_world": 0,
+      "origin_mm": [
+        438.8,
+        0
+      ],
+      "width_mm": 222,
+      "height_mm": 173.6,
+      "bed_x_mm": 222.8,
+      "bed_y_mm": 173.6,
+      "label_center_mm": [
+        549.8,
+        86.8
+      ],
+      "has_top": true,
+      "has_bot": false,
+      "has_left": true,
+      "has_right": true,
+      "pocket_count": 7,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R6C3.bin",
+      "slab_audit": {
+        "vertices": 1036,
+        "triangles": 2068,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 47793.0469,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222.8,
+          "min_y": 0,
+          "max_y": 173.6,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 222.8,
+          "span_y": 173.6
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 55460,
+        "triangles": 112128,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 4,
+        "boundary": 0,
+        "volume_mm3": 71635.3259,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222.8,
+          "min_y": 0,
+          "max_y": 173.6,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 222.8,
+          "span_y": 173.6
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 54344,
+        "triangles": 107004,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 4676.7304,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222,
+          "min_y": 0,
+          "max_y": 173.6,
+          "min_z": 0,
+          "max_z": 0.58,
+          "span_x": 222,
+          "span_y": 173.6
+        }
+      },
+      "slot_positions": {
+        "bot": [],
+        "top": [
+          37,
+          111,
+          185
+        ],
+        "left": [
+          43.4,
+          130.2
+        ],
+        "right": [
+          43.4,
+          130.2
+        ]
+      }
+    },
+    {
+      "order": 3,
+      "label": "R6C2",
+      "col": 1,
+      "row_top": 5,
+      "row_world": 0,
+      "origin_mm": [
+        230,
+        0
+      ],
+      "width_mm": 208.8,
+      "height_mm": 173.6,
+      "bed_x_mm": 209.6,
+      "bed_y_mm": 173.6,
+      "label_center_mm": [
+        334.4,
+        86.8
+      ],
+      "has_top": true,
+      "has_bot": false,
+      "has_left": true,
+      "has_right": true,
+      "pocket_count": 7,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R6C2.bin",
+      "slab_audit": {
+        "vertices": 1036,
+        "triangles": 2068,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 45051.6702,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 209.6,
+          "min_y": 0,
+          "max_y": 173.6,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 209.6,
+          "span_y": 173.6
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 39628,
+        "triangles": 80980,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 6,
+        "boundary": 0,
+        "volume_mm3": 67383.3422,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 209.6,
+          "min_y": 0,
+          "max_y": 173.6,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 209.6,
+          "span_y": 173.6
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 38520,
+        "triangles": 74672,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 4491.6129,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 208.8,
+          "min_y": 0,
+          "max_y": 173.6,
+          "min_z": 0,
+          "max_z": 0.74,
+          "span_x": 208.8,
+          "span_y": 173.6
+        }
+      },
+      "slot_positions": {
+        "bot": [],
+        "top": [
+          34.8,
+          104.4,
+          174.00000000000003
+        ],
+        "left": [
+          43.4,
+          130.2
+        ],
+        "right": [
+          43.4,
+          130.2
+        ]
+      }
+    },
+    {
+      "order": 4,
+      "label": "R6C1",
+      "col": 0,
+      "row_top": 5,
+      "row_world": 0,
+      "origin_mm": [
+        0,
+        0
+      ],
+      "width_mm": 230,
+      "height_mm": 173.6,
+      "bed_x_mm": 230.8,
+      "bed_y_mm": 173.6,
+      "label_center_mm": [
+        115,
+        86.8
+      ],
+      "has_top": true,
+      "has_bot": false,
+      "has_left": false,
+      "has_right": true,
+      "pocket_count": 5,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R6C1.bin",
+      "slab_audit": {
+        "vertices": 744,
+        "triangles": 1484,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 49082.0422,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230.8,
+          "min_y": 0,
+          "max_y": 173.6,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 230.8,
+          "span_y": 173.6
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 27242,
+        "triangles": 56308,
+        "nan_or_inf": 0,
+        "degenerate": 4,
+        "non_manifold": 4,
+        "boundary": 0,
+        "volume_mm3": 74189.9644,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230.8,
+          "min_y": 0,
+          "max_y": 173.6,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 230.8,
+          "span_y": 173.6
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 26428,
+        "triangles": 50700,
+        "nan_or_inf": 0,
+        "degenerate": 2,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 4438.7992,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230,
+          "min_y": 0,
+          "max_y": 173.6,
+          "min_z": 0,
+          "max_z": 0.74,
+          "span_x": 230,
+          "span_y": 173.6
+        }
+      },
+      "slot_positions": {
+        "bot": [],
+        "top": [
+          38.33333333333333,
+          115,
+          191.66666666666669
+        ],
+        "left": [],
+        "right": [
+          43.4,
+          130.2
+        ]
+      }
+    },
+    {
+      "order": 5,
+      "label": "R5C4",
+      "col": 3,
+      "row_top": 4,
+      "row_world": 1,
+      "origin_mm": [
+        660.8,
+        173.6
+      ],
+      "width_mm": 219.2,
+      "height_mm": 178,
+      "bed_x_mm": 219.2,
+      "bed_y_mm": 178.8,
+      "label_center_mm": [
+        770.4,
+        262.6
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": false,
+      "pocket_count": 9,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R5C4.bin",
+      "slab_audit": {
+        "vertices": 1300,
+        "triangles": 2596,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 48885.9419,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": -0.8,
+          "max_y": 178,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 219.2,
+          "span_y": 178.8
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 60904,
+        "triangles": 124164,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 4,
+        "boundary": 0,
+        "volume_mm3": 73210.5681,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": -0.8,
+          "max_y": 178,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 219.2,
+          "span_y": 178.8
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 59534,
+        "triangles": 116160,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 4548.3978,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": 0,
+          "max_y": 178,
+          "min_z": 0,
+          "max_z": 0.74,
+          "span_x": 219.2,
+          "span_y": 178
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          36.53333333333333,
+          109.6,
+          182.66666666666666
+        ],
+        "top": [
+          36.53333333333333,
+          109.6,
+          182.66666666666666
+        ],
+        "left": [
+          29.666666666666664,
+          89,
+          148.33333333333334
+        ],
+        "right": []
+      }
+    },
+    {
+      "order": 6,
+      "label": "R5C3",
+      "col": 2,
+      "row_top": 4,
+      "row_world": 1,
+      "origin_mm": [
+        438.8,
+        173.6
+      ],
+      "width_mm": 222,
+      "height_mm": 178,
+      "bed_x_mm": 222.8,
+      "bed_y_mm": 178.8,
+      "label_center_mm": [
+        549.8,
+        262.6
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": true,
+      "pocket_count": 12,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R5C3.bin",
+      "slab_audit": {
+        "vertices": 1724,
+        "triangles": 3444,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 50335.3546,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222.8,
+          "min_y": -0.8,
+          "max_y": 178,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 222.8,
+          "span_y": 178.8
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 67200,
+        "triangles": 136684,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 12,
+        "boundary": 0,
+        "volume_mm3": 73460.0598,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222.8,
+          "min_y": -0.8,
+          "max_y": 178,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 222.8,
+          "span_y": 178.8
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 65396,
+        "triangles": 128044,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 6117.1352,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222,
+          "min_y": 0,
+          "max_y": 178,
+          "min_z": 0,
+          "max_z": 0.66,
+          "span_x": 222,
+          "span_y": 178
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          37,
+          111,
+          185
+        ],
+        "top": [
+          37,
+          111,
+          185
+        ],
+        "left": [
+          29.666666666666664,
+          89,
+          148.33333333333334
+        ],
+        "right": [
+          29.666666666666664,
+          89,
+          148.33333333333334
+        ]
+      }
+    },
+    {
+      "order": 7,
+      "label": "R5C2",
+      "col": 1,
+      "row_top": 4,
+      "row_world": 1,
+      "origin_mm": [
+        230,
+        173.6
+      ],
+      "width_mm": 208.8,
+      "height_mm": 178,
+      "bed_x_mm": 209.6,
+      "bed_y_mm": 178.8,
+      "label_center_mm": [
+        334.4,
+        262.6
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": true,
+      "pocket_count": 12,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R5C2.bin",
+      "slab_audit": {
+        "vertices": 1724,
+        "triangles": 3444,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 47518.7381,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 209.6,
+          "min_y": -0.8,
+          "max_y": 178,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 209.6,
+          "span_y": 178.8
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 65042,
+        "triangles": 132180,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 6,
+        "boundary": 0,
+        "volume_mm3": 69981.4467,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 209.6,
+          "min_y": -0.8,
+          "max_y": 178,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 209.6,
+          "span_y": 178.8
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 63246,
+        "triangles": 123768,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 5040.4282,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 208.8,
+          "min_y": 0,
+          "max_y": 178,
+          "min_z": 0,
+          "max_z": 0.74,
+          "span_x": 208.8,
+          "span_y": 178
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          34.8,
+          104.4,
+          174.00000000000003
+        ],
+        "top": [
+          34.8,
+          104.4,
+          174.00000000000003
+        ],
+        "left": [
+          29.666666666666664,
+          89,
+          148.33333333333334
+        ],
+        "right": [
+          29.666666666666664,
+          89,
+          148.33333333333334
+        ]
+      }
+    },
+    {
+      "order": 8,
+      "label": "R5C1",
+      "col": 0,
+      "row_top": 4,
+      "row_world": 1,
+      "origin_mm": [
+        0,
+        173.6
+      ],
+      "width_mm": 230,
+      "height_mm": 178,
+      "bed_x_mm": 230.8,
+      "bed_y_mm": 178.8,
+      "label_center_mm": [
+        115,
+        262.6
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": false,
+      "has_right": true,
+      "pocket_count": 9,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R5C1.bin",
+      "slab_audit": {
+        "vertices": 1300,
+        "triangles": 2596,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 51431.4033,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230.8,
+          "min_y": -0.8,
+          "max_y": 178,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 230.8,
+          "span_y": 178.8
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 46034,
+        "triangles": 93928,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 76087.6536,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230.8,
+          "min_y": -0.8,
+          "max_y": 178,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 230.8,
+          "span_y": 178.8
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 44660,
+        "triangles": 87124,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 5639.3665,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230,
+          "min_y": 0,
+          "max_y": 177.5358,
+          "min_z": 0,
+          "max_z": 0.66,
+          "span_x": 230,
+          "span_y": 177.5358
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          38.33333333333333,
+          115,
+          191.66666666666669
+        ],
+        "top": [
+          38.33333333333333,
+          115,
+          191.66666666666669
+        ],
+        "left": [],
+        "right": [
+          29.666666666666664,
+          89,
+          148.33333333333334
+        ]
+      }
+    },
+    {
+      "order": 9,
+      "label": "R4C4",
+      "col": 3,
+      "row_top": 3,
+      "row_world": 2,
+      "origin_mm": [
+        660.8,
+        351.6
+      ],
+      "width_mm": 219.2,
+      "height_mm": 186.4,
+      "bed_x_mm": 219.2,
+      "bed_y_mm": 187.2,
+      "label_center_mm": [
+        770.4,
+        444.8
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": false,
+      "pocket_count": 9,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R4C4.bin",
+      "slab_audit": {
+        "vertices": 1300,
+        "triangles": 2596,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 51090.1039,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": -0.8,
+          "max_y": 186.4,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 219.2,
+          "span_y": 187.2
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 58976,
+        "triangles": 120824,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 8,
+        "boundary": 0,
+        "volume_mm3": 76870.3602,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": -0.8,
+          "max_y": 186.4,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 219.2,
+          "span_y": 187.2
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 57606,
+        "triangles": 111924,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 4455.3138,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": 0,
+          "max_y": 186.4,
+          "min_z": 0,
+          "max_z": 0.66,
+          "span_x": 219.2,
+          "span_y": 186.4
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          36.53333333333333,
+          109.6,
+          182.66666666666666
+        ],
+        "top": [
+          36.53333333333333,
+          109.6,
+          182.66666666666666
+        ],
+        "left": [
+          31.066666666666666,
+          93.2,
+          155.33333333333334
+        ],
+        "right": []
+      }
+    },
+    {
+      "order": 10,
+      "label": "R4C3",
+      "col": 2,
+      "row_top": 3,
+      "row_world": 2,
+      "origin_mm": [
+        438.8,
+        351.6
+      ],
+      "width_mm": 222,
+      "height_mm": 186.4,
+      "bed_x_mm": 222.8,
+      "bed_y_mm": 187.2,
+      "label_center_mm": [
+        549.8,
+        444.8
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": true,
+      "pocket_count": 12,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R4C3.bin",
+      "slab_audit": {
+        "vertices": 1724,
+        "triangles": 3444,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 52571.2694,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222.8,
+          "min_y": -0.8,
+          "max_y": 186.4,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 222.8,
+          "span_y": 187.2
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 57972,
+        "triangles": 118552,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 4,
+        "boundary": 0,
+        "volume_mm3": 78616.2784,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222.8,
+          "min_y": -0.8,
+          "max_y": 186.4,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 222.8,
+          "span_y": 187.2
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 56168,
+        "triangles": 109420,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 4576.7823,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222,
+          "min_y": 0,
+          "max_y": 186.4,
+          "min_z": 0,
+          "max_z": 0.66,
+          "span_x": 222,
+          "span_y": 186.4
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          37,
+          111,
+          185
+        ],
+        "top": [
+          37,
+          111,
+          185
+        ],
+        "left": [
+          31.066666666666666,
+          93.2,
+          155.33333333333334
+        ],
+        "right": [
+          31.066666666666666,
+          93.2,
+          155.33333333333334
+        ]
+      }
+    },
+    {
+      "order": 11,
+      "label": "R4C2",
+      "col": 1,
+      "row_top": 3,
+      "row_world": 2,
+      "origin_mm": [
+        230,
+        351.6
+      ],
+      "width_mm": 208.8,
+      "height_mm": 186.4,
+      "bed_x_mm": 209.6,
+      "bed_y_mm": 187.2,
+      "label_center_mm": [
+        334.4,
+        444.8
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": true,
+      "pocket_count": 12,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R4C2.bin",
+      "slab_audit": {
+        "vertices": 1724,
+        "triangles": 3444,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 49621.5968,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 209.6,
+          "min_y": -0.8,
+          "max_y": 186.4,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 209.6,
+          "span_y": 187.2
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 66494,
+        "triangles": 136796,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 4,
+        "boundary": 0,
+        "volume_mm3": 73665.5951,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 209.6,
+          "min_y": -0.8,
+          "max_y": 186.4,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 209.6,
+          "span_y": 187.2
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 64690,
+        "triangles": 125196,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 4757.0384,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 208.8,
+          "min_y": 0,
+          "max_y": 186.4,
+          "min_z": 0,
+          "max_z": 0.58,
+          "span_x": 208.8,
+          "span_y": 186.4
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          34.8,
+          104.4,
+          174.00000000000003
+        ],
+        "top": [
+          34.8,
+          104.4,
+          174.00000000000003
+        ],
+        "left": [
+          31.066666666666666,
+          93.2,
+          155.33333333333334
+        ],
+        "right": [
+          31.066666666666666,
+          93.2,
+          155.33333333333334
+        ]
+      }
+    },
+    {
+      "order": 12,
+      "label": "R4C1",
+      "col": 0,
+      "row_top": 3,
+      "row_world": 2,
+      "origin_mm": [
+        0,
+        351.6
+      ],
+      "width_mm": 230,
+      "height_mm": 186.4,
+      "bed_x_mm": 230.8,
+      "bed_y_mm": 187.2,
+      "label_center_mm": [
+        115,
+        444.8
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": false,
+      "has_right": true,
+      "pocket_count": 9,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R4C1.bin",
+      "slab_audit": {
+        "vertices": 1300,
+        "triangles": 2596,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 53753.3334,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230.8,
+          "min_y": -0.8,
+          "max_y": 186.4,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 230.8,
+          "span_y": 187.2
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 46358,
+        "triangles": 95308,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 2,
+        "boundary": 0,
+        "volume_mm3": 79945.36,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230.8,
+          "min_y": -0.8,
+          "max_y": 186.4,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 230.8,
+          "span_y": 187.2
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 44978,
+        "triangles": 87164,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 5533.2528,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230,
+          "min_y": 0.4564,
+          "max_y": 186.4,
+          "min_z": 0,
+          "max_z": 0.66,
+          "span_x": 230,
+          "span_y": 185.9436
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          38.33333333333333,
+          115,
+          191.66666666666669
+        ],
+        "top": [
+          38.33333333333333,
+          115,
+          191.66666666666669
+        ],
+        "left": [],
+        "right": [
+          31.066666666666666,
+          93.2,
+          155.33333333333334
+        ]
+      }
+    },
+    {
+      "order": 13,
+      "label": "R3C4",
+      "col": 3,
+      "row_top": 2,
+      "row_world": 3,
+      "origin_mm": [
+        660.8,
+        538
+      ],
+      "width_mm": 219.2,
+      "height_mm": 178.8,
+      "bed_x_mm": 219.2,
+      "bed_y_mm": 179.6,
+      "label_center_mm": [
+        770.4,
+        627.4
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": false,
+      "pocket_count": 9,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R3C4.bin",
+      "slab_audit": {
+        "vertices": 1300,
+        "triangles": 2596,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 49095.8636,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": -0.8,
+          "max_y": 178.8,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 219.2,
+          "span_y": 179.6
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 74576,
+        "triangles": 151672,
+        "nan_or_inf": 0,
+        "degenerate": 8,
+        "non_manifold": 6,
+        "boundary": 0,
+        "volume_mm3": 72635.854,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": -0.8,
+          "max_y": 178.8,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 219.2,
+          "span_y": 179.6
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 73196,
+        "triangles": 143528,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 5462.8005,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": 0,
+          "max_y": 178.3423,
+          "min_z": 0,
+          "max_z": 0.74,
+          "span_x": 219.2,
+          "span_y": 178.3423
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          36.53333333333333,
+          109.6,
+          182.66666666666666
+        ],
+        "top": [
+          36.53333333333333,
+          109.6,
+          182.66666666666666
+        ],
+        "left": [
+          29.8,
+          89.4,
+          149.00000000000003
+        ],
+        "right": []
+      }
+    },
+    {
+      "order": 14,
+      "label": "R3C3",
+      "col": 2,
+      "row_top": 2,
+      "row_world": 3,
+      "origin_mm": [
+        438.8,
+        538
+      ],
+      "width_mm": 222,
+      "height_mm": 178.8,
+      "bed_x_mm": 222.8,
+      "bed_y_mm": 179.6,
+      "label_center_mm": [
+        549.8,
+        627.4
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": true,
+      "pocket_count": 12,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R3C3.bin",
+      "slab_audit": {
+        "vertices": 1724,
+        "triangles": 3444,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 50548.3014,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222.8,
+          "min_y": -0.8,
+          "max_y": 178.8,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 222.8,
+          "span_y": 179.6
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 59046,
+        "triangles": 121280,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 6,
+        "boundary": 0,
+        "volume_mm3": 75269.3573,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222.8,
+          "min_y": -0.8,
+          "max_y": 178.8,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 222.8,
+          "span_y": 179.6
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 57242,
+        "triangles": 110916,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 4652.209,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222,
+          "min_y": 0,
+          "max_y": 178.8,
+          "min_z": 0,
+          "max_z": 0.66,
+          "span_x": 222,
+          "span_y": 178.8
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          37,
+          111,
+          185
+        ],
+        "top": [
+          37,
+          111,
+          185
+        ],
+        "left": [
+          29.8,
+          89.4,
+          149.00000000000003
+        ],
+        "right": [
+          29.8,
+          89.4,
+          149.00000000000003
+        ]
+      }
+    },
+    {
+      "order": 15,
+      "label": "R3C2",
+      "col": 1,
+      "row_top": 2,
+      "row_world": 3,
+      "origin_mm": [
+        230,
+        538
+      ],
+      "width_mm": 208.8,
+      "height_mm": 178.8,
+      "bed_x_mm": 209.6,
+      "bed_y_mm": 179.6,
+      "label_center_mm": [
+        334.4,
+        627.4
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": true,
+      "pocket_count": 12,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R3C2.bin",
+      "slab_audit": {
+        "vertices": 1724,
+        "triangles": 3444,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 47719.0129,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 209.6,
+          "min_y": -0.8,
+          "max_y": 178.8,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 209.6,
+          "span_y": 179.6
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 74906,
+        "triangles": 153956,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 70126.0632,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 209.6,
+          "min_y": -0.8,
+          "max_y": 178.8,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 209.6,
+          "span_y": 179.6
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 73112,
+        "triangles": 141448,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 5219.6965,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 208.8,
+          "min_y": 0,
+          "max_y": 178.8,
+          "min_z": 0,
+          "max_z": 0.66,
+          "span_x": 208.8,
+          "span_y": 178.8
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          34.8,
+          104.4,
+          174.00000000000003
+        ],
+        "top": [
+          34.8,
+          104.4,
+          174.00000000000003
+        ],
+        "left": [
+          29.8,
+          89.4,
+          149.00000000000003
+        ],
+        "right": [
+          29.8,
+          89.4,
+          149.00000000000003
+        ]
+      }
+    },
+    {
+      "order": 16,
+      "label": "R3C1",
+      "col": 0,
+      "row_top": 2,
+      "row_world": 3,
+      "origin_mm": [
+        0,
+        538
+      ],
+      "width_mm": 230,
+      "height_mm": 178.8,
+      "bed_x_mm": 230.8,
+      "bed_y_mm": 179.6,
+      "label_center_mm": [
+        115,
+        627.4
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": false,
+      "has_right": true,
+      "pocket_count": 9,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R3C1.bin",
+      "slab_audit": {
+        "vertices": 1300,
+        "triangles": 2596,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 51652.5412,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230.8,
+          "min_y": -0.8,
+          "max_y": 178.8,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 230.8,
+          "span_y": 179.6
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 34162,
+        "triangles": 69448,
+        "nan_or_inf": 0,
+        "degenerate": 2,
+        "non_manifold": 10,
+        "boundary": 0,
+        "volume_mm3": 74969.3863,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230.8,
+          "min_y": -0.8,
+          "max_y": 178.8,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 230.8,
+          "span_y": 179.6
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 32792,
+        "triangles": 64048,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 7114.9158,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230,
+          "min_y": 0,
+          "max_y": 178.8,
+          "min_z": 0,
+          "max_z": 0.66,
+          "span_x": 230,
+          "span_y": 178.8
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          38.33333333333333,
+          115,
+          191.66666666666669
+        ],
+        "top": [
+          38.33333333333333,
+          115,
+          191.66666666666669
+        ],
+        "left": [],
+        "right": [
+          29.8,
+          89.4,
+          149.00000000000003
+        ]
+      }
+    },
+    {
+      "order": 17,
+      "label": "R2C4",
+      "col": 3,
+      "row_top": 1,
+      "row_world": 4,
+      "origin_mm": [
+        660.8,
+        716.8
+      ],
+      "width_mm": 219.2,
+      "height_mm": 191.2,
+      "bed_x_mm": 219.2,
+      "bed_y_mm": 192,
+      "label_center_mm": [
+        770.4,
+        812.4
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": false,
+      "pocket_count": 9,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R2C4.bin",
+      "slab_audit": {
+        "vertices": 1300,
+        "triangles": 2596,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 52349.6224,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": -0.8,
+          "max_y": 191.2,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 219.2,
+          "span_y": 192
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 49810,
+        "triangles": 101472,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 78896.4573,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": -0.8,
+          "max_y": 191.2,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 219.2,
+          "span_y": 192
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 48430,
+        "triangles": 94848,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 4467.3342,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": 0.4641,
+          "max_y": 190.7441,
+          "min_z": 0,
+          "max_z": 0.66,
+          "span_x": 219.2,
+          "span_y": 190.28
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          36.53333333333333,
+          109.6,
+          182.66666666666666
+        ],
+        "top": [
+          36.53333333333333,
+          109.6,
+          182.66666666666666
+        ],
+        "left": [
+          31.866666666666664,
+          95.6,
+          159.33333333333334
+        ],
+        "right": []
+      }
+    },
+    {
+      "order": 18,
+      "label": "R2C3",
+      "col": 2,
+      "row_top": 1,
+      "row_world": 4,
+      "origin_mm": [
+        438.8,
+        716.8
+      ],
+      "width_mm": 222,
+      "height_mm": 191.2,
+      "bed_x_mm": 222.8,
+      "bed_y_mm": 192,
+      "label_center_mm": [
+        549.8,
+        812.4
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": true,
+      "pocket_count": 12,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R2C3.bin",
+      "slab_audit": {
+        "vertices": 1724,
+        "triangles": 3444,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 53848.9317,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222.8,
+          "min_y": -0.8,
+          "max_y": 191.2,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 222.8,
+          "span_y": 192
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 58340,
+        "triangles": 118988,
+        "nan_or_inf": 0,
+        "degenerate": 2,
+        "non_manifold": 6,
+        "boundary": 0,
+        "volume_mm3": 78770.3266,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222.8,
+          "min_y": -0.8,
+          "max_y": 191.2,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 222.8,
+          "span_y": 192
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 56536,
+        "triangles": 110184,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 6488.941,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222,
+          "min_y": 0,
+          "max_y": 191.2,
+          "min_z": 0,
+          "max_z": 0.58,
+          "span_x": 222,
+          "span_y": 191.2
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          37,
+          111,
+          185
+        ],
+        "top": [
+          37,
+          111,
+          185
+        ],
+        "left": [
+          31.866666666666664,
+          95.6,
+          159.33333333333334
+        ],
+        "right": [
+          31.866666666666664,
+          95.6,
+          159.33333333333334
+        ]
+      }
+    },
+    {
+      "order": 19,
+      "label": "R2C2",
+      "col": 1,
+      "row_top": 1,
+      "row_world": 4,
+      "origin_mm": [
+        230,
+        716.8
+      ],
+      "width_mm": 208.8,
+      "height_mm": 191.2,
+      "bed_x_mm": 209.6,
+      "bed_y_mm": 192,
+      "label_center_mm": [
+        334.4,
+        812.4
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": true,
+      "pocket_count": 12,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R2C2.bin",
+      "slab_audit": {
+        "vertices": 1724,
+        "triangles": 3444,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 50823.2272,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 209.6,
+          "min_y": -0.8,
+          "max_y": 191.2,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 209.6,
+          "span_y": 192
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 36576,
+        "triangles": 72924,
+        "nan_or_inf": 0,
+        "degenerate": 2,
+        "non_manifold": 4,
+        "boundary": 0,
+        "volume_mm3": 70117.0353,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 209.6,
+          "min_y": -0.8,
+          "max_y": 191.2,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 209.6,
+          "span_y": 192
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 34782,
+        "triangles": 68992,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 10248.8866,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 208.8,
+          "min_y": 0,
+          "max_y": 191.2,
+          "min_z": 0,
+          "max_z": 0.66,
+          "span_x": 208.8,
+          "span_y": 191.2
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          34.8,
+          104.4,
+          174.00000000000003
+        ],
+        "top": [
+          34.8,
+          104.4,
+          174.00000000000003
+        ],
+        "left": [
+          31.866666666666664,
+          95.6,
+          159.33333333333334
+        ],
+        "right": [
+          31.866666666666664,
+          95.6,
+          159.33333333333334
+        ]
+      }
+    },
+    {
+      "order": 20,
+      "label": "R2C1",
+      "col": 0,
+      "row_top": 1,
+      "row_world": 4,
+      "origin_mm": [
+        0,
+        716.8
+      ],
+      "width_mm": 230,
+      "height_mm": 191.2,
+      "bed_x_mm": 230.8,
+      "bed_y_mm": 192,
+      "label_center_mm": [
+        115,
+        812.4
+      ],
+      "has_top": true,
+      "has_bot": true,
+      "has_left": false,
+      "has_right": true,
+      "pocket_count": 9,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R2C1.bin",
+      "slab_audit": {
+        "vertices": 1300,
+        "triangles": 2596,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 55080.148,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230.8,
+          "min_y": -0.8,
+          "max_y": 191.2,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 230.8,
+          "span_y": 192
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 40680,
+        "triangles": 81124,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 2,
+        "boundary": 0,
+        "volume_mm3": 75913.8543,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230.8,
+          "min_y": -0.8,
+          "max_y": 191.2,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 230.8,
+          "span_y": 192
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 39310,
+        "triangles": 78172,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 11708.5357,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230,
+          "min_y": 0,
+          "max_y": 191.2,
+          "min_z": 0,
+          "max_z": 0.66,
+          "span_x": 230,
+          "span_y": 191.2
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          38.33333333333333,
+          115,
+          191.66666666666669
+        ],
+        "top": [
+          38.33333333333333,
+          115,
+          191.66666666666669
+        ],
+        "left": [],
+        "right": [
+          31.866666666666664,
+          95.6,
+          159.33333333333334
+        ]
+      }
+    },
+    {
+      "order": 21,
+      "label": "R1C4",
+      "col": 3,
+      "row_top": 0,
+      "row_world": 5,
+      "origin_mm": [
+        660.8,
+        908
+      ],
+      "width_mm": 219.2,
+      "height_mm": 172,
+      "bed_x_mm": 219.2,
+      "bed_y_mm": 172.8,
+      "label_center_mm": [
+        770.4,
+        994
+      ],
+      "has_top": false,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": false,
+      "pocket_count": 5,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R1C4.bin",
+      "slab_audit": {
+        "vertices": 744,
+        "triangles": 1484,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 46484.9577,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": -0.8,
+          "max_y": 172,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 219.2,
+          "span_y": 172.8
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 22540,
+        "triangles": 46096,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 68789.7412,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": -0.8,
+          "max_y": 172,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 219.2,
+          "span_y": 172.8
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 21718,
+        "triangles": 42272,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 5594.9925,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 219.2,
+          "min_y": 0.4556,
+          "max_y": 172,
+          "min_z": 0,
+          "max_z": 0.5,
+          "span_x": 219.2,
+          "span_y": 171.5444
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          36.53333333333333,
+          109.6,
+          182.66666666666666
+        ],
+        "top": [],
+        "left": [
+          43,
+          129
+        ],
+        "right": []
+      }
+    },
+    {
+      "order": 22,
+      "label": "R1C3",
+      "col": 2,
+      "row_top": 0,
+      "row_world": 5,
+      "origin_mm": [
+        438.8,
+        908
+      ],
+      "width_mm": 222,
+      "height_mm": 172,
+      "bed_x_mm": 222.8,
+      "bed_y_mm": 172.8,
+      "label_center_mm": [
+        549.8,
+        994
+      ],
+      "has_top": false,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": true,
+      "pocket_count": 7,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R1C3.bin",
+      "slab_audit": {
+        "vertices": 1036,
+        "triangles": 2068,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 47654.7554,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222.8,
+          "min_y": -0.8,
+          "max_y": 172,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 222.8,
+          "span_y": 172.8
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 37428,
+        "triangles": 76136,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 2,
+        "boundary": 0,
+        "volume_mm3": 69293.6649,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222.8,
+          "min_y": -0.8,
+          "max_y": 172,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 222.8,
+          "span_y": 172.8
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 36312,
+        "triangles": 70812,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 2,
+        "boundary": 0,
+        "volume_mm3": 6617.2509,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 222,
+          "min_y": 0,
+          "max_y": 172,
+          "min_z": 0,
+          "max_z": 0.58,
+          "span_x": 222,
+          "span_y": 172
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          37,
+          111,
+          185
+        ],
+        "top": [],
+        "left": [
+          43,
+          129
+        ],
+        "right": [
+          43,
+          129
+        ]
+      }
+    },
+    {
+      "order": 23,
+      "label": "R1C2",
+      "col": 1,
+      "row_top": 0,
+      "row_world": 5,
+      "origin_mm": [
+        230,
+        908
+      ],
+      "width_mm": 208.8,
+      "height_mm": 172,
+      "bed_x_mm": 209.6,
+      "bed_y_mm": 172.8,
+      "label_center_mm": [
+        334.4,
+        994
+      ],
+      "has_top": false,
+      "has_bot": true,
+      "has_left": true,
+      "has_right": true,
+      "pocket_count": 7,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R1C2.bin",
+      "slab_audit": {
+        "vertices": 1036,
+        "triangles": 2068,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 44924.7308,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 209.6,
+          "min_y": -0.8,
+          "max_y": 172,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 209.6,
+          "span_y": 172.8
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 32478,
+        "triangles": 65764,
+        "nan_or_inf": 0,
+        "degenerate": 4,
+        "non_manifold": 8,
+        "boundary": 0,
+        "volume_mm3": 65695.7189,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 209.6,
+          "min_y": -0.8,
+          "max_y": 172,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 209.6,
+          "span_y": 172.8
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 31362,
+        "triangles": 61324,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 5805.0766,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 208.8,
+          "min_y": 0,
+          "max_y": 172,
+          "min_z": 0,
+          "max_z": 0.58,
+          "span_x": 208.8,
+          "span_y": 172
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          34.8,
+          104.4,
+          174.00000000000003
+        ],
+        "top": [],
+        "left": [
+          43,
+          129
+        ],
+        "right": [
+          43,
+          129
+        ]
+      }
+    },
+    {
+      "order": 24,
+      "label": "R1C1",
+      "col": 0,
+      "row_top": 0,
+      "row_world": 5,
+      "origin_mm": [
+        0,
+        908
+      ],
+      "width_mm": 230,
+      "height_mm": 172,
+      "bed_x_mm": 230.8,
+      "bed_y_mm": 172.8,
+      "label_center_mm": [
+        115,
+        994
+      ],
+      "has_top": false,
+      "has_bot": true,
+      "has_left": false,
+      "has_right": true,
+      "pocket_count": 5,
+      "pocket_depth_mm": 3,
+      "pocket_floor_z_mm": 1.34,
+      "slab_top_z_mm": 1.94,
+      "boss_top_z_mm": 4.34,
+      "boss_extra_height_mm": 2.4,
+      "front_min_z_mm": 0,
+      "slab_bin_path": "/tmp/panels_keystone_v2_tmp/meshes/slab_R1C1.bin",
+      "slab_audit": {
+        "vertices": 744,
+        "triangles": 1484,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 48936.5736,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230.8,
+          "min_y": -0.8,
+          "max_y": 172,
+          "min_z": 0.74,
+          "max_z": 4.34,
+          "span_x": 230.8,
+          "span_y": 172.8
+        }
+      },
+      "full_export_black_audit": {
+        "vertices": 29492,
+        "triangles": 59516,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 6,
+        "boundary": 0,
+        "volume_mm3": 72012.2261,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230.8,
+          "min_y": -0.8,
+          "max_y": 172,
+          "min_z": 0,
+          "max_z": 4.34,
+          "span_x": 230.8,
+          "span_y": 172.8
+        }
+      },
+      "full_export_white_audit": {
+        "vertices": 28670,
+        "triangles": 56192,
+        "nan_or_inf": 0,
+        "degenerate": 0,
+        "non_manifold": 0,
+        "boundary": 0,
+        "volume_mm3": 6198.7479,
+        "bounds_mm": {
+          "min_x": 0,
+          "max_x": 230,
+          "min_y": 0,
+          "max_y": 172,
+          "min_z": 0,
+          "max_z": 0.58,
+          "span_x": 230,
+          "span_y": 172
+        }
+      },
+      "slot_positions": {
+        "bot": [
+          38.33333333333333,
+          115,
+          191.66666666666669
+        ],
+        "top": [],
+        "left": [],
+        "right": [
+          43,
+          129
+        ]
+      }
+    }
+  ],
+  "clean_artwork_path": "/agent/repos/Panels/render/keystone-4x6/artwork_4x6.png",
+  "masked_artwork_path": "/tmp/panels_keystone_v2_tmp/artwork_masked.png",
+  "seam_map_path": "/agent/repos/Panels/render/keystone-4x6-v2/seam_map.png",
+  "dark_edge_masked_core_pixels": 26343,
+  "rgb_seam_metrics": [
+    {
+      "axis": "vertical",
+      "index": 1,
+      "nominal_mm_back": 220.0,
+      "chosen_mm_back": 230,
+      "shift_mm": 10.0,
+      "nominal_rgb_lum": 0.5114,
+      "chosen_rgb_lum": 0.4811,
+      "rgb_darkness_improvement_pct": 5.93
+    },
+    {
+      "axis": "vertical",
+      "index": 2,
+      "nominal_mm_back": 440.0,
+      "chosen_mm_back": 438.8,
+      "shift_mm": -1.2,
+      "nominal_rgb_lum": 0.4099,
+      "chosen_rgb_lum": 0.3942,
+      "rgb_darkness_improvement_pct": 3.84
+    },
+    {
+      "axis": "vertical",
+      "index": 3,
+      "nominal_mm_back": 660.0,
+      "chosen_mm_back": 660.8,
+      "shift_mm": 0.8,
+      "nominal_rgb_lum": 0.3569,
+      "chosen_rgb_lum": 0.3561,
+      "rgb_darkness_improvement_pct": 0.21
+    },
+    {
+      "axis": "horizontal",
+      "index": 1,
+      "nominal_mm_world": 180.0,
+      "chosen_mm_world": 173.6,
+      "shift_mm": -6.4,
+      "nominal_rgb_lum": 0.4268,
+      "chosen_rgb_lum": 0.405,
+      "rgb_darkness_improvement_pct": 5.11
+    },
+    {
+      "axis": "horizontal",
+      "index": 2,
+      "nominal_mm_world": 360.0,
+      "chosen_mm_world": 351.6,
+      "shift_mm": -8.4,
+      "nominal_rgb_lum": 0.3644,
+      "chosen_rgb_lum": 0.3518,
+      "rgb_darkness_improvement_pct": 3.45
+    },
+    {
+      "axis": "horizontal",
+      "index": 3,
+      "nominal_mm_world": 540.0,
+      "chosen_mm_world": 538,
+      "shift_mm": -2.0,
+      "nominal_rgb_lum": 0.3277,
+      "chosen_rgb_lum": 0.3167,
+      "rgb_darkness_improvement_pct": 3.36
+    },
+    {
+      "axis": "horizontal",
+      "index": 4,
+      "nominal_mm_world": 720.0,
+      "chosen_mm_world": 716.8,
+      "shift_mm": -3.2,
+      "nominal_rgb_lum": 0.3735,
+      "chosen_rgb_lum": 0.363,
+      "rgb_darkness_improvement_pct": 2.82
+    },
+    {
+      "axis": "horizontal",
+      "index": 5,
+      "nominal_mm_world": 900.0,
+      "chosen_mm_world": 908,
+      "shift_mm": 8.0,
+      "nominal_rgb_lum": 0.5288,
+      "chosen_rgb_lum": 0.5203,
+      "rgb_darkness_improvement_pct": 1.61
+    }
+  ]
+}

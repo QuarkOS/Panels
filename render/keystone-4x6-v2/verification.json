@@ -1,0 +1,967 @@
+{
+  "source": "src/lib/mesh3mf.ts (main) verified in Blender 5.2 EXACT boolean solver",
+  "plates_count": 24,
+  "all_24_slabs_manifold": true,
+  "all_24_fronts_manifold": true,
+  "tab_audit": {
+    "verts": 200,
+    "faces": 396,
+    "non_manifold": 0,
+    "boundary": 0,
+    "degenerate": 0,
+    "volume_mm3": 289.7204
+  },
+  "wedge_audit": {
+    "verts": 32,
+    "faces": 60,
+    "non_manifold": 0,
+    "boundary": 0,
+    "degenerate": 0,
+    "volume_mm3": 232.8747
+  },
+  "adjacent_plate_pairs_checked": 38,
+  "max_plate_pair_interpenetration_mm3": 0.0,
+  "diagonal_corner_checks": {
+    "R4C3|R5C4": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0
+    },
+    "R4C4|R5C3": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0
+    }
+  },
+  "drop_path_checks": {
+    "H_drop_R4C3_male_onto_R5C3_female": {
+      "+8.00mm": {
+        "vol_mm3": 0.0,
+        "verts": 0
+      },
+      "+1.50mm": {
+        "vol_mm3": 0.0,
+        "verts": 0
+      },
+      "+0.25mm": {
+        "vol_mm3": 0.0,
+        "verts": 0
+      },
+      "+0.10mm": {
+        "vol_mm3": 0.0,
+        "verts": 0
+      }
+    },
+    "V_drop_R4C3_male_onto_R4C4_female": {
+      "+8.00mm": {
+        "vol_mm3": 0.0,
+        "verts": 0
+      },
+      "+1.50mm": {
+        "vol_mm3": 0.0,
+        "verts": 0
+      },
+      "+0.25mm": {
+        "vol_mm3": 0.0,
+        "verts": 0
+      },
+      "+0.10mm": {
+        "vol_mm3": 0.0,
+        "verts": 0
+      }
+    }
+  },
+  "keystones_checked": 108,
+  "max_wedge_vs_plate_interpenetration_mm3": 0.0,
+  "max_tab_vs_wedge_interpenetration_mm3": 1e-06,
+  "tab_vs_plate_at_0mm_nominal_gap_mm3": {
+    "min": 0.055342,
+    "max": 0.055356,
+    "cause": "Intentional TAB_HOOK_DRAW_STEP_MM = 0.08 axial preload (retStepY=12.44 vs uThroat=12.50 -> 0.06 mm axial interference per plate)"
+  },
+  "max_tab_vs_plate_unpreloaded_0.12mm_gap_mm3": 0.0,
+  "mechanical_lock_checks": {
+    "tested_keystone": "KS_H_2_2_0",
+    "normal_pull_1mm_vol_mm3": 3.6955,
+    "z_lift_1mm_vol_mm3": 5.0553,
+    "tangential_wedge_block_0.5mm_vol_mm3": 23.238
+  },
+  "pr18_verified_dimensions_R4C3": {
+    "male_shiplap_overhang_mm": 0.6,
+    "female_shiplap_recess_mm": 0.8,
+    "male_lug_peak_mm": 0.8,
+    "male_lug_shoulder_mm": 0.6,
+    "female_socket_peak_mm": 1,
+    "female_socket_shoulder_mm": 0.8,
+    "slot_throat_half_w_mm": 3.175,
+    "slot_mouth_half_w_mm": 3.475,
+    "slot_lead_in_w_mm": 0.3,
+    "slot_end_u_mm": 18.5,
+    "slot_mouth_end_u_mm": 18.8,
+    "slot_lead_in_u_mm": 0.3,
+    "front_v_groove_mm": 0.0,
+    "nominal_seam_gap_mm": 0.0
+  },
+  "video_panel_bounds": {
+    "u_min": 0.42956992983818054,
+    "u_max": 0.7540218830108643,
+    "v_min": 0.14368952810764313,
+    "v_max": 0.8515819311141968,
+    "panel_left_px_1280": 549.8495101928711,
+    "panel_right_px_1280": 965.1480102539062
+  },
+  "per_plate_audits": {
+    "R6C4": {
+      "order": 1,
+      "width_mm": 219.2,
+      "height_mm": 173.6,
+      "bed_x_mm": 219.2,
+      "bed_y_mm": 173.6,
+      "pocket_count": 5,
+      "slab": {
+        "verts": 744,
+        "faces": 1484,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 46620.6866
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 28159.3117
+      },
+      "full_export_black_non_manifold": 2,
+      "full_export_white_non_manifold": 0
+    },
+    "R6C3": {
+      "order": 2,
+      "width_mm": 222,
+      "height_mm": 173.6,
+      "bed_x_mm": 222.8,
+      "bed_y_mm": 173.6,
+      "pocket_count": 7,
+      "slab": {
+        "verts": 1036,
+        "faces": 2068,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 47793.0502
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 28519.0094
+      },
+      "full_export_black_non_manifold": 4,
+      "full_export_white_non_manifold": 0
+    },
+    "R6C2": {
+      "order": 3,
+      "width_mm": 208.8,
+      "height_mm": 173.6,
+      "bed_x_mm": 209.6,
+      "bed_y_mm": 173.6,
+      "pocket_count": 7,
+      "slab": {
+        "verts": 1036,
+        "faces": 2068,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 45051.67
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 26823.2829
+      },
+      "full_export_black_non_manifold": 6,
+      "full_export_white_non_manifold": 0
+    },
+    "R6C1": {
+      "order": 4,
+      "width_mm": 230,
+      "height_mm": 173.6,
+      "bed_x_mm": 230.8,
+      "bed_y_mm": 173.6,
+      "pocket_count": 5,
+      "slab": {
+        "verts": 744,
+        "faces": 1484,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 49082.0422
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 29546.7214
+      },
+      "full_export_black_non_manifold": 4,
+      "full_export_white_non_manifold": 0
+    },
+    "R5C4": {
+      "order": 5,
+      "width_mm": 219.2,
+      "height_mm": 178,
+      "bed_x_mm": 219.2,
+      "bed_y_mm": 178.8,
+      "pocket_count": 9,
+      "slab": {
+        "verts": 1300,
+        "faces": 2596,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 48885.9419
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 28873.026
+      },
+      "full_export_black_non_manifold": 4,
+      "full_export_white_non_manifold": 0
+    },
+    "R5C3": {
+      "order": 6,
+      "width_mm": 222,
+      "height_mm": 178,
+      "bed_x_mm": 222.8,
+      "bed_y_mm": 178.8,
+      "pocket_count": 12,
+      "slab": {
+        "verts": 1724,
+        "faces": 3444,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 50335.3589
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 29241.8404
+      },
+      "full_export_black_non_manifold": 12,
+      "full_export_white_non_manifold": 0
+    },
+    "R5C2": {
+      "order": 7,
+      "width_mm": 208.8,
+      "height_mm": 178,
+      "bed_x_mm": 209.6,
+      "bed_y_mm": 178.8,
+      "pocket_count": 12,
+      "slab": {
+        "verts": 1724,
+        "faces": 3444,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 47518.7373
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 27503.1347
+      },
+      "full_export_black_non_manifold": 6,
+      "full_export_white_non_manifold": 0
+    },
+    "R5C1": {
+      "order": 8,
+      "width_mm": 230,
+      "height_mm": 178,
+      "bed_x_mm": 230.8,
+      "bed_y_mm": 178.8,
+      "pocket_count": 9,
+      "slab": {
+        "verts": 1300,
+        "faces": 2596,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 51431.4015
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 30295.6004
+      },
+      "full_export_black_non_manifold": 0,
+      "full_export_white_non_manifold": 0
+    },
+    "R4C4": {
+      "order": 9,
+      "width_mm": 219.2,
+      "height_mm": 186.4,
+      "bed_x_mm": 219.2,
+      "bed_y_mm": 187.2,
+      "pocket_count": 9,
+      "slab": {
+        "verts": 1300,
+        "faces": 2596,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 51090.1048
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 30235.5723
+      },
+      "full_export_black_non_manifold": 8,
+      "full_export_white_non_manifold": 0
+    },
+    "R4C3": {
+      "order": 10,
+      "width_mm": 222,
+      "height_mm": 186.4,
+      "bed_x_mm": 222.8,
+      "bed_y_mm": 187.2,
+      "pocket_count": 12,
+      "slab": {
+        "verts": 1724,
+        "faces": 3444,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 52571.2732
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 30621.7914
+      },
+      "full_export_black_non_manifold": 4,
+      "full_export_white_non_manifold": 0
+    },
+    "R4C2": {
+      "order": 11,
+      "width_mm": 208.8,
+      "height_mm": 186.4,
+      "bed_x_mm": 209.6,
+      "bed_y_mm": 187.2,
+      "pocket_count": 12,
+      "slab": {
+        "verts": 1724,
+        "faces": 3444,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 49621.5953
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 28801.0345
+      },
+      "full_export_black_non_manifold": 4,
+      "full_export_white_non_manifold": 0
+    },
+    "R4C1": {
+      "order": 12,
+      "width_mm": 230,
+      "height_mm": 186.4,
+      "bed_x_mm": 230.8,
+      "bed_y_mm": 187.2,
+      "pocket_count": 9,
+      "slab": {
+        "verts": 1300,
+        "faces": 2596,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 53753.3324
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 31725.2794
+      },
+      "full_export_black_non_manifold": 2,
+      "full_export_white_non_manifold": 0
+    },
+    "R3C4": {
+      "order": 13,
+      "width_mm": 219.2,
+      "height_mm": 178.8,
+      "bed_x_mm": 219.2,
+      "bed_y_mm": 179.6,
+      "pocket_count": 9,
+      "slab": {
+        "verts": 1300,
+        "faces": 2596,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 49095.8613
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 29002.7904
+      },
+      "full_export_black_non_manifold": 6,
+      "full_export_white_non_manifold": 0
+    },
+    "R3C3": {
+      "order": 14,
+      "width_mm": 222,
+      "height_mm": 178.8,
+      "bed_x_mm": 222.8,
+      "bed_y_mm": 179.6,
+      "pocket_count": 12,
+      "slab": {
+        "verts": 1724,
+        "faces": 3444,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 50548.3024
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 29373.2624
+      },
+      "full_export_black_non_manifold": 6,
+      "full_export_white_non_manifold": 0
+    },
+    "R3C2": {
+      "order": 15,
+      "width_mm": 208.8,
+      "height_mm": 178.8,
+      "bed_x_mm": 209.6,
+      "bed_y_mm": 179.6,
+      "pocket_count": 12,
+      "slab": {
+        "verts": 1724,
+        "faces": 3444,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 47719.0089
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 27626.7425
+      },
+      "full_export_black_non_manifold": 0,
+      "full_export_white_non_manifold": 0
+    },
+    "R3C1": {
+      "order": 16,
+      "width_mm": 230,
+      "height_mm": 178.8,
+      "bed_x_mm": 230.8,
+      "bed_y_mm": 179.6,
+      "pocket_count": 9,
+      "slab": {
+        "verts": 1300,
+        "faces": 2596,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 51652.5369
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 30431.7583
+      },
+      "full_export_black_non_manifold": 10,
+      "full_export_white_non_manifold": 0
+    },
+    "R2C4": {
+      "order": 17,
+      "width_mm": 219.2,
+      "height_mm": 191.2,
+      "bed_x_mm": 219.2,
+      "bed_y_mm": 192,
+      "pocket_count": 9,
+      "slab": {
+        "verts": 1300,
+        "faces": 2596,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 52349.6246
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 31014.1737
+      },
+      "full_export_black_non_manifold": 0,
+      "full_export_white_non_manifold": 0
+    },
+    "R2C3": {
+      "order": 18,
+      "width_mm": 222,
+      "height_mm": 191.2,
+      "bed_x_mm": 222.8,
+      "bed_y_mm": 192,
+      "pocket_count": 12,
+      "slab": {
+        "verts": 1724,
+        "faces": 3444,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 53848.9378
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 31410.3384
+      },
+      "full_export_black_non_manifold": 6,
+      "full_export_white_non_manifold": 0
+    },
+    "R2C2": {
+      "order": 19,
+      "width_mm": 208.8,
+      "height_mm": 191.2,
+      "bed_x_mm": 209.6,
+      "bed_y_mm": 192,
+      "pocket_count": 12,
+      "slab": {
+        "verts": 1724,
+        "faces": 3444,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 50823.2279
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 29542.6949
+      },
+      "full_export_black_non_manifold": 4,
+      "full_export_white_non_manifold": 0
+    },
+    "R2C1": {
+      "order": 20,
+      "width_mm": 230,
+      "height_mm": 191.2,
+      "bed_x_mm": 230.8,
+      "bed_y_mm": 192,
+      "pocket_count": 9,
+      "slab": {
+        "verts": 1300,
+        "faces": 2596,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 55080.1483
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 32542.2425
+      },
+      "full_export_black_non_manifold": 2,
+      "full_export_white_non_manifold": 0
+    },
+    "R1C4": {
+      "order": 21,
+      "width_mm": 219.2,
+      "height_mm": 172,
+      "bed_x_mm": 219.2,
+      "bed_y_mm": 172.8,
+      "pocket_count": 5,
+      "slab": {
+        "verts": 744,
+        "faces": 1484,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 46484.9516
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 27899.7779
+      },
+      "full_export_black_non_manifold": 0,
+      "full_export_white_non_manifold": 0
+    },
+    "R1C3": {
+      "order": 22,
+      "width_mm": 222,
+      "height_mm": 172,
+      "bed_x_mm": 222.8,
+      "bed_y_mm": 172.8,
+      "pocket_count": 7,
+      "slab": {
+        "verts": 1036,
+        "faces": 2068,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 47654.7447
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 28256.1604
+      },
+      "full_export_black_non_manifold": 2,
+      "full_export_white_non_manifold": 2
+    },
+    "R1C2": {
+      "order": 23,
+      "width_mm": 208.8,
+      "height_mm": 172,
+      "bed_x_mm": 209.6,
+      "bed_y_mm": 172.8,
+      "pocket_count": 7,
+      "slab": {
+        "verts": 1036,
+        "faces": 2068,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 44924.7164
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 26576.0628
+      },
+      "full_export_black_non_manifold": 8,
+      "full_export_white_non_manifold": 0
+    },
+    "R1C1": {
+      "order": 24,
+      "width_mm": 230,
+      "height_mm": 172,
+      "bed_x_mm": 230.8,
+      "bed_y_mm": 172.8,
+      "pocket_count": 5,
+      "slab": {
+        "verts": 744,
+        "faces": 1484,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 48936.5651
+      },
+      "front": {
+        "verts": 8,
+        "faces": 6,
+        "non_manifold": 0,
+        "boundary": 0,
+        "degenerate": 0,
+        "volume_mm3": 29274.4004
+      },
+      "full_export_black_non_manifold": 6,
+      "full_export_white_non_manifold": 0
+    }
+  },
+  "plate_pair_checks": {
+    "V_1_5:R1C1|R1C2": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_2_5:R1C2|R1C3": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_3_5:R1C3|R1C4": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_1_4:R2C1|R2C2": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_2_4:R2C2|R2C3": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_3_4:R2C3|R2C4": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_1_3:R3C1|R3C2": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_2_3:R3C2|R3C3": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_3_3:R3C3|R3C4": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_1_2:R4C1|R4C2": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_2_2:R4C2|R4C3": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_3_2:R4C3|R4C4": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_1_1:R5C1|R5C2": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_2_1:R5C2|R5C3": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_3_1:R5C3|R5C4": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_1_0:R6C1|R6C2": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_2_0:R6C2|R6C3": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "V_3_0:R6C3|R6C4": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_5_0:R1C1|R2C1": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_5_1:R1C2|R2C2": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_5_2:R1C3|R2C3": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_5_3:R1C4|R2C4": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_4_0:R2C1|R3C1": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_4_1:R2C2|R3C2": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_4_2:R2C3|R3C3": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_4_3:R2C4|R3C4": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_3_0:R3C1|R4C1": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_3_1:R3C2|R4C2": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_3_2:R3C3|R4C3": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_3_3:R3C4|R4C4": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_2_0:R4C1|R5C1": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_2_1:R4C2|R5C2": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_2_2:R4C3|R5C3": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_2_3:R4C4|R5C4": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_1_0:R5C1|R6C1": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_1_1:R5C2|R6C2": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_1_2:R5C3|R6C3": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    },
+    "H_1_3:R5C4|R6C4": {
+      "slab_vol_mm3": 0.0,
+      "slab_verts": 0,
+      "front_vol_mm3": 0.0,
+      "front_verts": 0
+    }
+  }
+}
