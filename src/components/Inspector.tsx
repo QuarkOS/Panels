@@ -8,6 +8,7 @@ import type {
   PanelConfig,
   PrintOrientation,
   RampPairKey,
+  SlideSeamOrientation,
   ToneConfig,
 } from '../types';
 import {
@@ -21,13 +22,17 @@ import {
   BAMBU_MAX_PLATES,
   computePanelSections,
   countKeysForSectionPlan,
+  countSlideMixedConnectorsForSectionPlan,
   DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
   DEFAULT_CONNECTOR_PROUD_MM,
+  DEFAULT_SLIDE_SEAM_ORIENTATION,
   estimateConnectorFilamentImpact,
   isConnectorEnabled,
+  isSlideMixedStyle,
   isTabConnectorStyle,
   resolveConnectorGeometry,
   TAB_PLATE_SHRINKAGE_PER_SIDE_MM,
+  TAB_SLOT_DEPTH_MM,
 } from '../lib/mesh3mf';
 
 export type StaggerPresetId =
@@ -118,14 +123,33 @@ export function Inspector({
     return { plan, w: layout.panelWidthMm, h };
   });
   const totalFiles = plans.reduce((a, b) => a + b.plan.sectionCount, 0);
+  const slideOrientation = layout.slideSeamOrientation ?? DEFAULT_SLIDE_SEAM_ORIENTATION;
+  const mixedCounts =
+    filament.orientation === 'face-down' && isSlideMixedStyle(layout.connectorStyle)
+      ? plans.reduce(
+          (acc, b) => {
+            const c = countSlideMixedConnectorsForSectionPlan(b.plan, slideOrientation);
+            return {
+              slideCount: acc.slideCount + c.slideCount,
+              tabHookCount: acc.tabHookCount + c.tabHookCount,
+              totalCount: acc.totalCount + c.totalCount,
+            };
+          },
+          { slideCount: 0, tabHookCount: 0, totalCount: 0 }
+        )
+      : null;
   const totalKeys =
     filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)
-      ? plans.reduce((a, b) => a + countKeysForSectionPlan(b.plan, b.w, b.h), 0)
+      ? mixedCounts
+        ? mixedCounts.totalCount
+        : plans.reduce((a, b) => a + countKeysForSectionPlan(b.plan, b.w, b.h), 0)
       : 0;
   const firstEntry = plans[0];
   const firstKeys =
     firstEntry && filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)
-      ? countKeysForSectionPlan(firstEntry.plan, firstEntry.w, firstEntry.h)
+      ? isSlideMixedStyle(layout.connectorStyle)
+        ? countSlideMixedConnectorsForSectionPlan(firstEntry.plan, slideOrientation).totalCount
+        : countKeysForSectionPlan(firstEntry.plan, firstEntry.w, firstEntry.h)
       : 0;
   const firstPlates = firstEntry
     ? firstEntry.plan.sectionCount + (firstKeys > 0 ? 1 : 0)
@@ -461,6 +485,7 @@ export function Inspector({
                   >
                     <option value="tab-hook">Hooked split tab</option>
                     <option value="tab-dovetail">Rigid dovetail tab</option>
+                    <option value="slide-mixed">Slide-in + Hook tab</option>
                     <option value="back-keys">Legacy bowtie keys</option>
                     <option value="none">None</option>
                   </select>
@@ -554,6 +579,29 @@ export function Inspector({
                         />
                       </div>
                     </>
+                  )}
+                  {isSlideMixedStyle(layout.connectorStyle) && (
+                    <div className="field">
+                      <div className="field-row">
+                        <span className="field-label">Slide seam direction</span>
+                      </div>
+                      <select
+                        className="select"
+                        value={slideOrientation}
+                        onChange={(e) =>
+                          onLayoutChange({
+                            slideSeamOrientation: e.target.value as SlideSeamOrientation,
+                          })
+                        }
+                      >
+                        <option value="vertical">Vertical slide / Horizontal hook tab</option>
+                        <option value="horizontal">Horizontal slide / Vertical hook tab</option>
+                      </select>
+                      <div className="field-row tabular" style={{ marginTop: 6, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        <span>Assumed plate shrinkage</span>
+                        <span>{TAB_PLATE_SHRINKAGE_PER_SIDE_MM.toFixed(3)} mm/side</span>
+                      </div>
+                    </div>
                   )}
                   {isTabConnectorStyle(layout.connectorStyle) && (
                     <div className="field-row tabular" style={{ marginBottom: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
@@ -695,20 +743,31 @@ export function Inspector({
                     <div className="summary-line">
                       <span>Connectors</span>
                       <strong>
-                        {totalKeys}{' '}
-                        {layout.connectorStyle === 'tab-hook'
-                          ? 'hooked split tabs (+ wedges)'
-                          : layout.connectorStyle === 'tab-dovetail'
-                            ? 'rigid dovetail tabs'
-                            : 'compliant bowtie keys'}
+                        {isSlideMixedStyle(layout.connectorStyle) && mixedCounts
+                          ? `${mixedCounts.slideCount} slide rails (+ retainers) · ${mixedCounts.tabHookCount} hook tabs (+ wedges)`
+                          : `${totalKeys} ${
+                              layout.connectorStyle === 'tab-hook'
+                                ? 'hooked split tabs (+ wedges)'
+                                : layout.connectorStyle === 'tab-dovetail'
+                                  ? 'rigid dovetail tabs'
+                                  : 'compliant bowtie keys'
+                            }`}
                       </strong>
                     </div>
                     <div className="summary-line">
-                      <span>{isTabConnectorStyle(layout.connectorStyle) ? 'Slot depth' : 'Key total height'}</span>
+                      <span>
+                        {isSlideMixedStyle(layout.connectorStyle)
+                          ? 'Slot depths (slide / tab)'
+                          : isTabConnectorStyle(layout.connectorStyle)
+                            ? 'Slot depth'
+                            : 'Key total height'}
+                      </span>
                       <strong>
-                        {isTabConnectorStyle(layout.connectorStyle)
-                          ? `${connGeom.pocketDepthMm.toFixed(2)} mm (${connGeom.pocketDepthLayers}L)`
-                          : `${connGeom.keyTotalHeightMm.toFixed(2)} mm (${Math.round(connGeom.engagementRatio * 100)}% seated)`}
+                        {isSlideMixedStyle(layout.connectorStyle)
+                          ? `${connGeom.pocketDepthMm.toFixed(2)} / ${TAB_SLOT_DEPTH_MM.toFixed(2)} mm`
+                          : isTabConnectorStyle(layout.connectorStyle)
+                            ? `${connGeom.pocketDepthMm.toFixed(2)} mm (${connGeom.pocketDepthLayers}L)`
+                            : `${connGeom.keyTotalHeightMm.toFixed(2)} mm (${Math.round(connGeom.engagementRatio * 100)}% seated)`}
                       </strong>
                     </div>
                     <div className="summary-line">

@@ -5,7 +5,8 @@ export type CalibrationMode = 'td' | 'measured';
 export type DitheringMode = 'none' | 'bayer';
 export type InspectorTab = 'panels' | 'print';
 export type PrintOrientation = 'face-down' | 'face-up';
-export type ConnectorStyle = 'tab-hook' | 'tab-dovetail' | 'back-keys' | 'none';
+export type ConnectorStyle = 'tab-hook' | 'tab-dovetail' | 'slide-mixed' | 'back-keys' | 'none';
+export type SlideSeamOrientation = 'vertical' | 'horizontal';
 export type PreviewQuality = 'fast' | 'sharp' | 'ultra';
 export type FilamentColorId = 'black' | 'gray' | 'white';
 export type RampPairKey =
@@ -49,6 +50,7 @@ export interface LayoutConfig {
   plateHeightMm: number;
   sectionsPerPanel: number; // 0 = Auto fit plate, 1..4 = manual vertical sections
   connectorStyle: ConnectorStyle;
+  slideSeamOrientation?: SlideSeamOrientation;
   connectorClearanceMm: number; // X/Y shrink clearance for snap-in bowtie keys
   connectorDrawMm?: number;
   connectorPocketDepthMm?: number;

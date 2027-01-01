@@ -30,11 +30,14 @@ import {
   computeContentAwareSeamCuts,
   computePanelSections,
   countKeysForSectionPlan,
+  countSlideMixedConnectorsForSectionPlan,
   DEFAULT_CONNECTOR_STYLE,
+  DEFAULT_SLIDE_SEAM_ORIENTATION,
   downloadBlob,
   exportPerPanelMultiPlateZip,
   generateAllPanelsZip,
   isConnectorEnabled,
+  isSlideMixedStyle,
 } from './lib/mesh3mf';
 import { buildLayeredSvgString } from './lib/vectorize';
 import { createSampleArtworkCanvas } from './lib/sampleArt';
@@ -124,6 +127,7 @@ export function App() {
     plateHeightMm: 256,
     sectionsPerPanel: 0, // Auto 2D fit build plate
     connectorStyle: DEFAULT_CONNECTOR_STYLE,
+    slideSeamOrientation: DEFAULT_SLIDE_SEAM_ORIENTATION,
     connectorClearanceMm: 0.1,
     connectorDrawMm: 0.15,
     connectorPocketDepthMm: 2.2,
@@ -488,6 +492,7 @@ export function App() {
           segCols: plan.segCols,
           segRows: plan.segRows,
           connectorStyle: layout.connectorStyle,
+          slideSeamOrientation: layout.slideSeamOrientation,
           connectorClearanceMm: layout.connectorClearanceMm,
           connectorDrawMm: layout.connectorDrawMm,
           connectorPocketDepthMm: layout.connectorPocketDepthMm,
@@ -515,14 +520,21 @@ export function App() {
         });
       }
     }
+    const connectorCounts =
+      filament.orientation === 'face-down' && isSlideMixedStyle(layout.connectorStyle)
+        ? countSlideMixedConnectorsForSectionPlan(plan, layout.slideSeamOrientation)
+        : undefined;
     const keyCount =
       filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)
-        ? countKeysForSectionPlan(plan, processed.widthMm, processed.heightMm)
+        ? connectorCounts
+          ? connectorCounts.totalCount
+          : countKeysForSectionPlan(plan, processed.widthMm, processed.heightMm)
         : 0;
     return {
       name: `panel_${String(panelIndex + 1).padStart(2, '0')}`,
       segments,
       keyCount,
+      connectorCounts,
       plan,
     };
   };
@@ -530,14 +542,23 @@ export function App() {
   const buildAllSegmentGroups = () => {
     const fileGroups: Array<{ filename: string; group: ExportObjectGroup }> = [];
     let totalKeys = 0;
+    let slideCount = 0;
+    let tabHookCount = 0;
     for (let i = 0; i < panels.length; i++) {
       const proj = buildPanelProject(i);
       for (const seg of proj.segments) {
         fileGroups.push({ filename: `${seg.name}.3mf`, group: seg });
       }
       totalKeys += proj.keyCount;
+      if (proj.connectorCounts) {
+        slideCount += proj.connectorCounts.slideCount;
+        tabHookCount += proj.connectorCounts.tabHookCount;
+      }
     }
-    return { fileGroups, totalKeys };
+    const connectorCounts = isSlideMixedStyle(layout.connectorStyle)
+      ? { slideCount, tabHookCount }
+      : undefined;
+    return { fileGroups, totalKeys, connectorCounts };
   };
 
   const exportMultiPlate3mf = async () => {
@@ -555,7 +576,8 @@ export function App() {
           proj.segments,
           layout,
           filament,
-          proj.keyCount
+          proj.keyCount,
+          proj.connectorCounts
         );
         downloadBlob(blob, `${proj.name}_${plateCount}plates.3mf`);
         setExportMessage(`Exported ${proj.name}.3mf (${plateCount} plates)`);
@@ -577,8 +599,15 @@ export function App() {
     setExportMessage('Generating multi-color .3MF files...');
     try {
       await new Promise((r) => setTimeout(r, 20));
-      const { fileGroups, totalKeys } = buildAllSegmentGroups();
-      const blob = await generateAllPanelsZip(fileGroups, panels, layout, filament, totalKeys);
+      const { fileGroups, totalKeys, connectorCounts } = buildAllSegmentGroups();
+      const blob = await generateAllPanelsZip(
+        fileGroups,
+        panels,
+        layout,
+        filament,
+        totalKeys,
+        connectorCounts
+      );
       downloadBlob(blob, `panelforge_${panels.length}_panels_${filament.orientation}.zip`);
       setExportMessage(
         `Exported ${fileGroups.length} file${fileGroups.length === 1 ? '' : 's'}${totalKeys > 0 ? ` + ${totalKeys} keys` : ''}`
@@ -601,7 +630,8 @@ export function App() {
         proj.segments,
         layout,
         filament,
-        proj.keyCount
+        proj.keyCount,
+        proj.connectorCounts
       );
       downloadBlob(blob, `${proj.name}_${plateCount}plates.3mf`);
       setExportMessage(`Downloaded P${idx + 1}.3mf (${plateCount} plates)`);

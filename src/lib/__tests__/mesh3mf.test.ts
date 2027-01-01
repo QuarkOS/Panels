@@ -11,6 +11,10 @@ import {
   buildMultiPlateProject3mf,
   buildPanelMultiMaterialParts,
   buildSeatedJointSectionMesh,
+  buildSlideConnectorTestCoupon3mf,
+  buildSlideCouponVariantMeshes,
+  buildSlideRailMesh,
+  buildSlideRetainerMesh,
   buildTabConnectorTestCoupon3mf,
   buildTabCouponVariantMeshes,
   buildTabDovetailConnectorMesh,
@@ -21,6 +25,7 @@ import {
   COUPON_VARIANTS,
   computeConnectorCompliance,
   computePanelSections,
+  computeSlideConnectorMetrics,
   computeTabDovetailMetrics,
   computeTabHookMetrics,
   CONNECTOR_COUPON_TOLERANCE_SWEEP_MM,
@@ -31,10 +36,12 @@ import {
   CONNECTOR_POCKET_UNDERCUT_MM,
   CONNECTOR_THROAT_HALF_W_MM,
   CONNECTOR_Z_TAPER_SLOPE,
+  countSlideMixedConnectorsForSectionPlan,
   DEFAULT_CONNECTOR_BARB_DEPTH_MM,
   DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
   DEFAULT_CONNECTOR_PROUD_MM,
   DEFAULT_CONNECTOR_STYLE,
+  DEFAULT_SLIDE_SEAM_ORIENTATION,
   estimateConnectorFilamentImpact,
   estimateSeamGapAndClamping,
   exportPerPanelMultiPlateZip,
@@ -44,11 +51,23 @@ import {
   getConnectorPocketDepthLayers,
   getPocketPositionsAlongSeam,
   getRegistrationPositionsAlongSeam,
+  getSlidePositionsAlongSeam,
+  getSlideRailCenterOffsetMm,
   isConnectorEnabled,
+  isSlideMixedStyle,
   isTabConnectorStyle,
   meshToBinaryStl,
   resolveConnectorGeometry,
   resolvePocketUndercutProfile,
+  resolveSeamConnectorKind,
+  SLIDE_COUPON_CLEARANCE_STEPS_MM,
+  SLIDE_COUPON_VARIANTS,
+  SLIDE_ENTRY_CLEARANCE_MM,
+  SLIDE_RAIL_HEIGHT_MM,
+  SLIDE_RAIL_LEG_IN_BASE_U_MM,
+  SLIDE_RAIL_LEG_OUT_BASE_U_MM,
+  SLIDE_RAIL_LEN_MM,
+  SLIDE_SLOT_DEPTH_MM,
   sweepConnectorSeamPerformance,
   TAB_COUPON_CLEARANCE_STEPS_MM,
   TAB_COUPON_VARIANTS,
@@ -58,6 +77,7 @@ import {
   TAB_HOOK_HEIGHT_MM,
   TAB_HOOK_THROAT_LEN_MM,
   TAB_PLATE_SHRINKAGE_PER_SIDE_MM,
+  TAB_SLOT_DEPTH_MM,
 } from '../mesh3mf';
 import {
   buildDualBackingPalette,
@@ -3268,5 +3288,784 @@ describe('Separate double-ended tab connectors (tab-hook & tab-dovetail)', () =>
     const [minZ, maxZ] = getMinMax(section, 2);
     expect(minZ).toBeCloseTo(0, 3);
     expect(maxZ).toBeGreaterThan(4.0);
+  });
+});
+
+describe('slide-mixed connectors', () => {
+  const baseFilament: FilamentConfig = {
+    orientation: 'face-down',
+    layerHeightMm: 0.08,
+    initialLayerHeightMm: 0.08,
+    variableLayerHeights: true,
+    earlyLayerHeightMm: 0.06,
+    backingLayerHeightMm: 0.2,
+    baseLayers: 6,
+    whiteLayers: 10,
+    whiteTDMm: 4.5,
+    useGrayFilament: false,
+    grayLayers: 3,
+    grayTDMm: 2.5,
+    calibrationMode: 'td',
+    measuredSteps: [],
+    measuredGraySteps: [],
+    resolutionMm: 10,
+    curveSmoothing: 0,
+    dithering: 'none',
+    profileName: 'test',
+  };
+
+  const baseLayout: LayoutConfig = {
+    panelCount: 1,
+    panelWidthMm: 240,
+    panelHeightMm: 240,
+    gapMm: 10,
+    plateWidthMm: 256,
+    plateHeightMm: 256,
+    sectionsPerPanel: 2,
+    connectorStyle: 'slide-mixed',
+    slideSeamOrientation: 'vertical',
+    connectorClearanceMm: 0.1,
+    connectorElephantFootMm: 0,
+    seamShiplap: true,
+    seamDarkEdgeEnabled: false,
+    seamContentAware: false,
+    mappingMode: 'panel',
+    imageScale: 1,
+    imagePanX: 0,
+    imagePanY: 0,
+  };
+
+  const makePanel = (
+    widthMm: number,
+    heightMm: number,
+    cols: number,
+    rows: number,
+    withGray = false
+  ): ProcessedPanel => {
+    const layerGrid = new Uint8Array(cols * rows);
+    const floatLayerGrid = new Float32Array(cols * rows);
+    const backingGrid = withGray ? new Uint8Array(cols * rows) : undefined;
+    for (let i = 0; i < cols * rows; i++) {
+      layerGrid[i] = i % 5 === 0 ? 4 : 0;
+      floatLayerGrid[i] = layerGrid[i];
+      if (backingGrid) backingGrid[i] = i % 7 === 0 ? 1 : 0;
+    }
+    const img = {
+      width: cols,
+      height: rows,
+      data: new Uint8ClampedArray(cols * rows * 4),
+    } as ImageData;
+    const sched = getLayerHeightSchedule({ ...baseFilament, useGrayFilament: withGray });
+    return {
+      id: 1,
+      widthMm,
+      heightMm,
+      yOffsetMm: 0,
+      cols,
+      rows,
+      layerGrid,
+      floatLayerGrid,
+      backingGrid,
+      simulatedData: img,
+      sourceData: img,
+      layerMapData: img,
+      maxZMm: sched.totalZMm,
+      baseZMm: sched.backingZMm,
+      triangleCount: 0,
+    };
+  };
+
+  const parseBinaryStlToMesh = (stl: Uint8Array): MeshData => {
+    const view = new DataView(stl.buffer, stl.byteOffset, stl.byteLength);
+    const triCount = view.getUint32(80, true);
+    const verts: number[] = [];
+    const tris: number[] = [];
+    const map = new Map<string, number>();
+    const addV = (x: number, y: number, z: number) => {
+      const k = `${Math.round(x * 10000)},${Math.round(y * 10000)},${Math.round(z * 10000)}`;
+      const ex = map.get(k);
+      if (ex !== undefined) return ex;
+      const id = verts.length / 3;
+      map.set(k, id);
+      verts.push(x, y, z);
+      return id;
+    };
+    let offset = 84;
+    for (let i = 0; i < triCount; i++) {
+      const a = addV(view.getFloat32(offset + 12, true), view.getFloat32(offset + 16, true), view.getFloat32(offset + 20, true));
+      const b = addV(view.getFloat32(offset + 24, true), view.getFloat32(offset + 28, true), view.getFloat32(offset + 32, true));
+      const c = addV(view.getFloat32(offset + 36, true), view.getFloat32(offset + 40, true), view.getFloat32(offset + 44, true));
+      tris.push(a, b, c);
+      offset += 50;
+    }
+    return { vertices: new Float32Array(verts), triangles: new Uint32Array(tris) };
+  };
+
+  const transformMesh = (
+    mesh: MeshData,
+    fn: (x: number, y: number, z: number) => [number, number, number]
+  ): MeshData => {
+    const out = new Float32Array(mesh.vertices.length);
+    for (let i = 0; i < mesh.vertices.length; i += 3) {
+      const [nx, ny, nz] = fn(mesh.vertices[i], mesh.vertices[i + 1], mesh.vertices[i + 2]);
+      out[i] = nx;
+      out[i + 1] = ny;
+      out[i + 2] = nz;
+    }
+    return { vertices: out, triangles: mesh.triangles.slice() };
+  };
+
+  const getBounds = (mesh: MeshData): [number, number, number, number, number, number] => {
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let i = 0; i < mesh.vertices.length; i += 3) {
+      const x = mesh.vertices[i], y = mesh.vertices[i + 1], z = mesh.vertices[i + 2];
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    return [minX, minY, minZ, maxX, maxY, maxZ];
+  };
+
+  type Vec3 = [number, number, number];
+  const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const cross = (a: Vec3, b: Vec3): Vec3 => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+  const getTri = (mesh: MeshData, ti: number): [Vec3, Vec3, Vec3] => {
+    const a = mesh.triangles[ti] * 3;
+    const b = mesh.triangles[ti + 1] * 3;
+    const c = mesh.triangles[ti + 2] * 3;
+    const v = mesh.vertices;
+    return [
+      [v[a], v[a + 1], v[a + 2]],
+      [v[b], v[b + 1], v[b + 2]],
+      [v[c], v[c + 1], v[c + 2]],
+    ];
+  };
+
+  const triAabb = (t: [Vec3, Vec3, Vec3]): [number, number, number, number, number, number] => [
+    Math.min(t[0][0], t[1][0], t[2][0]),
+    Math.min(t[0][1], t[1][1], t[2][1]),
+    Math.min(t[0][2], t[1][2], t[2][2]),
+    Math.max(t[0][0], t[1][0], t[2][0]),
+    Math.max(t[0][1], t[1][1], t[2][1]),
+    Math.max(t[0][2], t[1][2], t[2][2]),
+  ];
+
+  const aabbOverlap = (
+    a: [number, number, number, number, number, number],
+    b: [number, number, number, number, number, number],
+    eps = 1e-4
+  ): boolean =>
+    a[3] > b[0] + eps && b[3] > a[0] + eps &&
+    a[4] > b[1] + eps && b[4] > a[1] + eps &&
+    a[5] > b[2] + eps && b[5] > a[2] + eps;
+
+  const projectTri = (t: [Vec3, Vec3, Vec3], axis: Vec3): [number, number] => {
+    const d0 = dot(t[0], axis);
+    const d1 = dot(t[1], axis);
+    const d2 = dot(t[2], axis);
+    return [Math.min(d0, d1, d2), Math.max(d0, d1, d2)];
+  };
+
+  const trisIntersectStrict = (t1: [Vec3, Vec3, Vec3], t2: [Vec3, Vec3, Vec3], eps = 1e-4): boolean => {
+    const e1: Vec3[] = [sub(t1[1], t1[0]), sub(t1[2], t1[1]), sub(t1[0], t1[2])];
+    const e2: Vec3[] = [sub(t2[1], t2[0]), sub(t2[2], t2[1]), sub(t2[0], t2[2])];
+    const n1 = cross(e1[0], sub(t1[2], t1[0]));
+    const n2 = cross(e2[0], sub(t2[2], t2[0]));
+    const testAxis = (axis: Vec3): boolean => {
+      const lenSq = dot(axis, axis);
+      if (lenSq < 1e-12) return true;
+      const len = Math.sqrt(lenSq);
+      const u: Vec3 = [axis[0] / len, axis[1] / len, axis[2] / len];
+      const [mn1, mx1] = projectTri(t1, u);
+      const [mn2, mx2] = projectTri(t2, u);
+      return mx1 > mn2 + eps && mx2 > mn1 + eps;
+    };
+    if (!testAxis(n1) || !testAxis(n2)) return false;
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) {
+        if (!testAxis(cross(e1[i], e2[j]))) return false;
+      }
+    }
+    return true;
+  };
+
+  const pointInClosedMesh = (p: Vec3, mesh: MeshData): boolean => {
+    let hits = 0;
+    const dir: Vec3 = [1, 0.1371, 0.0731];
+    for (let ti = 0; ti < mesh.triangles.length; ti += 3) {
+      const [v0, v1, v2] = getTri(mesh, ti);
+      const e1 = sub(v1, v0);
+      const e2 = sub(v2, v0);
+      const h = cross(dir, e2);
+      const a = dot(e1, h);
+      if (Math.abs(a) < 1e-9) continue;
+      const f = 1 / a;
+      const s = sub(p, v0);
+      const u = f * dot(s, h);
+      if (u < 0 || u > 1) continue;
+      const q = cross(s, e1);
+      const v = f * dot(dir, q);
+      if (v < 0 || u + v > 1) continue;
+      const t = f * dot(e2, q);
+      if (t > 1e-6) hits++;
+    }
+    return hits % 2 === 1;
+  };
+
+  const meshesCollide = (a: MeshData, b: MeshData, eps = 1e-4): boolean => {
+    const ba = getBounds(a);
+    const bb = getBounds(b);
+    if (!aabbOverlap(ba, bb, eps)) return false;
+    const trisA: Array<{ t: [Vec3, Vec3, Vec3]; box: [number, number, number, number, number, number] }> = [];
+    for (let i = 0; i < a.triangles.length; i += 3) {
+      const t = getTri(a, i);
+      const box = triAabb(t);
+      if (aabbOverlap(box, bb, eps)) trisA.push({ t, box });
+    }
+    if (trisA.length === 0) return false;
+    for (let j = 0; j < b.triangles.length; j += 3) {
+      const t2 = getTri(b, j);
+      const box2 = triAabb(t2);
+      if (!aabbOverlap(box2, ba, eps)) continue;
+      for (const item of trisA) {
+        if (aabbOverlap(item.box, box2, eps) && trisIntersectStrict(item.t, t2, eps)) {
+          return true;
+        }
+      }
+    }
+    const [va0, va1, va2] = getTri(a, 0);
+    const ca: Vec3 = [(va0[0] + va1[0] + va2[0]) / 3, (va0[1] + va1[1] + va2[1]) / 3, (va0[2] + va1[2] + va2[2]) / 3];
+    if (pointInClosedMesh(ca, b)) return true;
+    const [vb0, vb1, vb2] = getTri(b, 0);
+    const cb: Vec3 = [(vb0[0] + vb1[0] + vb2[0]) / 3, (vb0[1] + vb1[1] + vb2[1]) / 3, (vb0[2] + vb1[2] + vb2[2]) / 3];
+    if (pointInClosedMesh(cb, a)) return true;
+    return false;
+  };
+
+  it('exposes slide-mixed mode and swaps slide vs tab-hook seams accurately', () => {
+    expect(DEFAULT_SLIDE_SEAM_ORIENTATION).toBe('vertical');
+    expect(isSlideMixedStyle('slide-mixed')).toBe(true);
+    expect(isConnectorEnabled('slide-mixed')).toBe(true);
+    expect(resolveSeamConnectorKind('slide-mixed', 'vertical', 'vertical')).toBe('slide');
+    expect(resolveSeamConnectorKind('slide-mixed', 'horizontal', 'vertical')).toBe('tab-hook');
+    expect(resolveSeamConnectorKind('slide-mixed', 'horizontal', 'horizontal')).toBe('slide');
+    expect(resolveSeamConnectorKind('slide-mixed', 'vertical', 'horizontal')).toBe('tab-hook');
+
+    const parsedDefault = parseProjectConfig(
+      JSON.stringify({
+        layout: baseLayout,
+        panels: [{ id: 1, yOffsetMm: 0, heightMmOverride: null, cropBox: null }],
+        filament: baseFilament,
+        tone: { brightness: 0, contrast: 0, gamma: 1, blackCrush: 0, whiteClip: 0, smoothing: 0, invert: false },
+      })
+    );
+    expect(parsedDefault.layout.connectorStyle).toBe('slide-mixed');
+    expect(parsedDefault.layout.slideSeamOrientation).toBe('vertical');
+
+    const parsedSwapped = parseProjectConfig(
+      JSON.stringify({
+        layout: { ...baseLayout, slideSeamOrientation: 'horizontal' },
+        panels: [{ id: 1, yOffsetMm: 0, heightMmOverride: null, cropBox: null }],
+        filament: baseFilament,
+        tone: { brightness: 0, contrast: 0, gamma: 1, blackCrush: 0, whiteClip: 0, smoothing: 0, invert: false },
+      })
+    );
+    expect(parsedSwapped.layout.slideSeamOrientation).toBe('horizontal');
+
+    const panel = makePanel(240, 240, 25, 25);
+    const vertR1C1 = buildPanelMultiMaterialParts(panel, baseFilament, {
+      segCol: 0,
+      segRow: 0,
+      segCols: 2,
+      segRows: 2,
+      connectorStyle: 'slide-mixed',
+      slideSeamOrientation: 'vertical',
+      seamShiplap: false,
+      connectorElephantFootMm: 0,
+    });
+    const vertBlack = vertR1C1.parts.find((p) => p.name === 'Black')!.mesh;
+    let vertHasDeepRight = false;
+    let vertHasDeepBot = false;
+    for (let i = 0; i < vertBlack.vertices.length; i += 3) {
+      const x = vertBlack.vertices[i], y = vertBlack.vertices[i + 1], z = vertBlack.vertices[i + 2];
+      if (Math.abs(z - vertR1C1.pocketFloorZMm) < 0.02) {
+        if (x > 110 && x < 119 && y > 6) vertHasDeepRight = true;
+        if (y > 1 && y < 20 && x < 105) vertHasDeepBot = true;
+      }
+    }
+    expect(vertHasDeepRight).toBe(true);
+    expect(vertHasDeepBot).toBe(false);
+
+    const horizR1C1 = buildPanelMultiMaterialParts(panel, baseFilament, {
+      segCol: 0,
+      segRow: 0,
+      segCols: 2,
+      segRows: 2,
+      connectorStyle: 'slide-mixed',
+      slideSeamOrientation: 'horizontal',
+      seamShiplap: false,
+      connectorElephantFootMm: 0,
+    });
+    const horizBlack = horizR1C1.parts.find((p) => p.name === 'Black')!.mesh;
+    let horizHasDeepRight = false;
+    let horizHasDeepBot = false;
+    for (let i = 0; i < horizBlack.vertices.length; i += 3) {
+      const x = horizBlack.vertices[i], y = horizBlack.vertices[i + 1], z = horizBlack.vertices[i + 2];
+      if (Math.abs(z - horizR1C1.pocketFloorZMm) < 0.02) {
+        if (x > 100 && x < 119 && y > 20) horizHasDeepRight = true;
+        if (y > 1 && y < 12) horizHasDeepBot = true;
+      }
+    }
+    expect(horizHasDeepRight).toBe(false);
+    expect(horizHasDeepBot).toBe(true);
+  });
+
+  it('builds manifold STLs, preserves >=0.60 mm floor across regimes, and satisfies mechanics checks', () => {
+    for (const raw of [
+      buildSlideRailMesh(),
+      buildSlideRetainerMesh(),
+      buildTabHookConnectorMesh(),
+      buildTabHookWedgeMesh(),
+    ]) {
+      assertWatertightAndPositiveVolume(raw);
+      const [, , minZ] = getBounds(raw);
+      expect(minZ).toBeCloseTo(0, 4);
+      const stl = meshToBinaryStl(raw);
+      const parsed = parseBinaryStlToMesh(stl);
+      assertWatertightAndPositiveVolume(parsed);
+    }
+
+    for (const clr of [...SLIDE_COUPON_CLEARANCE_STEPS_MM, 0.1 + TAB_PLATE_SHRINKAGE_PER_SIDE_MM]) {
+      const m = computeSlideConnectorMetrics(clr);
+      expect(m.dovetailAngleDeg).toBe(45);
+      expect(m.retainerPeakStrain).toBeLessThan(0.02);
+      expect(m.retainerSeatedStrain).toBe(0);
+      expect(m.withinStrainLimit).toBe(true);
+    }
+
+    const regimes = [
+      { baseLayers: 3, withGray: false, varLh: true },
+      { baseLayers: 6, withGray: false, varLh: true },
+      { baseLayers: 6, withGray: true, varLh: true },
+      { baseLayers: 22, withGray: false, varLh: true },
+      { baseLayers: 6, withGray: false, varLh: false },
+    ];
+    for (const r of regimes) {
+      const fil: FilamentConfig = {
+        ...baseFilament,
+        baseLayers: r.baseLayers,
+        useGrayFilament: r.withGray,
+        variableLayerHeights: r.varLh,
+      };
+      const geom = resolveConnectorGeometry(fil, {
+        connectorStyle: 'slide-mixed',
+        isThreeColor: r.withGray,
+      });
+      expect(geom.pocketDepthMm).toBeCloseTo(SLIDE_SLOT_DEPTH_MM, 3);
+      expect(geom.pocketFloorZMm).toBeGreaterThanOrEqual(
+        geom.artTopZMm + CONNECTOR_MIN_BLACK_FLOOR_MM - 1e-4
+      );
+      expect(geom.bossTopZMm - TAB_SLOT_DEPTH_MM).toBeGreaterThanOrEqual(
+        geom.artTopZMm + CONNECTOR_MIN_BLACK_FLOOR_MM - 1e-4
+      );
+      const panel = makePanel(240, 240, 25, 25, r.withGray);
+      for (const orient of ['vertical', 'horizontal'] as const) {
+        for (let sr = 0; sr < 2; sr++) {
+          for (let sc = 0; sc < 2; sc++) {
+            const built = buildPanelMultiMaterialParts(panel, fil, {
+              segCol: sc,
+              segRow: sr,
+              segCols: 2,
+              segRows: 2,
+              connectorStyle: 'slide-mixed',
+              slideSeamOrientation: orient,
+              seamShiplap: true,
+              seamDarkEdgeEnabled: true,
+            });
+            expect(built.pocketCount).toBeGreaterThan(0);
+            for (const p of built.parts) {
+              assertWatertightAndPositiveVolume(p.mesh);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('produces exact clearances per fit and exports a single-color non-overlapping coupon', async () => {
+    const panel = makePanel(152, 140, 13, 13);
+    const measuredRibClearances: number[] = [];
+    const measuredOuterClearances: number[] = [];
+
+    for (const clr of SLIDE_COUPON_CLEARANCE_STEPS_MM) {
+      const built = buildPanelMultiMaterialParts(panel, baseFilament, {
+        segCol: 0,
+        segRow: 0,
+        segCols: 2,
+        segRows: 2,
+        connectorStyle: 'slide-mixed',
+        slideSeamOrientation: 'vertical',
+        tabSlotWallClearanceMm: clr,
+        seamShiplap: false,
+        connectorElephantFootMm: 0,
+      });
+      const black = built.parts.find((p) => p.name === 'Black')!.mesh;
+      const floorZ = built.pocketFloorZMm;
+      const pos = getSlidePositionsAlongSeam(70, true, false)[0];
+      const sRail = pos + getSlideRailCenterOffsetMm();
+      let ribU = Infinity;
+      let outerU = -Infinity;
+      for (let i = 0; i < black.vertices.length; i += 3) {
+        const x = black.vertices[i], y = black.vertices[i + 1], z = black.vertices[i + 2];
+        if (Math.abs(z - floorZ) < 0.02 && y > sRail - 11.2 && y < sRail + 10.99) {
+          const u = 76 - x;
+          if (u > 1.5 && u < 4.5) ribU = Math.min(ribU, u);
+          if (u > 7.5 && u < 9.0) outerU = Math.max(outerU, u);
+        }
+      }
+      const ribClr = SLIDE_RAIL_LEG_IN_BASE_U_MM - ribU;
+      const outerClr = outerU - SLIDE_RAIL_LEG_OUT_BASE_U_MM;
+      expect(ribClr).toBeCloseTo(clr, 3);
+      expect(outerClr).toBeCloseTo(clr, 3);
+      measuredRibClearances.push(ribClr);
+      measuredOuterClearances.push(outerClr);
+    }
+    expect(measuredRibClearances[1]).toBeGreaterThan(measuredRibClearances[0]);
+    expect(measuredRibClearances[2]).toBeGreaterThan(measuredRibClearances[1]);
+    expect(measuredOuterClearances[1]).toBeGreaterThan(measuredOuterClearances[0]);
+    expect(measuredOuterClearances[2]).toBeGreaterThan(measuredOuterClearances[1]);
+
+    for (const v of SLIDE_COUPON_VARIANTS) {
+      const built = buildSlideCouponVariantMeshes(v, baseLayout, baseFilament);
+      expect(built.sideAParts.length).toBe(1);
+      expect(built.sideBParts.length).toBe(1);
+      expect(built.sideAParts[0].extruder).toBe(1);
+      expect(built.sideBParts[0].extruder).toBe(1);
+      assertWatertightAndPositiveVolume(built.sideAParts[0].mesh);
+      assertWatertightAndPositiveVolume(built.sideBParts[0].mesh);
+      assertWatertightAndPositiveVolume(built.railMesh);
+      assertWatertightAndPositiveVolume(built.retainerMesh);
+      assertWatertightAndPositiveVolume(built.hookMesh);
+      assertWatertightAndPositiveVolume(built.wedgeMesh);
+    }
+
+    const res = await buildSlideConnectorTestCoupon3mf(baseLayout, baseFilament);
+    expect(res.plateCount).toBe(1);
+    expect(res.variants.length).toBe(3);
+    const zip = await JSZip.loadAsync(await res.blob.arrayBuffer());
+    const ms = await zip.file('Metadata/model_settings.config')!.async('string');
+    const ps = JSON.parse(await zip.file('Metadata/project_settings.config')!.async('string'));
+    expect(ps.filament_colour.length).toBe(1);
+    expect(ms).not.toContain('key="extruder" value="2"');
+    expect(ms).not.toContain('key="extruder" value="3"');
+    for (const name of res.objectNames) {
+      expect(ms).toContain(`value="${name}"`);
+    }
+
+    const modelXml = await zip.file('3D/3dmodel.model')!.async('string');
+    const objBoxes: Array<{ id: string; box: [number, number, number, number, number, number] }> = [];
+    const meshMap = new Map<string, [number, number, number, number, number, number]>();
+    const loadBoxesFromXml = (xml: string, prefix: string) => {
+      const objRegex = /<object id="(\d+)"[^>]*>([\s\S]*?)<\/object>/g;
+      let om: RegExpExecArray | null;
+      while ((om = objRegex.exec(xml)) !== null) {
+        const body = om[2];
+        const vRegex = /<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"\/>/g;
+        let vm: RegExpExecArray | null;
+        let minX = Infinity, minY = Infinity, minZ = Infinity;
+        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+        let hasV = false;
+        while ((vm = vRegex.exec(body)) !== null) {
+          hasV = true;
+          const x = Number(vm[1]), y = Number(vm[2]), z = Number(vm[3]);
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+          if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+        }
+        if (hasV) meshMap.set(`${prefix}:${om[1]}`, [minX, minY, minZ, maxX, maxY, maxZ]);
+      }
+    };
+    loadBoxesFromXml(modelXml, '');
+    for (const filePath of Object.keys(zip.files)) {
+      if (filePath.startsWith('3D/Objects/') && filePath.endsWith('.model')) {
+        const subXml = await zip.file(filePath)!.async('string');
+        loadBoxesFromXml(subXml, `/${filePath}`);
+      }
+    }
+    const buildRegex = /<item\s+objectid="(\d+)"[^>]*transform="([^"]+)"/g;
+    let m: RegExpExecArray | null;
+    while ((m = buildRegex.exec(modelXml)) !== null) {
+      const nums = m[2].split(/\s+/).map(Number);
+      const tx = nums[9], ty = nums[10], tz = nums[11];
+      const compRegex = new RegExp(`<object id="${m[1]}"[^>]*>([\\s\\S]*?)</object>`);
+      const cm = compRegex.exec(modelXml);
+      if (!cm) continue;
+      const cMatches = [...cm[1].matchAll(/<component\b([^>]*)\/>/g)];
+      for (const c of cMatches) {
+        const pMatch = /p:path="([^"]+)"/.exec(c[1]);
+        const idMatch = /objectid="(\d+)"/.exec(c[1]);
+        if (!idMatch) continue;
+        const key = `${pMatch ? pMatch[1] : ''}:${idMatch[1]}`;
+        const b = meshMap.get(key);
+        if (!b) continue;
+        objBoxes.push({
+          id: `${m[1]}_${key}`,
+          box: [b[0] + tx, b[1] + ty, b[2] + tz, b[3] + tx, b[4] + ty, b[5] + tz],
+        });
+      }
+    }
+    expect(objBoxes.length).toBeGreaterThanOrEqual(24);
+    for (let i = 0; i < objBoxes.length; i++) {
+      for (let j = i + 1; j < objBoxes.length; j++) {
+        if (objBoxes[i].id.split('_')[0] === objBoxes[j].id.split('_')[0]) continue;
+        expect(aabbOverlap(objBoxes[i].box, objBoxes[j].box, 0.05)).toBe(false);
+      }
+    }
+
+    const delegated = await buildConnectorTestCoupon3mf(baseLayout, baseFilament);
+    expect(delegated.filename).toBe('panelforge_slide_connector_test_coupon.3mf');
+    expect(delegated.slideVariants?.length).toBe(3);
+
+    const plan2x2 = {
+      segCols: 2,
+      segRows: 2,
+      sectionCount: 4,
+      sectionWidthMm: 120,
+      sectionHeightMm: 120,
+      maxPlateSpanMm: 240,
+    };
+    const counts = countSlideMixedConnectorsForSectionPlan(plan2x2, 'vertical');
+    expect(counts.slideCount).toBeGreaterThan(0);
+    expect(counts.tabHookCount).toBeGreaterThan(0);
+    const panel240 = makePanel(240, 240, 25, 25);
+    const s0 = buildPanelMultiMaterialParts(panel240, baseFilament, {
+      segCol: 0, segRow: 0, segCols: 2, segRows: 2, connectorStyle: 'slide-mixed',
+    });
+    const mp = await buildMultiPlateProject3mf(
+      [{ name: 'r1c1', widthMm: s0.sectionWidthMm, heightMm: s0.sectionHeightMm, parts: s0.parts }],
+      baseLayout,
+      baseFilament,
+      counts.totalCount,
+      counts
+    );
+    expect(mp.plateCount).toBe(2);
+    const mpZip = await JSZip.loadAsync(await mp.blob.arrayBuffer());
+    const mpMs = await mpZip.file('Metadata/model_settings.config')!.async('string');
+    expect(mpMs).toContain('value="Connector_Slide_Rails"');
+    expect(mpMs).toContain('value="Connector_Slide_Retainers"');
+    expect(mpMs).toContain('value="Connector_Tabs_Hooks"');
+    expect(mpMs).toContain('value="Connector_Tabs_Wedges"');
+  });
+
+  it('locks the seated slide rail in 5 of 6 directions leaving only disengage free', () => {
+    const railPrint = buildSlideRailMesh();
+    const retPrint = buildSlideRetainerMesh();
+    const panel = makePanel(160, 160, 17, 17);
+    const zClear = 0.05;
+
+    for (const orientation of ['vertical', 'horizontal'] as const) {
+      for (const clr of SLIDE_COUPON_CLEARANCE_STEPS_MM) {
+        const plateA = buildPanelMultiMaterialParts(panel, baseFilament, {
+          segCol: 0,
+          segRow: 0,
+          segCols: orientation === 'vertical' ? 2 : 1,
+          segRows: orientation === 'horizontal' ? 2 : 1,
+          connectorStyle: 'slide-mixed',
+          slideSeamOrientation: orientation,
+          tabSlotWallClearanceMm: clr,
+          seamShiplap: false,
+          connectorElephantFootMm: 0,
+        });
+        const plateB = buildPanelMultiMaterialParts(panel, baseFilament, {
+          segCol: orientation === 'vertical' ? 1 : 0,
+          segRow: orientation === 'horizontal' ? 1 : 0,
+          segCols: orientation === 'vertical' ? 2 : 1,
+          segRows: orientation === 'horizontal' ? 2 : 1,
+          connectorStyle: 'slide-mixed',
+          slideSeamOrientation: orientation,
+          tabSlotWallClearanceMm: clr,
+          seamShiplap: false,
+          connectorElephantFootMm: 0,
+        });
+        const rawA = plateA.parts.find((p) => p.name === 'Black')!.mesh;
+        const rawB = plateB.parts.find((p) => p.name === 'Black')!.mesh;
+        const meshA =
+          orientation === 'vertical'
+            ? rawA
+            : transformMesh(rawA, (x, y, z) => [x, y + plateB.sectionHeightMm, z]);
+        const meshB =
+          orientation === 'vertical'
+            ? transformMesh(rawB, (x, y, z) => [x + plateA.sectionWidthMm, y, z])
+            : rawB;
+        const floorZ = plateA.pocketFloorZMm;
+        const seamLen = orientation === 'vertical' ? plateA.sectionHeightMm : plateA.sectionWidthMm;
+        const sitePos = getSlidePositionsAlongSeam(seamLen, false, false)[0];
+        const sRail = sitePos + getSlideRailCenterOffsetMm();
+        const seamCoord = orientation === 'vertical' ? plateA.sectionWidthMm : plateB.sectionHeightMm;
+
+        const seatedRail =
+          orientation === 'vertical'
+            ? transformMesh(railPrint, (x, y, z) => [
+                seamCoord + x,
+                sRail + y,
+                floorZ + zClear + (SLIDE_RAIL_HEIGHT_MM - z),
+              ])
+            : transformMesh(railPrint, (x, y, z) => [
+                sRail + y,
+                seamCoord + x,
+                floorZ + zClear + (SLIDE_RAIL_HEIGHT_MM - z),
+              ]);
+
+        const collidesAny = (m: MeshData) => meshesCollide(m, meshA) || meshesCollide(m, meshB);
+        expect(collidesAny(seatedRail)).toBe(false);
+
+        const shift = (m: MeshData, dx: number, dy: number, dz: number) =>
+          transformMesh(m, (x, y, z) => [x + dx, y + dy, z + dz]);
+        const vec = (dSlide: number, dPerp: number, dLift: number): [number, number, number] =>
+          orientation === 'vertical' ? [dPerp, dSlide, dLift] : [dSlide, dPerp, dLift];
+
+        const maxDisengage = SLIDE_RAIL_LEN_MM + SLIDE_ENTRY_CLEARANCE_MM * 0.5;
+        for (let d = 0; d <= maxDisengage + 1e-6; d += 0.5) {
+          const [dx, dy, dz] = vec(d, 0, 0);
+          expect(collidesAny(shift(seatedRail, dx, dy, dz))).toBe(false);
+        }
+        const [ex, ey, ez] = vec(maxDisengage, 0, 0);
+        const atBay = shift(seatedRail, ex, ey, ez);
+        for (let dz = 0; dz <= 10.0; dz += 1.0) {
+          expect(collidesAny(shift(atBay, 0, 0, dz))).toBe(false);
+        }
+
+        const firstCollision = (dSlideDir: number, dPerpDir: number, dLiftDir: number, maxDist: number) => {
+          for (let d = 0.02; d <= maxDist + 1e-6; d += 0.02) {
+            const [dx, dy, dz] = vec(dSlideDir * d, dPerpDir * d, dLiftDir * d);
+            if (collidesAny(shift(seatedRail, dx, dy, dz))) return d;
+          }
+          return Infinity;
+        };
+
+        expect(firstCollision(-1, 0, 0, 0.4)).toBeLessThanOrEqual(0.3);
+        expect(firstCollision(0, 1, 0, clr + 0.15)).toBeLessThanOrEqual(clr + 0.1);
+        expect(firstCollision(0, -1, 0, clr + 0.15)).toBeLessThanOrEqual(clr + 0.1);
+        expect(firstCollision(0, 0, 1, clr + 0.15)).toBeLessThanOrEqual(clr + 0.1);
+        expect(firstCollision(0, 0, -1, 0.15)).toBeLessThanOrEqual(0.1);
+
+        const sRet = sRail + SLIDE_RAIL_LEN_MM + SLIDE_ENTRY_CLEARANCE_MM * 0.5;
+        const seatedRet =
+          orientation === 'vertical'
+            ? transformMesh(retPrint, (x, y, z) => [seamCoord + x, sRet + y, floorZ + zClear + z])
+            : transformMesh(retPrint, (x, y, z) => [sRet + y, seamCoord + x, floorZ + zClear + z]);
+        expect(meshesCollide(seatedRet, seatedRail)).toBe(false);
+        const [bx, by, bz] = vec(0.5, 0, 0);
+        expect(meshesCollide(shift(seatedRail, bx, by, bz), seatedRet)).toBe(true);
+      }
+    }
+  });
+
+  it('proves collision-free 2x2 grid assembly order including the last panel and its connectors', () => {
+    const panel = makePanel(240, 240, 25, 25);
+    const railPrint = buildSlideRailMesh();
+    const hookPrint = buildTabHookConnectorMesh();
+    const wedgePrint = buildTabHookWedgeMesh();
+    const zClear = 0.05;
+
+    for (const orientation of ['vertical', 'horizontal'] as const) {
+      const shift = (m: MeshData, dx: number, dy: number, dz: number) =>
+        transformMesh(m, (x, y, z) => [x + dx, y + dy, z + dz]);
+
+      const partsByKey = new Map<string, ReturnType<typeof buildPanelMultiMaterialParts>>();
+      const placedMeshes = new Map<string, MeshData>();
+      for (let sr = 0; sr < 2; sr++) {
+        for (let sc = 0; sc < 2; sc++) {
+          const built = buildPanelMultiMaterialParts(panel, baseFilament, {
+            segCol: sc,
+            segRow: sr,
+            segCols: 2,
+            segRows: 2,
+            connectorStyle: 'slide-mixed',
+            slideSeamOrientation: orientation,
+            tabSlotWallClearanceMm: 0.18,
+            seamShiplap: true,
+            connectorElephantFootMm: 0,
+          });
+          const key = `R${sr + 1}C${sc + 1}`;
+          partsByKey.set(key, built);
+          const ox = sc * 120;
+          const oy = sr === 0 ? 120 : 0;
+          placedMeshes.set(key, shift(built.parts.find((p) => p.name === 'Black')!.mesh, ox, oy, 0));
+        }
+      }
+
+      const firstThree = [placedMeshes.get('R2C2')!, placedMeshes.get('R2C1')!, placedMeshes.get('R1C2')!];
+      expect(meshesCollide(firstThree[0], firstThree[1])).toBe(false);
+      expect(meshesCollide(firstThree[0], firstThree[2])).toBe(false);
+      expect(meshesCollide(firstThree[1], firstThree[2])).toBe(false);
+
+      const r1c1 = placedMeshes.get('R1C1')!;
+      for (let z = 12; z >= 0; z -= 0.5) {
+        const moved = shift(r1c1, 0, 0, z);
+        for (const p of firstThree) {
+          expect(meshesCollide(moved, p)).toBe(false);
+        }
+      }
+
+      const allPlates = [...firstThree, r1c1];
+      const floorZ = partsByKey.get('R1C1')!.pocketFloorZMm;
+      const slidePositions = getSlidePositionsAlongSeam(120, true, false);
+      expect(slidePositions.length).toBeGreaterThanOrEqual(1);
+
+      for (const sitePos of slidePositions) {
+        const sRail = sitePos + getSlideRailCenterOffsetMm();
+        const sBay = sRail + SLIDE_RAIL_LEN_MM + SLIDE_ENTRY_CLEARANCE_MM * 0.5;
+        const makeRailAt = (s: number, zBase: number) =>
+          orientation === 'vertical'
+            ? transformMesh(railPrint, (x, y, z) => [
+                120 + x,
+                120 + s + y,
+                zBase + (SLIDE_RAIL_HEIGHT_MM - z),
+              ])
+            : transformMesh(railPrint, (x, y, z) => [
+                s + y,
+                120 + x,
+                zBase + (SLIDE_RAIL_HEIGHT_MM - z),
+              ]);
+
+        for (let z = floorZ + 12; z >= floorZ + zClear - 1e-6; z -= 0.5) {
+          const r = makeRailAt(sBay, Math.max(floorZ + zClear, z));
+          for (const p of allPlates) expect(meshesCollide(r, p)).toBe(false);
+        }
+        for (let s = sBay; s >= sRail - 1e-6; s -= 0.5) {
+          const r = makeRailAt(Math.max(sRail, s), floorZ + zClear);
+          for (const p of allPlates) expect(meshesCollide(r, p)).toBe(false);
+        }
+      }
+
+      const tabFloorZ = partsByKey.get('R1C1')!.bossTopZMm - TAB_SLOT_DEPTH_MM;
+      const tabPositions = getPocketPositionsAlongSeam(120);
+      for (const tp of tabPositions) {
+        const makeWedgeAt = (zTop: number) =>
+          orientation === 'vertical'
+            ? transformMesh(wedgePrint, (x, y, z) => [tp + x, 120 + y, zTop - z])
+            : transformMesh(wedgePrint, (x, y, z) => [120 + y, 120 + tp + x, zTop - z]);
+        const seatedHook =
+          orientation === 'vertical'
+            ? transformMesh(hookPrint, (x, y, z) => [tp + x, 120 + y, tabFloorZ + z])
+            : transformMesh(hookPrint, (x, y, z) => [120 + y, 120 + tp + x, tabFloorZ + z]);
+        for (let zTop = tabFloorZ + 15; zTop >= tabFloorZ + TAB_SLOT_DEPTH_MM - 1e-6; zTop -= 1.0) {
+          const w = makeWedgeAt(Math.max(tabFloorZ + TAB_SLOT_DEPTH_MM, zTop));
+          for (const p of allPlates) expect(meshesCollide(w, p)).toBe(false);
+          expect(meshesCollide(w, seatedHook)).toBe(false);
+        }
+      }
+    }
   });
 });

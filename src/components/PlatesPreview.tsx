@@ -5,8 +5,12 @@ import {
   computeContentAwareSeamCuts,
   computePanelSections,
   countKeysForSectionPlan,
+  countSlideMixedConnectorsForSectionPlan,
+  DEFAULT_SLIDE_SEAM_ORIENTATION,
   getPocketPositionsAlongSeam,
+  getSlidePositionsAlongSeam,
   isConnectorEnabled,
+  isSlideMixedStyle,
   isTabConnectorStyle,
 } from '../lib/mesh3mf';
 
@@ -88,9 +92,17 @@ export function PlatesPreview({
     layout.sectionsPerPanel
   );
 
+  const isSlideMixed = isSlideMixedStyle(layout.connectorStyle);
+  const slideOrientation = layout.slideSeamOrientation ?? DEFAULT_SLIDE_SEAM_ORIENTATION;
+  const slideCounts =
+    isFaceDown && isSlideMixed
+      ? countSlideMixedConnectorsForSectionPlan(plan, slideOrientation)
+      : null;
   const keyCount =
     isFaceDown && isConnectorEnabled(layout.connectorStyle)
-      ? countKeysForSectionPlan(plan, panel.widthMm, panel.heightMm)
+      ? slideCounts
+        ? slideCounts.totalCount
+        : countKeysForSectionPlan(plan, panel.widthMm, panel.heightMm)
       : 0;
 
   const totalPlates = plan.sectionCount + (keyCount > 0 ? 1 : 0);
@@ -150,12 +162,12 @@ export function PlatesPreview({
     }
   }
 
-  const isTabs = isTabConnectorStyle(layout.connectorStyle);
+  const isTabs = isTabConnectorStyle(layout.connectorStyle) || isSlideMixed;
   const keyCols = Math.min(10, Math.max(1, Math.ceil(Math.sqrt(Math.max(1, keyCount)))));
   const keyRows = Math.ceil(keyCount / keyCols);
-  const stepX = isTabs ? (layout.connectorStyle === 'tab-hook' ? 18 : 15) : 18;
+  const stepX = isSlideMixed ? 24 : isTabs ? (layout.connectorStyle === 'tab-hook' ? 18 : 15) : 18;
   const stepY = isTabs ? 40 : 27;
-  const gridW = (keyCols - 1) * stepX + 14;
+  const gridW = (keyCols - 1) * stepX + (isSlideMixed ? 20 : 14);
   const gridH = (keyRows - 1) * stepY + (isTabs ? 36 : 23);
 
   return (
@@ -212,12 +224,16 @@ export function PlatesPreview({
           {segments.map((seg) => {
             const wPct = Math.min(100, (plan.sectionWidthMm / Math.max(1, layout.plateWidthMm)) * 100);
             const hPct = Math.min(100, (plan.sectionHeightMm / Math.max(1, layout.plateHeightMm)) * 100);
-            const hPositions = getPocketPositionsAlongSeam(plan.sectionWidthMm).map(
-              (pos) => (pos / Math.max(1, plan.sectionWidthMm)) * 100
-            );
-            const vPositions = getPocketPositionsAlongSeam(plan.sectionHeightMm).map(
-              (pos) => (pos / Math.max(1, plan.sectionHeightMm)) * 100
-            );
+            const hPositions = (
+              isSlideMixed && slideOrientation === 'horizontal'
+                ? getSlidePositionsAlongSeam(plan.sectionWidthMm, seg.hasLeft, seg.hasRight)
+                : getPocketPositionsAlongSeam(plan.sectionWidthMm)
+            ).map((pos) => (pos / Math.max(1, plan.sectionWidthMm)) * 100);
+            const vPositions = (
+              isSlideMixed && slideOrientation === 'vertical'
+                ? getSlidePositionsAlongSeam(plan.sectionHeightMm, seg.hasBot, seg.hasTop)
+                : getPocketPositionsAlongSeam(plan.sectionHeightMm)
+            ).map((pos) => (pos / Math.max(1, plan.sectionHeightMm)) * 100);
 
             // Mirror seam side indicators when viewing from the print bed
             const leftSeam = showMirrored ? seg.hasRight : seg.hasLeft;
@@ -292,9 +308,17 @@ export function PlatesPreview({
                   {Array.from({ length: keyCount }, (_, i) => {
                     const col = i % keyCols;
                     const row = Math.floor(i / keyCols);
-                    const cx = (layout.plateWidthMm - gridW) / 2 + 7 + col * stepX;
+                    const cx = (layout.plateWidthMm - gridW) / 2 + (isSlideMixed ? 10 : 7) + col * stepX;
                     const cy = (layout.plateHeightMm - gridH) / 2 + (isTabs ? 18 : 11.5) + row * stepY;
-                    if (layout.connectorStyle === 'tab-hook') {
+                    if (isSlideMixed && slideCounts && i < slideCounts.slideCount) {
+                      return (
+                        <g key={i}>
+                          <rect x={cx - 8.4} y={cy - 11} width={16.8} height={22} fill="#bfdbfe" stroke="#2563eb" strokeWidth="0.6" />
+                          <rect x={cx - 5.4} y={cy - 11} width={10.8} height={22} fill="#dbeafe" stroke="#2563eb" strokeWidth="0.4" />
+                        </g>
+                      );
+                    }
+                    if (layout.connectorStyle === 'tab-hook' || isSlideMixed) {
                       return (
                         <g key={i}>
                           <polygon
@@ -331,12 +355,16 @@ export function PlatesPreview({
                 </svg>
               </div>
               <div className="plate-caption tabular">
-                Plate {totalPlates} · {isTabs ? 'Connector_Tabs' : 'Connector_Keys'} · {keyCount}{' '}
-                {layout.connectorStyle === 'tab-hook'
-                  ? 'tabs + wedges'
-                  : layout.connectorStyle === 'tab-dovetail'
-                    ? 'tabs'
-                    : 'keys'}
+                Plate {totalPlates} · {isTabs ? 'Connector_Tabs' : 'Connector_Keys'} ·{' '}
+                {isSlideMixed && slideCounts
+                  ? `${slideCounts.slideCount} rails + ${slideCounts.tabHookCount} tabs`
+                  : `${keyCount} ${
+                      layout.connectorStyle === 'tab-hook'
+                        ? 'tabs + wedges'
+                        : layout.connectorStyle === 'tab-dovetail'
+                          ? 'tabs'
+                          : 'keys'
+                    }`}
               </div>
             </div>
           )}
