@@ -6,17 +6,18 @@ import {
   type PreparedFastZipEntry,
 } from './fastZip';
 import bambuProjectTemplate from './bambuProjectTemplate.json';
-import type {
-  ConnectorStyle,
-  ExportObjectGroup,
-  FilamentColorId,
-  FilamentConfig,
-  LayoutConfig,
-  MeshData,
-  MultiMaterialPart,
-  PanelConfig,
-  PrintMetadata,
-  ProcessedPanel,
+import {
+  DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM,
+  type ConnectorStyle,
+  type ExportObjectGroup,
+  type FilamentColorId,
+  type FilamentConfig,
+  type LayoutConfig,
+  type MeshData,
+  type MultiMaterialPart,
+  type PanelConfig,
+  type PrintMetadata,
+  type ProcessedPanel,
 } from '../types';
 import { getLayerHeightSchedule, getTotalDetailLayers, paletteUsesGray } from './calibration';
 import { computeWallBounds } from './imageProcessor';
@@ -53,6 +54,7 @@ import {
 
 export {
   CONNECTOR_MIN_BLACK_FLOOR_MM,
+  DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM,
   DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
   DEFAULT_CONNECTOR_PROUD_MM,
   DEFAULT_CONNECTOR_STYLE,
@@ -78,7 +80,6 @@ const FILAMENT_COLORS = {
 
 const DEFAULT_CONNECTOR_DRAW_MM = 0.15;
 const DEFAULT_CONNECTOR_RIB_HEIGHT_MM = 2.8;
-export const DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM = 0;
 export const SEAM_REAR_RELIEF_MM = 0.1;
 export const TAB_SLOT_LEAD_IN_MM = 0.3;
 const CONNECTOR_POCKET_LEN_MM = 12.0;

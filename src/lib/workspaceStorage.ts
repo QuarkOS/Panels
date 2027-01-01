@@ -1,5 +1,10 @@
-import type { FilamentConfig, LayoutConfig, PanelConfig, ToneConfig } from '../types';
-import { DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM } from './mesh3mf';
+import {
+  DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM,
+  type FilamentConfig,
+  type LayoutConfig,
+  type PanelConfig,
+  type ToneConfig,
+} from '../types';
 
 const WORKSPACE_DB_NAME = 'panelforge_workspace_v1';
 const WORKSPACE_DB_VERSION = 1;
