@@ -41,7 +41,6 @@ import {
   computeContentAwareSeamCuts,
   computePanelSections,
   computeSegmentDimensions,
-  countKeysForSectionPlan,
   downloadBlob,
   estimateConnectorFilamentImpact,
   getConnectorPocketDepthLayers,
@@ -61,7 +60,6 @@ export {
   computeContentAwareSeamCuts,
   computePanelSections,
   computeSegmentDimensions,
-  countKeysForSectionPlan,
   downloadBlob,
   estimateConnectorFilamentImpact,
   getConnectorPocketDepthLayers,
@@ -1022,7 +1020,11 @@ function buildSlabEdgeFeatures<K extends 'pocket' | 'slot'>(
   opts: SeamFeatureEdgeOptions,
   hasSeamOnSide: (side: SlabSide) => boolean,
   connectorKind: K,
-  getConnectorMargins: (probe: SlabEdgeFeature<K>) => { halfKeep: number; cornerMargin: number }
+  getConnectorMargins: (probe: SlabEdgeFeature<K>) => {
+    halfKeep: number;
+    cornerMargin: number;
+    skip?: boolean;
+  }
 ): SlabEdgeFeature<K>[] {
   const seamLen = side === 'bot' || side === 'top' ? widthMm : heightMm;
   const spanPerp = side === 'bot' || side === 'top' ? heightMm : widthMm;
@@ -1038,7 +1040,7 @@ function buildSlabEdgeFeatures<K extends 'pocket' | 'slot'>(
     const isMale = side === 'bot' || side === 'right';
     const adjStart = side === 'bot' || side === 'top' ? opts.hasLeft : opts.hasBot;
     const adjEnd = side === 'bot' || side === 'top' ? opts.hasRight : opts.hasTop;
-    const { halfKeep, cornerMargin } = getConnectorMargins({
+    const { halfKeep, cornerMargin, skip } = getConnectorMargins({
       kind: connectorKind,
       pos: seamLen * 0.5,
       spanPerp,
@@ -1047,7 +1049,7 @@ function buildSlabEdgeFeatures<K extends 'pocket' | 'slot'>(
     });
     const minPos = adjStart ? cornerMargin : halfKeep + 0.5;
     const maxPos = adjEnd ? seamLen - cornerMargin : seamLen - halfKeep - 0.5;
-    const connectorPos = getPocketPositionsAlongSeam(seamLen);
+    const connectorPos = skip ? [] : getPocketPositionsAlongSeam(seamLen);
     const placedConnectors: number[] = [];
     for (const rawPos of connectorPos) {
       if (maxPos < minPos) break;
@@ -1374,20 +1376,30 @@ class MeshAccumulator {
         : CONNECTOR_POCKET_LEN_MM;
 
     const pocketDimsFor = (feat: EdgeFeature) => {
-      const pocketLen =
+      const maxPenetrationU = feat.hasOppSeam
+        ? Math.max(0, feat.spanPerp * 0.5 - 1.0)
+        : Math.max(0, feat.spanPerp - 1.5);
+      const maxPocketLen = Math.max(0, maxPenetrationU - drawHalf);
+      const desiredPocketLen =
         feat.spanPerp < 42
           ? Math.min(basePocketLen, Math.max(4.0, feat.spanPerp * 0.36))
           : basePocketLen;
+      const pocketLen = Math.min(desiredPocketLen, maxPocketLen);
+      const canFit = maxPenetrationU >= 2.5 && pocketLen >= 2.0;
       const scale = feat.seamLen < 28 ? feat.seamLen / 28 : 1;
       const lobeHalfW =
         CONNECTOR_THROAT_HALF_W_MM +
         CONNECTOR_DOVETAIL_SLOPE * Math.max(1.0, pocketLen - CONNECTOR_NECK_U_MM);
       const bossHalfW = lobeHalfW * scale + 2.3;
+      const maxBossU = feat.hasOppSeam
+        ? Math.max(0, feat.spanPerp * 0.48)
+        : Math.max(0, feat.spanPerp - 0.8);
       const bossDepthU = Math.min(
+        maxBossU,
         feat.spanPerp * (feat.hasOppSeam ? 0.42 : 0.75),
         pocketLen + drawHalf + 3.0
       );
-      return { pocketLen, scale, lobeHalfW, bossHalfW, bossDepthU };
+      return { pocketLen, scale, lobeHalfW, bossHalfW, bossDepthU, canFit };
     };
 
     const ucProfile = resolvePocketUndercutProfile(pocketDepthMm);
@@ -1445,7 +1457,7 @@ class MeshAccumulator {
           (hasBoss
             ? probeDims.bossDepthU + probeDims.bossHalfW
             : probeDims.pocketLen + probeDims.lobeHalfW + drawHalf) + 1.2;
-        return { halfKeep, cornerMargin };
+        return { halfKeep, cornerMargin, skip: !probeDims.canFit };
       })
     );
     const pocketRefs: Array<{ side: SlabSide; dir: number; feat: EdgeFeature }> = [];
@@ -1710,6 +1722,12 @@ class MeshAccumulator {
 
     const slotDimsFor = (feat: EdgeFeature) => {
       const baseLen = tabStyle === 'tab-hook' ? TAB_HOOK_SLOT_LEN_MM : TAB_DOVETAIL_LATCH_BAY_LEN_MM;
+      const maxSlotU = feat.hasOppSeam
+        ? Math.max(0, feat.spanPerp * 0.5 - 1.0)
+        : Math.max(0, feat.spanPerp - 1.5);
+      const maxBossU = feat.hasOppSeam
+        ? Math.max(0, feat.spanPerp * 0.48)
+        : Math.max(0, feat.spanPerp - 0.8);
       const limitLen = feat.hasOppSeam
         ? feat.spanPerp < 46
           ? feat.spanPerp * 0.38
@@ -1718,7 +1736,13 @@ class MeshAccumulator {
           ? feat.spanPerp * 0.65
           : baseLen;
       const perpCap = hasPerpSeamPair && minSpan < 70 ? Math.max(6.0, minSpan * 0.25) : baseLen;
-      const lenScale = Math.min(1, Math.max(0.25, Math.min(limitLen, perpCap) / baseLen));
+      const maxScaleFromWall = maxSlotU / baseLen;
+      const lenScale = Math.min(
+        1,
+        maxScaleFromWall,
+        Math.max(0.25, Math.min(limitLen, perpCap) / baseLen)
+      );
+      const canFit = maxSlotU >= 2.5 && lenScale >= 0.2;
       const wScale = feat.seamLen < 28 ? feat.seamLen / 28 : 1;
       if (tabStyle === 'tab-hook') {
         const wThroat = (TAB_HOOK_SHAFT_HALF_W_MM + clr) * wScale;
@@ -1727,6 +1751,7 @@ class MeshAccumulator {
         const uEnd = TAB_HOOK_SLOT_LEN_MM * lenScale;
         const bossHalfW = wRecess + 2.0;
         const bossDepthU = Math.min(
+          maxBossU,
           feat.spanPerp * (feat.hasOppSeam ? 0.44 : 0.72),
           uEnd + 2.0
         );
@@ -1741,6 +1766,7 @@ class MeshAccumulator {
           uBay: uEnd,
           bossHalfW,
           bossDepthU,
+          canFit,
         };
       }
       const wThroat = (TAB_DOVETAIL_THROAT_HALF_W_MM + clr) * wScale;
@@ -1751,6 +1777,7 @@ class MeshAccumulator {
       const uBay = TAB_DOVETAIL_LATCH_BAY_LEN_MM * lenScale;
       const bossHalfW = wHead + 1.8;
       const bossDepthU = Math.min(
+        maxBossU,
         feat.spanPerp * (feat.hasOppSeam ? 0.44 : 0.72),
         uBay + 2.0
       );
@@ -1765,6 +1792,7 @@ class MeshAccumulator {
         uBay,
         bossHalfW,
         bossDepthU,
+        canFit,
       };
     };
 
@@ -1776,7 +1804,7 @@ class MeshAccumulator {
           (hasBoss
             ? probeDims.bossDepthU + probeDims.bossHalfW
             : probeDims.uBay + probeDims.wRecess) + 1.2;
-        return { halfKeep, cornerMargin };
+        return { halfKeep, cornerMargin, skip: !probeDims.canFit };
       })
     );
     const slotRefs: Array<{ side: SlabSide; dir: number; feat: EdgeFeature }> = [];
@@ -3575,8 +3603,12 @@ function writeUintAscii(buf: Uint8Array, pos: number, val: number): number {
 }
 
 function writeFixed4Ascii(buf: Uint8Array, pos: number, val: number): number {
+  if (!Number.isFinite(val)) {
+    buf[pos] = 48;
+    return pos + 1;
+  }
   let scaled = Math.round(val * 10000);
-  if (scaled === 0) {
+  if (!Number.isFinite(scaled) || scaled === 0) {
     buf[pos] = 48;
     return pos + 1;
   }

@@ -7,7 +7,6 @@ import {
   buildPanelMultiMaterialParts,
   computeContentAwareSeamCuts,
   computePanelSections,
-  countKeysForSectionPlan,
   exportPerPanelMultiPlateZip,
   generateAllPanelsZip,
   isConnectorEnabled,
@@ -49,6 +48,9 @@ function processPanelForWorker(
   panelIndex: number
 ): ProcessedPanel {
   const panel = req.panels[panelIndex] ?? req.panels[0];
+  if (!panel) {
+    throw new Error('Cannot export: project has no panels.');
+  }
   if (req.source.kind === 'bitmap') {
     return processPanel(
       req.source.bitmap,
@@ -136,6 +138,7 @@ function buildPanelProjectInWorker(
 
   const segments: ExportObjectGroup[] = [];
   let sectionCursor = 0;
+  let totalCarvedPockets = 0;
 
   for (let sr = 0; sr < plan.segRows; sr++) {
     for (let sc = 0; sc < plan.segCols; sc++) {
@@ -171,6 +174,7 @@ function buildPanelProjectInWorker(
         seamDarkEdgeWidthMm: req.layout.seamDarkEdgeWidthMm ?? 0.45,
         seamDarkEdgeThreshold: req.layout.seamDarkEdgeThreshold ?? 0.35,
       });
+      totalCarvedPockets += built.pocketCount;
       const label =
         plan.segCols > 1
           ? `panel_${String(panelIndex + 1).padStart(2, '0')}_r${sr + 1}c${sc + 1}`
@@ -189,7 +193,7 @@ function buildPanelProjectInWorker(
 
   const keyCount =
     req.filament.orientation === 'face-down' && isConnectorEnabled(req.layout.connectorStyle)
-      ? countKeysForSectionPlan(plan, processed.widthMm, processed.heightMm)
+      ? Math.floor(totalCarvedPockets / 2)
       : 0;
 
   return {
@@ -264,6 +268,10 @@ export async function runExportJob(
         filename,
         message: `Exported ${filename} (${plateCount} plate${plateCount === 1 ? '' : 's'})`,
       };
+    }
+
+    if (!Array.isArray(req.panels) || req.panels.length === 0) {
+      throw new Error('Cannot export: project has no panels.');
     }
 
     if (req.kind === 'selected-svg') {

@@ -94,15 +94,20 @@ type ScheduleConfig = Pick<
  * - optional `variableLayerHeights` (finer early bleed layers 2..4 + thicker opaque backing layers)
  */
 export function getLayerHeightSchedule(config: ScheduleConfig): LayerHeightSchedule {
+  const safeFinite = (v: number | undefined, fallback: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? v : fallback;
   const totalDetail = getTotalDetailLayers(config);
-  const backingLayers = Math.max(2, config.baseLayers ?? 6);
+  const backingLayers = Math.max(2, Math.round(safeFinite(config.baseLayers, 6)));
   const orientation = config.orientation ?? 'face-down';
-  const detailLayerHeightMm = Math.max(0.04, config.layerHeightMm);
-  const initialLayerHeightMm = Math.max(0.04, config.initialLayerHeightMm ?? detailLayerHeightMm);
+  const detailLayerHeightMm = Math.max(0.04, safeFinite(config.layerHeightMm, 0.08));
+  const initialLayerHeightMm = Math.max(
+    0.04,
+    safeFinite(config.initialLayerHeightMm, detailLayerHeightMm)
+  );
   const variable = Boolean(config.variableLayerHeights);
-  const earlyLayerHeightMm = Math.max(0.04, config.earlyLayerHeightMm ?? 0.06);
+  const earlyLayerHeightMm = Math.max(0.04, safeFinite(config.earlyLayerHeightMm, 0.06));
   const backingLayerHeightMm = variable
-    ? Math.max(0.08, config.backingLayerHeightMm ?? 0.2)
+    ? Math.max(0.08, safeFinite(config.backingLayerHeightMm, 0.2))
     : detailLayerHeightMm;
 
   const detailThicknesses: number[] = [];
@@ -808,6 +813,66 @@ export function buildPaletteJson(profile: CalibrationProfile): string {
   );
 }
 
+const VALID_PALETTE_RAMP_KEYS: ReadonlySet<string> = new Set<RampPairKey>([
+  'white-on-black',
+  'white-on-gray',
+  'gray-on-black',
+  'black-on-white',
+  'black-on-gray',
+  'gray-on-white',
+]);
+
+function isPlainPaletteObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parsePaletteNumber(
+  value: unknown,
+  fallback: number,
+  label: string,
+  opts: { positive?: boolean; min?: number; max?: number } = {}
+): number {
+  if (value === undefined || value === null) return fallback;
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) {
+    throw new Error(`Invalid palette ${label}: must be a finite number.`);
+  }
+  if (opts.positive && num <= 0) {
+    throw new Error(`Invalid palette ${label}: must be greater than zero.`);
+  }
+  if (opts.min !== undefined && num < opts.min) {
+    throw new Error(`Invalid palette ${label}: must be at least ${opts.min}.`);
+  }
+  if (opts.max !== undefined && num > opts.max) {
+    throw new Error(`Invalid palette ${label}: must be at most ${opts.max}.`);
+  }
+  return num;
+}
+
+function parseOptionalPaletteNumber(
+  value: unknown,
+  label: string,
+  opts: { positive?: boolean; min?: number; max?: number } = {}
+): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  return parsePaletteNumber(value, 0, label, opts);
+}
+
+function parsePaletteStepArray(value: unknown, label: string): number[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`Invalid palette ${label}: must be an array of numbers.`);
+  }
+  if (value.length > 256) {
+    throw new Error(`Invalid palette ${label}: exceeds maximum length.`);
+  }
+  return value.map((item) => {
+    if (typeof item !== 'number' || !Number.isFinite(item)) {
+      throw new Error(`Invalid palette ${label}: entries must be finite numbers.`);
+    }
+    return item;
+  });
+}
+
 /** Parse and validate an imported `.json` palette file string. */
 export function parsePaletteJson(jsonText: string): CalibrationProfile {
   let parsed: unknown;
@@ -816,42 +881,117 @@ export function parsePaletteJson(jsonText: string): CalibrationProfile {
   } catch {
     throw new Error('Invalid palette JSON file.');
   }
-  if (!parsed || typeof parsed !== 'object') {
+  if (!isPlainPaletteObject(parsed)) {
     throw new Error('Invalid palette format.');
   }
-  const obj = parsed as { kind?: string; profile?: unknown };
-  const candidate = (obj.kind === 'panelforge-palette' && obj.profile ? obj.profile : parsed) as Partial<CalibrationProfile>;
+  const obj = parsed as { kind?: unknown; profile?: unknown };
+  const rawCandidate =
+    obj.kind === 'panelforge-palette' && obj.profile !== undefined ? obj.profile : parsed;
+  if (!isPlainPaletteObject(rawCandidate)) {
+    throw new Error('Invalid palette profile object.');
+  }
+  const candidate = rawCandidate as Partial<CalibrationProfile>;
 
-  if (!candidate || typeof candidate.name !== 'string' || !candidate.name.trim()) {
+  if (typeof candidate.name !== 'string' || !candidate.name.trim()) {
     throw new Error('Palette JSON is missing a valid name.');
   }
-  const hasSteps = Array.isArray(candidate.measuredSteps) && candidate.measuredSteps.length >= 2;
+
+  let measuredSteps: number[] = [];
+  if (candidate.measuredSteps !== undefined) {
+    measuredSteps = parsePaletteStepArray(candidate.measuredSteps, 'measuredSteps');
+  }
+  const measuredGraySteps =
+    candidate.measuredGraySteps !== undefined
+      ? parsePaletteStepArray(candidate.measuredGraySteps, 'measuredGraySteps')
+      : undefined;
+  const measuredGrayOnBlackSteps =
+    candidate.measuredGrayOnBlackSteps !== undefined
+      ? parsePaletteStepArray(candidate.measuredGrayOnBlackSteps, 'measuredGrayOnBlackSteps')
+      : undefined;
+
+  let calibratedRamps: Partial<Record<RampPairKey, number[]>> | undefined;
+  if (candidate.calibratedRamps !== undefined) {
+    if (!isPlainPaletteObject(candidate.calibratedRamps)) {
+      throw new Error('Invalid palette calibratedRamps: must be an object.');
+    }
+    calibratedRamps = {};
+    for (const [key, curve] of Object.entries(candidate.calibratedRamps)) {
+      if (!VALID_PALETTE_RAMP_KEYS.has(key)) {
+        throw new Error(`Invalid palette calibratedRamps key: ${key}.`);
+      }
+      if (curve !== undefined) {
+        calibratedRamps[key as RampPairKey] = parsePaletteStepArray(curve, `calibratedRamps.${key}`);
+      }
+    }
+  }
+
+  let activeRamps: RampPairKey[] | undefined;
+  if (candidate.activeRamps !== undefined) {
+    if (!Array.isArray(candidate.activeRamps)) {
+      throw new Error('Invalid palette activeRamps: must be an array.');
+    }
+    activeRamps = candidate.activeRamps.map((key) => {
+      if (typeof key !== 'string' || !VALID_PALETTE_RAMP_KEYS.has(key)) {
+        throw new Error(`Invalid palette activeRamps key: ${String(key)}.`);
+      }
+      return key as RampPairKey;
+    });
+  }
+
+  const hasSteps = measuredSteps.length >= 2;
   const hasRamps =
-    candidate.calibratedRamps &&
-    typeof candidate.calibratedRamps === 'object' &&
-    Object.keys(candidate.calibratedRamps).length > 0;
+    calibratedRamps !== undefined &&
+    Object.values(calibratedRamps).some((arr) => Array.isArray(arr) && arr.length >= 2);
   if (!hasSteps && !hasRamps) {
     throw new Error('Palette JSON is missing calibrated step arrays.');
   }
 
+  const layerHeightMm = parsePaletteNumber(candidate.layerHeightMm, 0.08, 'layerHeightMm', {
+    positive: true,
+    max: 2,
+  });
+  const initialLayerHeightMm = parseOptionalPaletteNumber(
+    candidate.initialLayerHeightMm,
+    'initialLayerHeightMm',
+    { positive: true, max: 2 }
+  );
+  const earlyLayerHeightMm = parseOptionalPaletteNumber(
+    candidate.earlyLayerHeightMm,
+    'earlyLayerHeightMm',
+    { positive: true, max: 2 }
+  );
+  const backingLayerHeightMm = parseOptionalPaletteNumber(
+    candidate.backingLayerHeightMm,
+    'backingLayerHeightMm',
+    { positive: true, max: 2 }
+  );
+  const whiteLayers = Math.round(
+    parsePaletteNumber(candidate.whiteLayers, 10, 'whiteLayers', { min: 0, max: 200 })
+  );
+  const whiteTDMm = parsePaletteNumber(candidate.whiteTDMm, 4.5, 'whiteTDMm', {
+    positive: true,
+    max: 100,
+  });
+  const updatedAt = parsePaletteNumber(candidate.updatedAt, Date.now(), 'updatedAt', { min: 0 });
+
   return {
     name: candidate.name.trim(),
-    layerHeightMm: Number(candidate.layerHeightMm) || 0.08,
-    initialLayerHeightMm: candidate.initialLayerHeightMm ? Number(candidate.initialLayerHeightMm) : undefined,
+    layerHeightMm,
+    initialLayerHeightMm,
     variableLayerHeights:
-      typeof candidate.variableLayerHeights === 'boolean' ? candidate.variableLayerHeights : undefined,
-    earlyLayerHeightMm: candidate.earlyLayerHeightMm ? Number(candidate.earlyLayerHeightMm) : undefined,
-    backingLayerHeightMm: candidate.backingLayerHeightMm ? Number(candidate.backingLayerHeightMm) : undefined,
-    whiteLayers: Number(candidate.whiteLayers) || 10,
-    whiteTDMm: Number(candidate.whiteTDMm) || 4.5,
-    measuredSteps: Array.isArray(candidate.measuredSteps) ? candidate.measuredSteps : [],
-    measuredGraySteps: Array.isArray(candidate.measuredGraySteps) ? candidate.measuredGraySteps : undefined,
-    measuredGrayOnBlackSteps: Array.isArray(candidate.measuredGrayOnBlackSteps)
-      ? candidate.measuredGrayOnBlackSteps
-      : undefined,
-    calibratedRamps: candidate.calibratedRamps,
-    activeRamps: Array.isArray(candidate.activeRamps) ? candidate.activeRamps : undefined,
+      typeof candidate.variableLayerHeights === 'boolean'
+        ? candidate.variableLayerHeights
+        : undefined,
+    earlyLayerHeightMm,
+    backingLayerHeightMm,
+    whiteLayers,
+    whiteTDMm,
+    measuredSteps,
+    measuredGraySteps,
+    measuredGrayOnBlackSteps,
+    calibratedRamps,
+    activeRamps,
     calibrationMode: candidate.calibrationMode === 'td' ? 'td' : 'measured',
-    updatedAt: Number(candidate.updatedAt) || Date.now(),
+    updatedAt,
   };
 }

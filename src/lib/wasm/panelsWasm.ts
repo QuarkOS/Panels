@@ -141,6 +141,8 @@ function tryInitSyncInNode(): PanelsWasmExports | null {
   }
 }
 
+const WASM_FETCH_TIMEOUT_MS = 5000;
+
 /**
  * Asynchronously initialize the freestanding Blood WASM module.
  * Safe to call multiple times; resolves to true when ready, false on fallback.
@@ -154,12 +156,16 @@ export function initPanelsWasm(): Promise<boolean> {
   if (sync) return Promise.resolve(true);
 
   initPromise = (async () => {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timeoutId = controller
+      ? setTimeout(() => controller.abort(), WASM_FETCH_TIMEOUT_MS)
+      : null;
     try {
       if (typeof fetch !== 'function') {
         loadFailed = true;
         return false;
       }
-      const resp = await fetch(wasmUrl);
+      const resp = await fetch(wasmUrl, controller ? { signal: controller.signal } : undefined);
       if (!resp.ok) {
         loadFailed = true;
         return false;
@@ -181,6 +187,8 @@ export function initPanelsWasm(): Promise<boolean> {
     } catch {
       loadFailed = true;
       return false;
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
     }
   })();
 

@@ -176,12 +176,16 @@ export function computeDefaultCropBoxes(
   layout: LayoutConfig
 ): CropBox[] {
   const { w: srcW, h: srcH } = getSourceDimensions(source);
+  if (panels.length === 0) return [];
+  if (!Number.isFinite(srcW) || !Number.isFinite(srcH) || srcW <= 0 || srcH <= 0) {
+    return panels.map(() => ({ x: 0, y: 0, w: 1, h: 1 }));
+  }
   const bounds = computeWallBounds(panels, layout);
-  const wallW = bounds.totalWidthMm;
-  const wallH = bounds.totalHeightMm;
+  const wallW = Math.max(1, Number.isFinite(bounds.totalWidthMm) ? bounds.totalWidthMm : 1);
+  const wallH = Math.max(1, Number.isFinite(bounds.totalHeightMm) ? bounds.totalHeightMm : 1);
   const imgAspect = srcW / Math.max(1, srcH);
   const wallAspect = wallW / Math.max(1, wallH);
-  const userScale = Math.max(0.2, layout.imageScale);
+  const userScale = Math.max(0.2, Number.isFinite(layout.imageScale) ? layout.imageScale : 1);
 
   let fitW: number;
   let fitH: number;
@@ -233,7 +237,7 @@ function applyTone(rawLum: number, tone: ToneConfig): number {
   v += (tone.brightness / 100) * 0.45;
 
   // Contrast around 0.5
-  const cFactor = Math.pow((tone.contrast + 100) / 100, 1.4);
+  const cFactor = Math.pow(Math.max(0, (tone.contrast + 100) / 100), 1.4);
   v = (v - 0.5) * cFactor + 0.5;
 
   v = Math.max(0, Math.min(1, v));
@@ -593,12 +597,28 @@ export function computePanelGridSize(
   options: { forExport?: boolean; maxPreviewDim?: number } = {}
 ): PanelGridGeometry {
   const bounds = computeWallBounds(allPanels, layout);
-  const rect = bounds.panelRects.find((r) => r.id === panel.id) ?? bounds.panelRects[0];
-  const widthMm = rect.width;
-  const heightMm = rect.height;
+  const fallbackWidth =
+    Number.isFinite(layout.panelWidthMm) && layout.panelWidthMm > 0 ? layout.panelWidthMm : 1;
+  const rawFallbackHeight = panel.heightMmOverride ?? layout.panelHeightMm;
+  const fallbackHeight =
+    Number.isFinite(rawFallbackHeight) && rawFallbackHeight > 0 ? rawFallbackHeight : 1;
+  const rect =
+    bounds.panelRects.find((r) => r.id === panel.id) ??
+    bounds.panelRects[0] ?? {
+      id: panel.id,
+      x: 0,
+      y: Number.isFinite(panel.yOffsetMm) ? panel.yOffsetMm : 0,
+      width: fallbackWidth,
+      height: fallbackHeight,
+    };
+  const widthMm = Number.isFinite(rect.width) && rect.width > 0 ? rect.width : fallbackWidth;
+  const heightMm = Number.isFinite(rect.height) && rect.height > 0 ? rect.height : fallbackHeight;
+  const safeResMm = Number.isFinite(filament.resolutionMm)
+    ? Math.max(0.2, filament.resolutionMm)
+    : 0.4;
 
-  const exactCols = Math.max(2, Math.round(widthMm / Math.max(0.2, filament.resolutionMm)) + 1);
-  const exactRows = Math.max(2, Math.round(heightMm / Math.max(0.2, filament.resolutionMm)) + 1);
+  const exactCols = Math.max(2, Math.round(widthMm / safeResMm) + 1);
+  const exactRows = Math.max(2, Math.round(heightMm / safeResMm) + 1);
 
   let cols = exactCols;
   let rows = exactRows;
@@ -765,6 +785,12 @@ function samplePanelSourceRgba(
       ctx.drawImage(source, sxClamped, syClamped, swClamped, shClamped, dx, dy, dw, dh);
     }
   };
+
+  if (!Number.isFinite(srcW) || !Number.isFinite(srcH) || srcW <= 0 || srcH <= 0) {
+    ctx.filter = 'none';
+    const sourceData = ctx.getImageData(0, 0, cols, rows);
+    return { sourceData, cols, rows, exactCols, exactRows, widthMm, heightMm };
+  }
 
   if (layout.mappingMode === 'boxes' && panel.cropBox) {
     const box = panel.cropBox;

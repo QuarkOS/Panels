@@ -404,6 +404,12 @@ function searchAxisSeamCuts(params: {
   const { axis, segCount, totalCells, spanMm, maxPlateSpanMm, windowMm, enabled, evalLine, seamsOut } =
     params;
   const cuts: number[] = [0];
+  if (totalCells <= 0 || !Number.isFinite(spanMm) || spanMm <= 0) {
+    for (let i = 1; i <= segCount; i++) {
+      cuts.push(0);
+    }
+    return cuts;
+  }
   const cellMm = spanMm / totalCells;
   const minSegCells = Math.max(1, Math.ceil(Math.min(40, (spanMm / segCount) * 0.6) / cellMm));
   const maxSegCells = Number.isFinite(maxPlateSpanMm)
@@ -412,7 +418,7 @@ function searchAxisSeamCuts(params: {
   const winCells = Math.round(windowMm / cellMm);
 
   for (let i = 1; i < segCount; i++) {
-    const nom = Math.floor((i * totalCells) / segCount);
+    const nom = Math.max(0, Math.min(totalCells, Math.floor((i * totalCells) / segCount)));
     const prev = cuts[cuts.length - 1];
     const minCut = Math.max(
       prev + minSegCells,
@@ -431,7 +437,7 @@ function searchAxisSeamCuts(params: {
     let chosenMetrics = nomMetrics;
     let chosenScore = nomScore;
 
-    if (enabled && winCells > 0 && maxCut >= minCut) {
+    if (enabled && winCells > 0 && maxCut >= minCut && totalCells >= segCount) {
       chosenScore = Infinity;
       for (let cand = minCut; cand <= maxCut; cand++) {
         const m = evalLine(cand);
@@ -484,16 +490,28 @@ export function computeContentAwareSeamCuts(
     plateHeightMm?: number;
   }
 ): ContentAwareSeamPlan {
-  const segCols = Math.max(1, plan.segCols);
-  const segRows = Math.max(1, plan.segRows);
-  const totalCellsX = Math.max(1, processed.cols - 1);
-  const totalCellsY = Math.max(1, processed.rows - 1);
+  const segCols = Math.max(1, Math.floor(plan.segCols) || 1);
+  const segRows = Math.max(1, Math.floor(plan.segRows) || 1);
+  const cols = processed.cols;
+  const rows = processed.rows;
+  if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols <= 0 || rows <= 0) {
+    return {
+      rowCuts: Array.from({ length: segRows + 1 }, () => 0),
+      colCuts: Array.from({ length: segCols + 1 }, () => 0),
+      seams: [],
+      avgNominalLuminance: 0,
+      avgChosenLuminance: 0,
+      avgDarknessImprovementPct: 0,
+    };
+  }
+  const totalCellsX = Math.max(1, cols - 1);
+  const totalCellsY = Math.max(1, rows - 1);
   const enabled = options?.enabled ?? true;
   const windowMm = Math.max(0, options?.searchWindowMm ?? DEFAULT_SEAM_SEARCH_WINDOW_MM);
   const isFaceDown = (options?.orientation ?? 'face-down') === 'face-down';
 
   const field =
-    processed.floatLayerGrid && processed.floatLayerGrid.length === processed.cols * processed.rows
+    processed.floatLayerGrid && processed.floatLayerGrid.length === cols * rows
       ? processed.floatLayerGrid
       : Float32Array.from(processed.layerGrid);
 
@@ -505,16 +523,16 @@ export function computeContentAwareSeamCuts(
     maxStep = Math.max(1, maxStep);
   }
   const invMaxStep = 1 / maxStep;
-  const cols = processed.cols;
-  const rows = processed.rows;
   const maxC = cols - 1;
   const maxR = rows - 1;
 
   const lumAt = (r: number, c: number): number => {
     const cr = r < 0 ? 0 : r > maxR ? maxR : r;
     const cc = c < 0 ? 0 : c > maxC ? maxC : c;
-    const v = field[cr * cols + cc] * invMaxStep;
-    return v < 0 ? 0 : v > 1 ? 1 : v;
+    const idx = cr * cols + cc;
+    if (idx < 0 || idx >= field.length) return 0;
+    const v = field[idx] * invMaxStep;
+    return !Number.isFinite(v) || v < 0 ? 0 : v > 1 ? 1 : v;
   };
 
   const evalRow = (r: number): SeamLineEval => {
