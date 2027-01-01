@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { CropBox, LayoutConfig, PanelConfig } from '../types';
 import { getPanelHeightMm } from '../lib/imageProcessor';
+import { moveCropBox, resizeCropBoxAspectLocked } from '../lib/canvasKeyboard';
 import { computePanelSections, getPocketPositionsAlongSeam, isConnectorEnabled } from '../lib/mesh3mf';
 
 interface CropCanvasProps {
@@ -31,6 +32,7 @@ export function CropCanvas({
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const imageWrapRef = useRef<HTMLDivElement>(null);
   const [srcDims, setSrcDims] = useState({ w: 1800, h: 780 });
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   const dragRef = useRef<{
     panelId: number;
@@ -95,13 +97,7 @@ export function CropCanvas({
     const dy = (e.clientY - d.startClientY) / Math.max(1, d.imgRect.height);
 
     if (d.mode === 'move') {
-      const nextX = Math.max(-d.startBox.w * 0.8, Math.min(1 - d.startBox.w * 0.2, d.startBox.x + dx));
-      const nextY = Math.max(-d.startBox.h * 0.8, Math.min(1 - d.startBox.h * 0.2, d.startBox.y + dy));
-      onUpdateCropBox(d.panelId, {
-        ...d.startBox,
-        x: nextX,
-        y: nextY,
-      });
+      onUpdateCropBox(d.panelId, moveCropBox(d.startBox, dx, dy));
     } else {
       // Corner resize strictly locking physical aspect ratio: (w * srcW) / (h * srcH) === panelAspect
       const s = d.startBox;
@@ -133,6 +129,55 @@ export function CropCanvas({
         // Ignore
       }
       dragRef.current = null;
+    }
+  };
+
+  const handleCropKeyDown = (
+    e: React.KeyboardEvent<HTMLDivElement>,
+    panel: PanelConfig,
+    panelIndex: number
+  ) => {
+    const box = panel.cropBox;
+    if (!box) return;
+
+    if (
+      e.key === 'ArrowLeft' ||
+      e.key === 'ArrowRight' ||
+      e.key === 'ArrowUp' ||
+      e.key === 'ArrowDown'
+    ) {
+      e.preventDefault();
+      const step = e.shiftKey ? 0.05 : 0.01;
+      const dx = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0;
+      const dy = e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0;
+      const next = moveCropBox(box, dx, dy);
+      onSelectPanel(panel.id);
+      onUpdateCropBox(panel.id, next);
+      setLiveAnnouncement(
+        `Panel ${panelIndex + 1} crop moved to X ${Math.round(next.x * 100)}%, Y ${Math.round(next.y * 100)}%`
+      );
+      return;
+    }
+
+    const isGrow = e.key === '+' || e.key === '=' || e.key === ']' || e.key === '}';
+    const isShrink = e.key === '-' || e.key === '_' || e.key === '[' || e.key === '{';
+    if (isGrow || isShrink) {
+      e.preventDefault();
+      const isLargeStep =
+        e.key === '_' ||
+        e.key === '}' ||
+        e.key === '{' ||
+        (e.shiftKey && e.code !== 'Equal');
+      const magnitude = isLargeStep ? 0.06 : 0.02;
+      const deltaH = isGrow ? magnitude : -magnitude;
+      const panelH = getPanelHeightMm(panel, layout);
+      const panelAspect = layout.panelWidthMm / Math.max(1, panelH);
+      const next = resizeCropBoxAspectLocked(box, deltaH, srcDims.w, srcDims.h, panelAspect);
+      onSelectPanel(panel.id);
+      onUpdateCropBox(panel.id, next);
+      setLiveAnnouncement(
+        `Panel ${panelIndex + 1} crop resized to ${Math.round(next.w * 100)}% by ${Math.round(next.h * 100)}%`
+      );
     }
   };
 
@@ -175,6 +220,10 @@ export function CropCanvas({
             return (
               <div
                 key={panel.id}
+                role="group"
+                aria-roledescription="crop box"
+                aria-label={`Panel ${i + 1} crop box, position ${Math.round(box.x * 100)}% by ${Math.round(box.y * 100)}%, size ${Math.round(box.w * 100)}% by ${Math.round(box.h * 100)}%`}
+                tabIndex={0}
                 className={`crop-box ${isSelected ? 'selected' : ''}`}
                 style={{
                   left: `${box.x * 100}%`,
@@ -182,11 +231,15 @@ export function CropCanvas({
                   width: `${box.w * 100}%`,
                   height: `${box.h * 100}%`,
                 }}
+                onFocus={() => {
+                  if (!isSelected) onSelectPanel(panel.id);
+                }}
+                onKeyDown={(e) => handleCropKeyDown(e, panel, i)}
                 onPointerDown={(e) => startDrag(e, panel, 'move')}
                 onPointerMove={onPointerMove}
                 onPointerUp={endDrag}
                 onPointerCancel={endDrag}
-                title={`Panel ${i + 1}: drag to reposition over character`}
+                title={`Panel ${i + 1}: drag or use arrow keys to move, + / - to resize (aspect ratio locked)`}
               >
                 {plan.segRows > 1 &&
                   Array.from({ length: plan.segRows - 1 }, (_, s) => (
@@ -257,7 +310,7 @@ export function CropCanvas({
 
       <div className="crop-action-bar">
         <span className="crop-hint">
-          Drag each box over a character. Drag corners to resize (aspect ratio locked).
+          Drag or use arrow keys to move boxes. Drag corners or press + / − to resize (aspect ratio locked).
         </span>
         <div className="crop-actions">
           <button type="button" className="btn" onClick={onMatchAllSizes}>
@@ -270,6 +323,9 @@ export function CropCanvas({
             Reset boxes
           </button>
         </div>
+      </div>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
       </div>
     </div>
   );

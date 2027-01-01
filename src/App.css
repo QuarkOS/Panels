@@ -464,6 +464,10 @@
   font-weight: 500;
 }
 
+label.field-label {
+  cursor: pointer;
+}
+
 .field-value {
   color: var(--text-light);
   font-weight: 600;
@@ -490,8 +494,57 @@
 
 .input:focus,
 .select:focus {
-  outline: none;
   border-color: var(--accent);
+}
+
+.input:focus-visible,
+.select:focus-visible,
+input[type='range']:focus-visible,
+input[type='checkbox']:focus-visible,
+.btn:focus-visible,
+.seg-btn:focus-visible,
+.preset-item:focus-visible,
+.cal-chip:focus-visible,
+.cal-var-toggle:focus-visible,
+.collapsible-header:focus-visible,
+.link-inline:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.input:focus-visible,
+.select:focus-visible {
+  border-color: var(--focus-ring);
+}
+
+.tab-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.segmented.light .seg-btn:focus-visible {
+  outline: 2px solid var(--focus-ring-light);
+  outline-offset: 2px;
+}
+
+.wall-panel:focus-visible {
+  outline: 3px solid var(--focus-ring-light);
+  outline-offset: 3px;
+}
+
+.crop-box:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+  z-index: 6;
+}
+
+.modal-sheet:focus {
+  outline: none;
+}
+
+.modal-sheet:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 input[type='range'] {
@@ -850,7 +903,7 @@ input[type='range'] {
 
 .step-slider-row {
   display: grid;
-  grid-template-columns: 54px 26px 1fr 44px;
+  grid-template-columns: 108px 26px 1fr 44px;
   align-items: center;
   gap: 10px;
   font-size: var(--text-sm);
