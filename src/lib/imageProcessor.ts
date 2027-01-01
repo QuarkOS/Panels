@@ -242,7 +242,6 @@ function layerStepToMapColor(step: number, maxStep: number): [number, number, nu
 export interface ProcessPanelPixelsOutput {
   layerGrid: Uint8Array;
   floatLayerGrid: Float32Array;
-  backingGrid?: Uint8Array;
   fgGrid?: Uint8Array;
   bgGrid?: Uint8Array;
   simBytes: Uint8ClampedArray<ArrayBuffer>;
@@ -268,7 +267,6 @@ export function processPanelPixels(
   const useMultiPalette = palette !== null;
   const layerGrid = new Uint8Array(pixelCount);
   const floatLayerGrid = new Float32Array(pixelCount);
-  const backingGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
   const fgGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
   const bgGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
   const simBytes = new Uint8ClampedArray(pixelCount * 4);
@@ -331,7 +329,6 @@ export function processPanelPixels(
     outFloatLayerGrid: floatLayerGrid,
     outSimRgba: simBytes,
     outMapRgba: mapBytes,
-    outBackingGrid: backingGrid,
     outFgGrid: fgGrid,
     outBgGrid: bgGrid,
   });
@@ -353,13 +350,12 @@ export function processPanelPixels(
         let fStep: number;
         let simBrightness: number;
 
-        if (palette && backingGrid && fgGrid && bgGrid) {
+        if (palette && fgGrid && bgGrid) {
           const entry = luminanceToPaletteEntry(lum, palette);
           step = entry.layers;
           fStep = entry.layers;
           fgGrid[idx] = colorCode(entry.foreground);
           bgGrid[idx] = colorCode(entry.background);
-          backingGrid[idx] = entry.background === 'gray' ? 1 : 0;
           simBrightness = entry.brightness;
         } else {
           fStep = luminanceToContinuousLayer(lum, curve);
@@ -388,7 +384,6 @@ export function processPanelPixels(
   return {
     layerGrid,
     floatLayerGrid,
-    backingGrid,
     fgGrid,
     bgGrid,
     simBytes,
@@ -430,7 +425,6 @@ export function processPanelRgba(
   const {
     layerGrid,
     floatLayerGrid,
-    backingGrid,
     fgGrid,
     bgGrid,
     simBytes,
@@ -461,7 +455,6 @@ export function processPanelRgba(
     rows,
     layerGrid,
     floatLayerGrid,
-    ...(backingGrid ? { backingGrid } : {}),
     ...(fgGrid ? { fgGrid } : {}),
     ...(bgGrid ? { bgGrid } : {}),
     simulatedData,

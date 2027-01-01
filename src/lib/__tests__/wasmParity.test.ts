@@ -163,7 +163,6 @@ describe('Blood WASM kernel parity', () => {
       if (wasmOut.layerGrid[i] !== tsOut.layerGrid[i]) layerDiffs++;
     }
     expect(layerDiffs).toBeLessThanOrEqual(2);
-    expect(wasmOut.backingGrid?.length).toBe(cols * rows);
     expect(wasmOut.fgGrid?.length).toBe(cols * rows);
     expect(wasmOut.bgGrid?.length).toBe(cols * rows);
   });
@@ -219,7 +218,6 @@ describe('Blood WASM kernel parity', () => {
     const layerGrid = new Uint8Array(cols * rows);
     const fgGrid = new Uint8Array(cols * rows);
     const bgGrid = new Uint8Array(cols * rows);
-    const backingGrid = new Uint8Array(cols * rows);
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
@@ -227,7 +225,6 @@ describe('Blood WASM kernel parity', () => {
         layerGrid[idx] = r < 14 ? 0 : r < 28 ? 5 : 10;
         fgGrid[idx] = 2;
         bgGrid[idx] = c < 20 ? 0 : 1;
-        backingGrid[idx] = bgGrid[idx];
       }
     }
     const schedule = getLayerHeightSchedule(fil);
@@ -242,7 +239,6 @@ describe('Blood WASM kernel parity', () => {
       floatLayerGrid: Float32Array.from(layerGrid),
       fgGrid,
       bgGrid,
-      backingGrid,
       simulatedData: { width: cols, height: rows, data: new Uint8ClampedArray(cols * rows * 4) } as ImageData,
       sourceData: { width: cols, height: rows, data: new Uint8ClampedArray(cols * rows * 4) } as ImageData,
       layerMapData: { width: cols, height: rows, data: new Uint8ClampedArray(cols * rows * 4) } as ImageData,

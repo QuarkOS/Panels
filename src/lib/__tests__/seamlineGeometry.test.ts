@@ -81,14 +81,18 @@ function makeSyntheticPanel(
   const n = cols * rows;
   const layerGrid = new Uint8Array(n);
   const floatLayerGrid = new Float32Array(n);
-  const backingGrid = withGray ? new Uint8Array(n) : undefined;
+  const bgGrid = withGray ? new Uint8Array(n) : undefined;
+  const fgGrid = withGray ? new Uint8Array(n) : undefined;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const idx = r * cols + c;
       const v = Math.max(0, Math.min(10, valueFn(r, c)));
       floatLayerGrid[idx] = v;
       layerGrid[idx] = Math.round(v);
-      if (backingGrid) backingGrid[idx] = (r + c) % 3 === 0 ? 1 : 0;
+      if (bgGrid && fgGrid) {
+        bgGrid[idx] = (r + c) % 3 === 0 ? 1 : 0;
+        fgGrid[idx] = 2;
+      }
     }
   }
   const blank = { width: cols, height: rows, data: new Uint8ClampedArray(n * 4) } as ImageData;
@@ -101,7 +105,8 @@ function makeSyntheticPanel(
     rows,
     layerGrid,
     floatLayerGrid,
-    backingGrid,
+    ...(bgGrid ? { bgGrid } : {}),
+    ...(fgGrid ? { fgGrid } : {}),
     simulatedData: blank,
     sourceData: blank,
     layerMapData: blank,

@@ -289,7 +289,6 @@ export interface ProcessPanelWasmParams {
   outFloatLayerGrid: Float32Array;
   outSimRgba: Uint8ClampedArray;
   outMapRgba: Uint8ClampedArray;
-  outBackingGrid?: Uint8Array;
   outFgGrid?: Uint8Array;
   outBgGrid?: Uint8Array;
 }
@@ -375,8 +374,7 @@ export function runProcessPanelWasm(params: ProcessPanelWasmParams): boolean {
     params.outFloatLayerGrid.set(new Float32Array(buf, outFloatPtr, pixelCount));
     params.outSimRgba.set(new Uint8Array(buf, outSimPtr, pixelCount * 4));
     params.outMapRgba.set(new Uint8Array(buf, outMapPtr, pixelCount * 4));
-    if (params.useMultiPalette && params.outBackingGrid && params.outFgGrid && params.outBgGrid) {
-      params.outBackingGrid.set(new Uint8Array(buf, outBackPtr, pixelCount));
+    if (params.useMultiPalette && params.outFgGrid && params.outBgGrid) {
       params.outFgGrid.set(new Uint8Array(buf, outFgPtr, pixelCount));
       params.outBgGrid.set(new Uint8Array(buf, outBgPtr, pixelCount));
     }
