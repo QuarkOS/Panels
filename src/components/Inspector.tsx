@@ -571,42 +571,32 @@ export function Inspector({
                       </Field>
 
                       <div className="grid-2 field">
-                        <Field
-                          label="Pan X"
-                          value={`${Math.round(layout.imagePanX * 100)}%`}
-                          className=""
-                        >
-                          {(id) => (
-                            <input
-                              id={id}
-                              type="range"
-                              {...sliderGestureProps}
-                              min={-1}
-                              max={1}
-                              step={0.02}
-                              value={layout.imagePanX}
-                              onChange={(e) => onLayoutChange({ imagePanX: Number(e.target.value) })}
-                            />
-                          )}
-                        </Field>
-                        <Field
-                          label="Pan Y"
-                          value={`${Math.round(layout.imagePanY * 100)}%`}
-                          className=""
-                        >
-                          {(id) => (
-                            <input
-                              id={id}
-                              type="range"
-                              {...sliderGestureProps}
-                              min={-1}
-                              max={1}
-                              step={0.02}
-                              value={layout.imagePanY}
-                              onChange={(e) => onLayoutChange({ imagePanY: Number(e.target.value) })}
-                            />
-                          )}
-                        </Field>
+                        {(
+                          [
+                            { label: 'Pan X', key: 'imagePanX', value: layout.imagePanX },
+                            { label: 'Pan Y', key: 'imagePanY', value: layout.imagePanY },
+                          ] as const
+                        ).map((axis) => (
+                          <Field
+                            key={axis.key}
+                            label={axis.label}
+                            value={`${Math.round(axis.value * 100)}%`}
+                            className=""
+                          >
+                            {(id) => (
+                              <input
+                                id={id}
+                                type="range"
+                                {...sliderGestureProps}
+                                min={-1}
+                                max={1}
+                                step={0.02}
+                                value={axis.value}
+                                onChange={(e) => onLayoutChange({ [axis.key]: Number(e.target.value) })}
+                              />
+                            )}
+                          </Field>
+                        ))}
                       </div>
                     </>
                   )}

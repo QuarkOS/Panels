@@ -156,7 +156,7 @@ const DEFAULT_TONE: ToneConfig = {
   invert: false,
 };
 
-export function App() {
+function App() {
   const savedProfile = useMemo(() => loadCalibrationProfile(), []);
 
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('panels');

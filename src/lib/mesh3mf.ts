@@ -28,168 +28,120 @@ import {
   type PolyWithHoles,
 } from './vectorize';
 import { runBuildVoxelColumnMeshWasm } from './wasm/panelsWasm';
+import {
+  CONNECTOR_MIN_BLACK_FLOOR_MM,
+  DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
+  DEFAULT_CONNECTOR_PROUD_MM,
+  DEFAULT_CONNECTOR_STYLE,
+  DEFAULT_SEAM_SEARCH_WINDOW_MM,
+  TAB_DOVETAIL_HEIGHT_MM,
+  TAB_HOOK_PRONG_HEIGHT_MM,
+  TAB_HOOK_WEDGE_STRAP_HEIGHT_MM,
+  TAB_PLATE_SHRINKAGE_PER_SIDE_MM,
+  computeContentAwareSeamCuts,
+  computePanelSections,
+  computeSegmentDimensions,
+  countKeysForSectionPlan,
+  downloadBlob,
+  estimateConnectorFilamentImpact,
+  getConnectorPocketDepthLayers,
+  getNormalizedSeamPositions,
+  getPocketPositionsAlongSeam,
+  isConnectorEnabled,
+  isTabConnectorStyle,
+  resolveConnectorGeometry,
+} from './panelPlanning';
 
-export const FILAMENT_COLORS = {
+export {
+  CONNECTOR_MIN_BLACK_FLOOR_MM,
+  DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
+  DEFAULT_CONNECTOR_PROUD_MM,
+  DEFAULT_CONNECTOR_STYLE,
+  TAB_PLATE_SHRINKAGE_PER_SIDE_MM,
+  computeContentAwareSeamCuts,
+  computePanelSections,
+  computeSegmentDimensions,
+  countKeysForSectionPlan,
+  downloadBlob,
+  estimateConnectorFilamentImpact,
+  getConnectorPocketDepthLayers,
+  getNormalizedSeamPositions,
+  getPocketPositionsAlongSeam,
+  isConnectorEnabled,
+  isTabConnectorStyle,
+  resolveConnectorGeometry,
+};
+
+const FILAMENT_COLORS = {
   black: '#18181BFF',
   white: '#F8F8FAFF',
   gray: '#7A7E86FF',
 } as const;
 
-export interface PanelSectionPlan {
-  segCols: number;
-  segRows: number;
-  sectionCount: number; // segCols * segRows
-  sectionWidthMm: number;
-  sectionHeightMm: number;
-  maxPlateSpanMm: number;
-}
-
-/**
- * Compute 2D panel segmentation so every segment fits cleanly inside the build plate.
- * `sectionsPerPanel === 0` means Auto 2D fit to plate.
- * Manual `1..4` sets `segRows` explicitly while still splitting `segCols` if wider than plate.
- */
-export function computePanelSections(
-  panelHeightMm: number,
-  plateWidthMm: number,
-  plateHeightMm: number,
-  panelWidthMm: number,
-  sectionsPerPanel: number
-): PanelSectionPlan {
-  const usableW = Math.max(40, plateWidthMm - 16);
-  const usableH = Math.max(40, plateHeightMm - 16);
-  const maxPlateSpanMm = Math.max(usableW, usableH);
-
-  let segCols: number;
-  let segRows: number;
-
-  if (sectionsPerPanel <= 0) {
-    // Auto 2D fit: orient panel optimally (normal vs 90 deg rotated) to minimize total segments
-    const colsA = Math.max(1, Math.ceil(panelWidthMm / usableW));
-    const rowsA = Math.max(1, Math.ceil(panelHeightMm / usableH));
-    const colsB = Math.max(1, Math.ceil(panelWidthMm / usableH));
-    const rowsB = Math.max(1, Math.ceil(panelHeightMm / usableW));
-
-    if (colsA * rowsA <= colsB * rowsB) {
-      segCols = colsA;
-      segRows = rowsA;
-    } else {
-      segCols = colsB;
-      segRows = rowsB;
-    }
-  } else {
-    segRows = Math.max(1, Math.min(4, Math.round(sectionsPerPanel)));
-    segCols = Math.max(1, Math.ceil(panelWidthMm / maxPlateSpanMm));
-  }
-
-  return {
-    segCols,
-    segRows,
-    sectionCount: segCols * segRows,
-    sectionWidthMm: panelWidthMm / segCols,
-    sectionHeightMm: panelHeightMm / segRows,
-    maxPlateSpanMm,
-  };
-}
-
-/**
- * Compute how many bowtie connector keys belong along a single internal seam edge.
- */
-export function getPocketPositionsAlongSeam(seamLengthMm: number): number[] {
-  const count = Math.max(2, Math.round(seamLengthMm / 70));
-  const positions: number[] = [];
-  for (let i = 0; i < count; i++) {
-    positions.push(((i + 0.5) / count) * seamLengthMm);
-  }
-  return positions;
-}
-
-/**
- * Count total bowtie connector keys required for a 2D segment grid.
- */
-export const DEFAULT_CONNECTOR_DRAW_MM = 0.15;
-export const DEFAULT_CONNECTOR_POCKET_DEPTH_MM = 2.2;
-export const DEFAULT_CONNECTOR_PROUD_MM = 0.6;
-export const DEFAULT_CONNECTOR_RIB_HEIGHT_MM = 2.8;
+const DEFAULT_CONNECTOR_DRAW_MM = 0.15;
+const DEFAULT_CONNECTOR_RIB_HEIGHT_MM = 2.8;
 export const DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM = 0;
 export const SEAM_REAR_RELIEF_MM = 0.1;
 export const TAB_SLOT_LEAD_IN_MM = 0.3;
-export const CONNECTOR_MIN_BLACK_FLOOR_MM = 0.6;
-export const CONNECTOR_POCKET_LEN_MM = 12.0;
-export const CONNECTOR_KEY_HALF_LEN_MM = 11.5;
+const CONNECTOR_POCKET_LEN_MM = 12.0;
+const CONNECTOR_KEY_HALF_LEN_MM = 11.5;
 export const CONNECTOR_THROAT_HALF_W_MM = 3.0;
-export const CONNECTOR_NECK_U_MM = 1.0;
+const CONNECTOR_NECK_U_MM = 1.0;
 export const CONNECTOR_DOVETAIL_SLOPE = 0.14;
-export const CONNECTOR_LOBE_HALF_W_MM = 4.54;
+const CONNECTOR_LOBE_HALF_W_MM = 4.54;
 export const CONNECTOR_Z_TAPER_SLOPE = 0.07;
-export const CONNECTOR_BASE_PRELOAD_MM = 0.2;
+const CONNECTOR_BASE_PRELOAD_MM = 0.2;
 export const CONNECTOR_MAX_SEATED_INTERFERENCE_MM = 0.18;
 export const CONNECTOR_PLA_FRICTION = 0.2;
-export const CONNECTOR_ARM_THICKNESS_MM = 1.1;
-export const CONNECTOR_ARM_ROOT_U_MM = 2.0;
-export const CONNECTOR_ARM_PAD_START_U_MM = 7.6;
-export const CONNECTOR_ARM_PAD_END_U_MM = 10.8;
-export const CONNECTOR_ARM_LEFF_MM = 7.2;
+const CONNECTOR_ARM_THICKNESS_MM = 1.1;
+const CONNECTOR_ARM_ROOT_U_MM = 2.0;
+const CONNECTOR_ARM_PAD_START_U_MM = 7.6;
+const CONNECTOR_ARM_PAD_END_U_MM = 10.8;
+const CONNECTOR_ARM_LEFF_MM = 7.2;
 export const CONNECTOR_POCKET_UNDERCUT_MM = 0.6;
 export const DEFAULT_CONNECTOR_BARB_DEPTH_MM = 0.35;
-export const CONNECTOR_BARB_CREST_HEIGHT_MM = 0.1;
-export const CONNECTOR_SEATED_TIP_CLEARANCE_MM = 0.1;
-export const CONNECTOR_TIP_LEAD_INSET_MM = 0.12;
-export const CONNECTOR_LATCH_RETENTION_ANGLE_DEG = 45;
-export const DEFAULT_SEAM_SEARCH_WINDOW_MM = 10;
-export const DEFAULT_SEAM_SHIPLAP_DEPTH_MM = 0.6;
-export const SEAM_SHIPLAP_CLEARANCE_MM = 0.2;
-export const DEFAULT_SEAM_DARK_EDGE_WIDTH_MM = 0.45;
-export const DEFAULT_SEAM_DARK_EDGE_THRESHOLD = 0.35;
-export const PLA_DENSITY_G_PER_MM3 = 0.00124;
+const CONNECTOR_BARB_CREST_HEIGHT_MM = 0.1;
+const CONNECTOR_SEATED_TIP_CLEARANCE_MM = 0.1;
+const CONNECTOR_TIP_LEAD_INSET_MM = 0.12;
+const CONNECTOR_LATCH_RETENTION_ANGLE_DEG = 45;
+const DEFAULT_SEAM_SHIPLAP_DEPTH_MM = 0.6;
+const SEAM_SHIPLAP_CLEARANCE_MM = 0.2;
+const DEFAULT_SEAM_DARK_EDGE_WIDTH_MM = 0.45;
+const DEFAULT_SEAM_DARK_EDGE_THRESHOLD = 0.35;
 export const CONNECTOR_COUPON_TOLERANCE_SWEEP_MM = [0, 0.05] as const;
-export const DEFAULT_CONNECTOR_STYLE: ConnectorStyle = 'tab-hook';
-export const TAB_PLATE_SHRINKAGE_PER_SIDE_MM = 0.075;
-export const TAB_SLOT_DEPTH_MM = 3.0;
 export const TAB_HOOK_THROAT_LEN_MM = 12.5;
-export const TAB_HOOK_SLOT_LEN_MM = 18.5;
+const TAB_HOOK_SLOT_LEN_MM = 18.5;
 export const TAB_HOOK_CAVITY_H_MM = 2.0;
 export const TAB_HOOK_SHAFT_HALF_W_MM = 3.0;
-export const TAB_HOOK_OUTER_HALF_W_MM = 4.2;
-export const TAB_HOOK_SPLIT_HALF_W_MM = 1.65;
-export const TAB_HOOK_BRIDGE_HALF_LEN_MM = 1.8;
-export const TAB_HOOK_TAB_HALF_LEN_MM = 18.0;
-export const TAB_HOOK_CREST_Y_MM = 14.5;
-export const TAB_HOOK_TIP_HALF_W_MM = 2.55;
+const TAB_HOOK_OUTER_HALF_W_MM = 4.2;
+const TAB_HOOK_SPLIT_HALF_W_MM = 1.65;
+const TAB_HOOK_BRIDGE_HALF_LEN_MM = 1.8;
+const TAB_HOOK_TAB_HALF_LEN_MM = 18.0;
+const TAB_HOOK_CREST_Y_MM = 14.5;
+const TAB_HOOK_TIP_HALF_W_MM = 2.55;
 export const TAB_HOOK_HEIGHT_MM = 1.8;
-export const TAB_HOOK_PRONG_HEIGHT_MM = 2.4;
-export const TAB_HOOK_CRUSH_RIB_MM = 0.15;
-export const TAB_HOOK_DRAW_STEP_MM = 0.08;
-export const TAB_HOOK_WEDGE_STRAP_HEIGHT_MM = 0.6;
-export const TAB_HOOK_WEDGE_HALF_W_MM = 1.6;
-export const TAB_HOOK_WEDGE_HALF_LEN_MM = 15.0;
-export const TAB_HOOK_WEDGE_BRIDGE_CLEAR_MM = 2.2;
-export const TAB_HOOK_WEDGE_TOTAL_HEIGHT_MM = 2.8;
-export const TAB_DOVETAIL_NECK_LEN_MM = 2.5;
-export const TAB_DOVETAIL_TAB_HALF_LEN_MM = 16.0;
-export const TAB_DOVETAIL_END_LEN_MM = 16.2;
-export const TAB_DOVETAIL_LATCH_BAY_LEN_MM = 17.0;
-export const TAB_DOVETAIL_LATCH_BAY_HALF_W_MM = 2.8;
+const TAB_HOOK_CRUSH_RIB_MM = 0.15;
+const TAB_HOOK_DRAW_STEP_MM = 0.08;
+const TAB_HOOK_WEDGE_HALF_W_MM = 1.6;
+const TAB_HOOK_WEDGE_HALF_LEN_MM = 15.0;
+const TAB_HOOK_WEDGE_BRIDGE_CLEAR_MM = 2.2;
+const TAB_HOOK_WEDGE_TOTAL_HEIGHT_MM = 2.8;
+const TAB_DOVETAIL_NECK_LEN_MM = 2.5;
+const TAB_DOVETAIL_TAB_HALF_LEN_MM = 16.0;
+const TAB_DOVETAIL_END_LEN_MM = 16.2;
+const TAB_DOVETAIL_LATCH_BAY_LEN_MM = 17.0;
+const TAB_DOVETAIL_LATCH_BAY_HALF_W_MM = 2.8;
 export const TAB_DOVETAIL_LATCH_CAVITY_H_MM = 1.4;
 export const TAB_DOVETAIL_THROAT_HALF_W_MM = 3.0;
-export const TAB_DOVETAIL_HEAD_HALF_W_MM = 5.5;
-export const TAB_DOVETAIL_HEIGHT_MM = 2.8;
-export const TAB_DOVETAIL_LATCH_ENGAGEMENT_MM = 0.45;
+const TAB_DOVETAIL_HEAD_HALF_W_MM = 5.5;
+const TAB_DOVETAIL_LATCH_ENGAGEMENT_MM = 0.45;
 export const TAB_DOVETAIL_LATCH_STEP_Z_MM = 1.2;
-export const TAB_DOVETAIL_CRUSH_RIB_MM = 0.15;
-export const TAB_DOVETAIL_BEAM_THICKNESS_MM = 0.85;
-export const TAB_DOVETAIL_BEAM_ANCHOR_X_MM = 4.25;
-export const TAB_DOVETAIL_NOSE_X0_MM = -2.6;
-export const TAB_DOVETAIL_NOSE_X1_MM = -1.2;
+const TAB_DOVETAIL_CRUSH_RIB_MM = 0.15;
+const TAB_DOVETAIL_BEAM_THICKNESS_MM = 0.85;
+const TAB_DOVETAIL_BEAM_ANCHOR_X_MM = 4.25;
+const TAB_DOVETAIL_NOSE_X0_MM = -2.6;
+const TAB_DOVETAIL_NOSE_X1_MM = -1.2;
 export const TAB_COUPON_CLEARANCE_STEPS_MM = [0.1, 0.18, 0.25] as const;
-
-export function isConnectorEnabled(style: ConnectorStyle): boolean {
-  return style !== 'none';
-}
-
-export function isTabConnectorStyle(style: ConnectorStyle): style is 'tab-hook' | 'tab-dovetail' {
-  return style === 'tab-hook' || style === 'tab-dovetail';
-}
 
 export interface TabCouponVariantSpec {
   id: string;
@@ -333,30 +285,6 @@ export interface PocketUndercutProfile {
   overhangAngleDeg: number;
 }
 
-export interface ResolvedConnectorGeometry {
-  backingLayerHeightMm: number;
-  pocketDepthLayers: number;
-  pocketDepthMm: number;
-  minBlackFloorLayers: number;
-  minBlackFloorMm: number;
-  grayBufferLayers: number;
-  grayBufferMm: number;
-  baseBackingLayers: number;
-  baseBackingMm: number;
-  requiredBackingLayers: number;
-  requiredBackingMm: number;
-  bossExtraLayers: number;
-  bossExtraHeightMm: number;
-  detailZMm: number;
-  artTopZMm: number;
-  slabTopZMm: number;
-  bossTopZMm: number;
-  pocketFloorZMm: number;
-  proudMm: number;
-  keyTotalHeightMm: number;
-  engagementRatio: number;
-}
-
 export interface ConnectorComplianceResult {
   toleranceErrorMm: number;
   axialDrawMm: number;
@@ -417,48 +345,6 @@ export interface SeamGapAndClampingResult {
   withinInterferenceCap: boolean;
 }
 
-export interface ConnectorFilamentImpact {
-  baseBackingMm: number;
-  bossExtraHeightMm: number;
-  bossTopZMm: number;
-  pocketDepthMm: number;
-  keyTotalHeightMm: number;
-  minBlackFloorMm: number;
-  baselineV2Grams: number;
-  localBossExtraGrams: number;
-  localBossExtraPct: number;
-  wholeBackingExtraGrams: number;
-  wholeBackingExtraPct: number;
-  filamentSavingsGrams: number;
-  totalKeys: number;
-}
-
-export interface SeamVisibilityMetric {
-  axis: 'horizontal' | 'vertical';
-  seamIndex: number;
-  nominalCell: number;
-  chosenCell: number;
-  nominalPosMm: number;
-  chosenPosMm: number;
-  shiftMm: number;
-  nominalMeanLuminance: number;
-  chosenMeanLuminance: number;
-  nominalDetailEnergy: number;
-  chosenDetailEnergy: number;
-  nominalScore: number;
-  chosenScore: number;
-  darknessImprovementPct: number;
-}
-
-export interface ContentAwareSeamPlan {
-  rowCuts: number[];
-  colCuts: number[];
-  seams: SeamVisibilityMetric[];
-  avgNominalLuminance: number;
-  avgChosenLuminance: number;
-  avgDarknessImprovementPct: number;
-}
-
 export interface CouponVariantSpec {
   id: string;
   label: string;
@@ -496,89 +382,6 @@ export function resolvePocketUndercutProfile(pocketDepthMm: number): PocketUnder
 
 function round4(n: number): number {
   return Math.round(n * 10000) / 10000;
-}
-
-export function resolveConnectorGeometry(
-  filament: Pick<
-    FilamentConfig,
-    'layerHeightMm' | 'whiteLayers' | 'useGrayFilament' | 'grayLayers'
-  > &
-    Partial<
-      Pick<
-        FilamentConfig,
-        | 'orientation'
-        | 'baseLayers'
-        | 'initialLayerHeightMm'
-        | 'variableLayerHeights'
-        | 'earlyLayerHeightMm'
-        | 'backingLayerHeightMm'
-      >
-    >,
-  opts?: {
-    connectorStyle?: ConnectorStyle;
-    connectorPocketDepthMm?: number;
-    connectorProudMm?: number;
-    isThreeColor?: boolean;
-  }
-): ResolvedConnectorGeometry {
-  const schedule = getLayerHeightSchedule(filament);
-  const backingLayerHeightMm = schedule.backingLayerHeightMm;
-  const isTab = isTabConnectorStyle(opts?.connectorStyle ?? 'back-keys');
-  const targetPocket = isTab
-    ? TAB_SLOT_DEPTH_MM
-    : Math.max(0.4, opts?.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM);
-  const pocketDepthLayers = Math.max(
-    isTab ? 4 : 2,
-    isTab ? Math.ceil(targetPocket / backingLayerHeightMm) : Math.round(targetPocket / backingLayerHeightMm)
-  );
-  const pocketDepthMm = round4(pocketDepthLayers * backingLayerHeightMm);
-  const minBlackFloorLayers = Math.max(2, Math.ceil(CONNECTOR_MIN_BLACK_FLOOR_MM / backingLayerHeightMm));
-  const minBlackFloorMm = round4(minBlackFloorLayers * backingLayerHeightMm);
-  const baseBackingLayers = Math.max(2, filament.baseLayers ?? 6);
-  const isThreeColor = Boolean(opts?.isThreeColor);
-  const grayBufferLayers = isThreeColor ? Math.min(2, Math.max(1, baseBackingLayers - 1)) : 0;
-  const grayBufferMm = round4(grayBufferLayers * backingLayerHeightMm);
-  const baseBackingMm = round4(baseBackingLayers * backingLayerHeightMm);
-  const requiredBackingLayers = grayBufferLayers + minBlackFloorLayers + pocketDepthLayers;
-  const requiredBackingMm = round4(requiredBackingLayers * backingLayerHeightMm);
-  const bossExtraLayers = Math.max(0, requiredBackingLayers - baseBackingLayers);
-  const bossExtraHeightMm = round4(bossExtraLayers * backingLayerHeightMm);
-  const detailZMm = schedule.detailZMm;
-  const artTopZMm = round4(detailZMm + grayBufferMm);
-  const slabTopZMm = schedule.totalZMm;
-  const bossTopZMm = round4(slabTopZMm + bossExtraHeightMm);
-  const pocketFloorZMm = round4(bossTopZMm - pocketDepthMm);
-  const proudMm = isTab ? 0 : Math.max(0, opts?.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM);
-  const keyTotalHeightMm = isTab
-    ? opts?.connectorStyle === 'tab-dovetail'
-      ? TAB_DOVETAIL_HEIGHT_MM
-      : round4(TAB_HOOK_PRONG_HEIGHT_MM + TAB_HOOK_WEDGE_STRAP_HEIGHT_MM)
-    : round4(pocketDepthMm + proudMm);
-  const engagementRatio = pocketDepthMm / Math.max(1e-6, keyTotalHeightMm);
-
-  return {
-    backingLayerHeightMm,
-    pocketDepthLayers,
-    pocketDepthMm,
-    minBlackFloorLayers,
-    minBlackFloorMm,
-    grayBufferLayers,
-    grayBufferMm,
-    baseBackingLayers,
-    baseBackingMm,
-    requiredBackingLayers,
-    requiredBackingMm,
-    bossExtraLayers,
-    bossExtraHeightMm,
-    detailZMm,
-    artTopZMm,
-    slabTopZMm,
-    bossTopZMm,
-    pocketFloorZMm,
-    proudMm,
-    keyTotalHeightMm,
-    engagementRatio,
-  };
 }
 
 export function computeConnectorCompliance(params: {
@@ -754,384 +557,6 @@ export function sweepConnectorSeamPerformance(params: {
   }));
 }
 
-export function estimateConnectorFilamentImpact(
-  panels: Array<Pick<PanelConfig, 'heightMmOverride'>>,
-  layout: Pick<
-    LayoutConfig,
-    | 'panelWidthMm'
-    | 'panelHeightMm'
-    | 'plateWidthMm'
-    | 'plateHeightMm'
-    | 'sectionsPerPanel'
-    | 'connectorStyle'
-    | 'connectorPocketDepthMm'
-    | 'connectorProudMm'
-  >,
-  filament: FilamentConfig
-): ConnectorFilamentImpact {
-  const resolved = resolveConnectorGeometry(filament, {
-    connectorStyle: layout.connectorStyle,
-    connectorPocketDepthMm: layout.connectorPocketDepthMm,
-    connectorProudMm: layout.connectorProudMm,
-    isThreeColor: paletteUsesGray(filament),
-  });
-  const schedule = getLayerHeightSchedule(filament);
-  const v2DesiredLayers = Math.max(2, Math.round(0.8 / filament.layerHeightMm));
-  const v2PocketLayers = Math.max(1, Math.min(Math.max(1, filament.baseLayers - 1), v2DesiredLayers));
-  const v2PocketDepthMm = Math.min(
-    Math.max(0.2, schedule.backingZMm - schedule.backingLayerHeightMm),
-    v2PocketLayers * schedule.backingLayerHeightMm
-  );
-  const v2KeyHeightMm = 3.0;
-
-  let totalAreaMm2 = 0;
-  let totalKeys = 0;
-  for (const p of panels) {
-    const h = p.heightMmOverride !== null ? p.heightMmOverride : layout.panelHeightMm;
-    totalAreaMm2 += layout.panelWidthMm * h;
-    if (filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)) {
-      const plan = computePanelSections(
-        h,
-        layout.plateWidthMm,
-        layout.plateHeightMm,
-        layout.panelWidthMm,
-        layout.sectionsPerPanel
-      );
-      totalKeys += countKeysForSectionPlan(plan, layout.panelWidthMm, h);
-    }
-  }
-
-  const isTab = isTabConnectorStyle(layout.connectorStyle);
-  const halfPockets = totalKeys * 2;
-  const v2PocketAreaMm2 = 110;
-  const deepPocketAreaMm2 = isTab ? (layout.connectorStyle === 'tab-hook' ? 140 : 155) : 98;
-  const bossOuterAreaMm2 = isTab ? 14.5 * 21.0 : 13.68 * 15.08;
-  const bossCollarAreaMm2 = bossOuterAreaMm2 - deepPocketAreaMm2;
-  const keyAreaMm2 = isTab ? (layout.connectorStyle === 'tab-hook' ? 210 : 250) : 115;
-
-  const baselineVolMm3 =
-    totalAreaMm2 * schedule.totalZMm -
-    halfPockets * v2PocketAreaMm2 * v2PocketDepthMm +
-    totalKeys * keyAreaMm2 * v2KeyHeightMm;
-
-  const pocketRecessInSlabMm = Math.max(0, resolved.slabTopZMm - resolved.pocketFloorZMm);
-  const keyDeltaVolMm3 = totalKeys * keyAreaMm2 * (resolved.keyTotalHeightMm - v2KeyHeightMm);
-  const localBossDeltaVolMm3 =
-    halfPockets *
-      (bossCollarAreaMm2 * resolved.bossExtraHeightMm +
-        deepPocketAreaMm2 * (v2PocketDepthMm - pocketRecessInSlabMm)) +
-    keyDeltaVolMm3;
-  const wholeBackingDeltaVolMm3 =
-    totalAreaMm2 * resolved.bossExtraHeightMm -
-    halfPockets * (deepPocketAreaMm2 * resolved.pocketDepthMm - v2PocketAreaMm2 * v2PocketDepthMm) +
-    keyDeltaVolMm3;
-
-  const baselineV2Grams = baselineVolMm3 * PLA_DENSITY_G_PER_MM3;
-  const localBossExtraGrams = localBossDeltaVolMm3 * PLA_DENSITY_G_PER_MM3;
-  const wholeBackingExtraGrams = wholeBackingDeltaVolMm3 * PLA_DENSITY_G_PER_MM3;
-  const localBossExtraPct = baselineV2Grams > 0 ? (localBossExtraGrams / baselineV2Grams) * 100 : 0;
-  const wholeBackingExtraPct =
-    baselineV2Grams > 0 ? (wholeBackingExtraGrams / baselineV2Grams) * 100 : 0;
-
-  return {
-    baseBackingMm: resolved.baseBackingMm,
-    bossExtraHeightMm: resolved.bossExtraHeightMm,
-    bossTopZMm: resolved.bossTopZMm,
-    pocketDepthMm: resolved.pocketDepthMm,
-    keyTotalHeightMm: resolved.keyTotalHeightMm,
-    minBlackFloorMm: resolved.minBlackFloorMm,
-    baselineV2Grams,
-    localBossExtraGrams,
-    localBossExtraPct,
-    wholeBackingExtraGrams,
-    wholeBackingExtraPct,
-    filamentSavingsGrams: wholeBackingExtraGrams - localBossExtraGrams,
-    totalKeys,
-  };
-}
-
-export function computeContentAwareSeamCuts(
-  processed: Pick<ProcessedPanel, 'cols' | 'rows' | 'widthMm' | 'heightMm' | 'layerGrid' | 'floatLayerGrid'>,
-  plan: { segCols: number; segRows: number },
-  options?: {
-    enabled?: boolean;
-    searchWindowMm?: number;
-    maxStep?: number;
-    orientation?: 'face-down' | 'face-up';
-    plateWidthMm?: number;
-    plateHeightMm?: number;
-  }
-): ContentAwareSeamPlan {
-  const segCols = Math.max(1, plan.segCols);
-  const segRows = Math.max(1, plan.segRows);
-  const totalCellsX = Math.max(1, processed.cols - 1);
-  const totalCellsY = Math.max(1, processed.rows - 1);
-  const enabled = options?.enabled ?? true;
-  const windowMm = Math.max(0, options?.searchWindowMm ?? DEFAULT_SEAM_SEARCH_WINDOW_MM);
-  const isFaceDown = (options?.orientation ?? 'face-down') === 'face-down';
-
-  const field =
-    processed.floatLayerGrid && processed.floatLayerGrid.length === processed.cols * processed.rows
-      ? processed.floatLayerGrid
-      : Float32Array.from(processed.layerGrid);
-
-  let maxStep = options?.maxStep ?? 0;
-  if (maxStep <= 0) {
-    for (let i = 0; i < field.length; i++) {
-      if (field[i] > maxStep) maxStep = field[i];
-    }
-    maxStep = Math.max(1, maxStep);
-  }
-
-  const lumAt = (r: number, c: number): number => {
-    const cr = Math.max(0, Math.min(processed.rows - 1, r));
-    const cc = Math.max(0, Math.min(processed.cols - 1, c));
-    return Math.max(0, Math.min(1, field[cr * processed.cols + cc] / maxStep));
-  };
-
-  const evalRow = (r: number) => {
-    let lumSum = 0;
-    let alongSum = 0;
-    let crossSum = 0;
-    for (let c = 0; c < processed.cols; c++) {
-      const l = lumAt(r, c);
-      lumSum += l;
-      const gx = Math.abs(lumAt(r, c + 1) - lumAt(r, c - 1)) * 0.5;
-      const gy = Math.abs(lumAt(r + 1, c) - lumAt(r - 1, c));
-      alongSum += gx;
-      crossSum += gy;
-    }
-    const meanLum = lumSum / processed.cols;
-    const alongDetail = alongSum / processed.cols;
-    const crossEdge = crossSum / processed.cols;
-    return {
-      meanLum,
-      detailEnergy: alongDetail,
-      crossEdge,
-    };
-  };
-
-  const evalCol = (localC: number) => {
-    const srcC = isFaceDown ? processed.cols - 1 - localC : localC;
-    let lumSum = 0;
-    let alongSum = 0;
-    let crossSum = 0;
-    for (let r = 0; r < processed.rows; r++) {
-      const l = lumAt(r, srcC);
-      lumSum += l;
-      const gy = Math.abs(lumAt(r + 1, srcC) - lumAt(r - 1, srcC)) * 0.5;
-      const gx = Math.abs(lumAt(r, srcC + 1) - lumAt(r, srcC - 1));
-      alongSum += gy;
-      crossSum += gx;
-    }
-    const meanLum = lumSum / processed.rows;
-    const alongDetail = alongSum / processed.rows;
-    const crossEdge = crossSum / processed.rows;
-    return {
-      meanLum,
-      detailEnergy: alongDetail,
-      crossEdge,
-    };
-  };
-
-  const scoreLine = (m: { meanLum: number; detailEnergy: number; crossEdge: number }) =>
-    0.68 * m.meanLum + 0.22 * m.detailEnergy + 0.18 * (1 - Math.min(1, m.crossEdge));
-
-  const rowCuts: number[] = [0];
-  const colCuts: number[] = [0];
-  const seams: SeamVisibilityMetric[] = [];
-  let maxPlateSpanX = Infinity;
-  let maxPlateSpanY = Infinity;
-  if (options?.plateWidthMm && options?.plateHeightMm) {
-    const usableW = Math.max(40, options.plateWidthMm - 16);
-    const usableH = Math.max(40, options.plateHeightMm - 16);
-    const fitsNormal =
-      processed.widthMm / segCols <= usableW + 1e-6 &&
-      processed.heightMm / segRows <= usableH + 1e-6;
-    const fitsRotated =
-      processed.widthMm / segCols <= usableH + 1e-6 &&
-      processed.heightMm / segRows <= usableW + 1e-6;
-    if (fitsNormal && !fitsRotated) {
-      maxPlateSpanX = usableW;
-      maxPlateSpanY = usableH;
-    } else if (fitsRotated && !fitsNormal) {
-      maxPlateSpanX = usableH;
-      maxPlateSpanY = usableW;
-    } else {
-      const maxSpan = Math.max(usableW, usableH);
-      maxPlateSpanX = maxSpan;
-      maxPlateSpanY = maxSpan;
-    }
-  }
-
-  const cellMmY = processed.heightMm / totalCellsY;
-  const minSegCellsY = Math.max(
-    1,
-    Math.ceil(Math.min(40, (processed.heightMm / segRows) * 0.6) / cellMmY)
-  );
-  const maxSegCellsY = Number.isFinite(maxPlateSpanY)
-    ? Math.max(minSegCellsY, Math.floor(maxPlateSpanY / cellMmY))
-    : totalCellsY;
-  const winCellsY = Math.round(windowMm / cellMmY);
-
-  for (let i = 1; i < segRows; i++) {
-    const nom = Math.floor((i * totalCellsY) / segRows);
-    const prev = rowCuts[rowCuts.length - 1];
-    const minCut = Math.max(
-      prev + minSegCellsY,
-      totalCellsY - (segRows - i) * maxSegCellsY,
-      nom - winCellsY
-    );
-    const maxCut = Math.min(
-      totalCellsY - (segRows - i) * minSegCellsY,
-      prev + maxSegCellsY,
-      nom + winCellsY
-    );
-    const nomMetrics = evalRow(nom);
-    const nomScore = scoreLine(nomMetrics);
-
-    let chosen = nom;
-    let chosenMetrics = nomMetrics;
-    let chosenScore = nomScore;
-
-    if (enabled && winCellsY > 0 && maxCut >= minCut) {
-      chosenScore = Infinity;
-      for (let cand = minCut; cand <= maxCut; cand++) {
-        const m = evalRow(cand);
-        const centerPenalty = 0.002 * (Math.abs(cand - nom) / Math.max(1, winCellsY));
-        const score = scoreLine(m) + centerPenalty;
-        if (score < chosenScore) {
-          chosenScore = score;
-          chosen = cand;
-          chosenMetrics = m;
-        }
-      }
-      chosenScore = scoreLine(chosenMetrics);
-    }
-
-    rowCuts.push(chosen);
-    const improvement =
-      nomMetrics.meanLum > 1e-6
-        ? ((nomMetrics.meanLum - chosenMetrics.meanLum) / nomMetrics.meanLum) * 100
-        : 0;
-    seams.push({
-      axis: 'horizontal',
-      seamIndex: i,
-      nominalCell: nom,
-      chosenCell: chosen,
-      nominalPosMm: nom * cellMmY,
-      chosenPosMm: chosen * cellMmY,
-      shiftMm: (chosen - nom) * cellMmY,
-      nominalMeanLuminance: nomMetrics.meanLum,
-      chosenMeanLuminance: chosenMetrics.meanLum,
-      nominalDetailEnergy: nomMetrics.detailEnergy,
-      chosenDetailEnergy: chosenMetrics.detailEnergy,
-      nominalScore: nomScore,
-      chosenScore,
-      darknessImprovementPct: improvement,
-    });
-  }
-  rowCuts.push(totalCellsY);
-
-  const cellMmX = processed.widthMm / totalCellsX;
-  const minSegCellsX = Math.max(
-    1,
-    Math.ceil(Math.min(40, (processed.widthMm / segCols) * 0.6) / cellMmX)
-  );
-  const maxSegCellsX = Number.isFinite(maxPlateSpanX)
-    ? Math.max(minSegCellsX, Math.floor(maxPlateSpanX / cellMmX))
-    : totalCellsX;
-  const winCellsX = Math.round(windowMm / cellMmX);
-
-  for (let j = 1; j < segCols; j++) {
-    const nom = Math.floor((j * totalCellsX) / segCols);
-    const prev = colCuts[colCuts.length - 1];
-    const minCut = Math.max(
-      prev + minSegCellsX,
-      totalCellsX - (segCols - j) * maxSegCellsX,
-      nom - winCellsX
-    );
-    const maxCut = Math.min(
-      totalCellsX - (segCols - j) * minSegCellsX,
-      prev + maxSegCellsX,
-      nom + winCellsX
-    );
-    const nomMetrics = evalCol(nom);
-    const nomScore = scoreLine(nomMetrics);
-
-    let chosen = nom;
-    let chosenMetrics = nomMetrics;
-    let chosenScore = nomScore;
-
-    if (enabled && winCellsX > 0 && maxCut >= minCut) {
-      chosenScore = Infinity;
-      for (let cand = minCut; cand <= maxCut; cand++) {
-        const m = evalCol(cand);
-        const centerPenalty = 0.002 * (Math.abs(cand - nom) / Math.max(1, winCellsX));
-        const score = scoreLine(m) + centerPenalty;
-        if (score < chosenScore) {
-          chosenScore = score;
-          chosen = cand;
-          chosenMetrics = m;
-        }
-      }
-      chosenScore = scoreLine(chosenMetrics);
-    }
-
-    colCuts.push(chosen);
-    const improvement =
-      nomMetrics.meanLum > 1e-6
-        ? ((nomMetrics.meanLum - chosenMetrics.meanLum) / nomMetrics.meanLum) * 100
-        : 0;
-    seams.push({
-      axis: 'vertical',
-      seamIndex: j,
-      nominalCell: nom,
-      chosenCell: chosen,
-      nominalPosMm: nom * cellMmX,
-      chosenPosMm: chosen * cellMmX,
-      shiftMm: (chosen - nom) * cellMmX,
-      nominalMeanLuminance: nomMetrics.meanLum,
-      chosenMeanLuminance: chosenMetrics.meanLum,
-      nominalDetailEnergy: nomMetrics.detailEnergy,
-      chosenDetailEnergy: chosenMetrics.detailEnergy,
-      nominalScore: nomScore,
-      chosenScore,
-      darknessImprovementPct: improvement,
-    });
-  }
-  colCuts.push(totalCellsX);
-
-  const avgNominalLuminance =
-    seams.length > 0
-      ? seams.reduce((acc, s) => acc + s.nominalMeanLuminance, 0) / seams.length
-      : 0;
-  const avgChosenLuminance =
-    seams.length > 0
-      ? seams.reduce((acc, s) => acc + s.chosenMeanLuminance, 0) / seams.length
-      : 0;
-  const avgDarknessImprovementPct =
-    avgNominalLuminance > 1e-6
-      ? ((avgNominalLuminance - avgChosenLuminance) / avgNominalLuminance) * 100
-      : 0;
-
-  return {
-    rowCuts,
-    colCuts,
-    seams,
-    avgNominalLuminance,
-    avgChosenLuminance,
-    avgDarknessImprovementPct,
-  };
-}
-
-export {
-  computeSegmentDimensions,
-  getNormalizedSeamPositions,
-  type NormalizedSeamPositions,
-  type SegmentPhysicalDimensions,
-} from './panelPlanning';
-
 export function applySeamDarkEdgeToField(
   field: Float32Array,
   sCols: number,
@@ -1196,16 +621,67 @@ export function getRegistrationPositionsAlongSeam(seamLengthMm: number): number[
   return positions;
 }
 
-export function countKeysForSectionPlan(
-  plan: PanelSectionPlan,
-  panelWidthMm: number,
-  panelHeightMm: number
-): number {
-  const hSeamCount = Math.max(0, plan.segRows - 1);
-  const vSeamCount = Math.max(0, plan.segCols - 1);
-  const keysPerHSeam = hSeamCount > 0 ? getPocketPositionsAlongSeam(panelWidthMm).length : 0;
-  const keysPerVSeam = vSeamCount > 0 ? getPocketPositionsAlongSeam(panelHeightMm).length : 0;
-  return hSeamCount * keysPerHSeam + vSeamCount * keysPerVSeam;
+function createVoxelPrismBuilder() {
+  let vCap = 4096 * 3;
+  let tCap = 6144 * 3;
+  let verts = new Float32Array(vCap);
+  let tris = new Uint32Array(tCap);
+  let vLen = 0;
+  let tLen = 0;
+
+  const ensureCapacity = (addV: number, addT: number) => {
+    if (vLen + addV > vCap) {
+      while (vCap < vLen + addV) vCap *= 2;
+      const next = new Float32Array(vCap);
+      next.set(verts.subarray(0, vLen));
+      verts = next;
+    }
+    if (tLen + addT > tCap) {
+      while (tCap < tLen + addT) tCap *= 2;
+      const next = new Uint32Array(tCap);
+      next.set(tris.subarray(0, tLen));
+      tris = next;
+    }
+  };
+
+  const addPrism = (
+    bx0: number, by0: number, bx1: number, by1: number, z0: number,
+    tx0: number, ty0: number, tx1: number, ty1: number, z1: number
+  ) => {
+    ensureCapacity(24, 36);
+    const base = vLen / 3;
+    verts[vLen++] = bx0; verts[vLen++] = by0; verts[vLen++] = z0;
+    verts[vLen++] = bx1; verts[vLen++] = by0; verts[vLen++] = z0;
+    verts[vLen++] = bx1; verts[vLen++] = by1; verts[vLen++] = z0;
+    verts[vLen++] = bx0; verts[vLen++] = by1; verts[vLen++] = z0;
+    verts[vLen++] = tx0; verts[vLen++] = ty0; verts[vLen++] = z1;
+    verts[vLen++] = tx1; verts[vLen++] = ty0; verts[vLen++] = z1;
+    verts[vLen++] = tx1; verts[vLen++] = ty1; verts[vLen++] = z1;
+    verts[vLen++] = tx0; verts[vLen++] = ty1; verts[vLen++] = z1;
+
+    const v000 = base, v100 = base + 1, v110 = base + 2, v010 = base + 3;
+    const v001 = base + 4, v101 = base + 5, v111 = base + 6, v011 = base + 7;
+    tris[tLen++] = v001; tris[tLen++] = v101; tris[tLen++] = v111;
+    tris[tLen++] = v001; tris[tLen++] = v111; tris[tLen++] = v011;
+    tris[tLen++] = v000; tris[tLen++] = v010; tris[tLen++] = v110;
+    tris[tLen++] = v000; tris[tLen++] = v110; tris[tLen++] = v100;
+    tris[tLen++] = v010; tris[tLen++] = v000; tris[tLen++] = v001;
+    tris[tLen++] = v010; tris[tLen++] = v001; tris[tLen++] = v011;
+    tris[tLen++] = v100; tris[tLen++] = v110; tris[tLen++] = v111;
+    tris[tLen++] = v100; tris[tLen++] = v111; tris[tLen++] = v101;
+    tris[tLen++] = v110; tris[tLen++] = v010; tris[tLen++] = v011;
+    tris[tLen++] = v110; tris[tLen++] = v011; tris[tLen++] = v111;
+    tris[tLen++] = v000; tris[tLen++] = v100; tris[tLen++] = v101;
+    tris[tLen++] = v000; tris[tLen++] = v101; tris[tLen++] = v001;
+  };
+
+  return {
+    addPrism,
+    finish: (): MeshData => ({
+      vertices: verts.subarray(0, vLen),
+      triangles: tris.subarray(0, tLen),
+    }),
+  };
 }
 
 /**
@@ -1247,28 +723,7 @@ export function buildVoxelColumnMesh(
   const cellW = widthMm / cols;
   const cellH = heightMm / rows;
   const visited = new Uint8Array(cellCount);
-
-  let vCap = 4096 * 3;
-  let tCap = 6144 * 3;
-  let verts = new Float32Array(vCap);
-  let tris = new Uint32Array(tCap);
-  let vLen = 0;
-  let tLen = 0;
-
-  const ensureCapacity = (addV: number, addT: number) => {
-    if (vLen + addV > vCap) {
-      while (vCap < vLen + addV) vCap *= 2;
-      const next = new Float32Array(vCap);
-      next.set(verts.subarray(0, vLen));
-      verts = next;
-    }
-    if (tLen + addT > tCap) {
-      while (tCap < tLen + addT) tCap *= 2;
-      const next = new Uint32Array(tCap);
-      next.set(tris.subarray(0, tLen));
-      tris = next;
-    }
-  };
+  const builder = createVoxelPrismBuilder();
 
   const zAt = (layerIdx: number): number =>
     zLevels && layerIdx < zLevels.length ? zLevels[layerIdx] : layerIdx * layerHeightMm;
@@ -1315,51 +770,11 @@ export function buildVoxelColumnMesh(
       const y1 = (rows - r) * cellH;
       const z0 = zAt(lo);
       const z1 = zAt(hi);
-
-      ensureCapacity(24, 36);
-      const base = vLen / 3;
-      verts[vLen++] = x0; verts[vLen++] = y0; verts[vLen++] = z0;
-      verts[vLen++] = x1; verts[vLen++] = y0; verts[vLen++] = z0;
-      verts[vLen++] = x1; verts[vLen++] = y1; verts[vLen++] = z0;
-      verts[vLen++] = x0; verts[vLen++] = y1; verts[vLen++] = z0;
-      verts[vLen++] = x0; verts[vLen++] = y0; verts[vLen++] = z1;
-      verts[vLen++] = x1; verts[vLen++] = y0; verts[vLen++] = z1;
-      verts[vLen++] = x1; verts[vLen++] = y1; verts[vLen++] = z1;
-      verts[vLen++] = x0; verts[vLen++] = y1; verts[vLen++] = z1;
-
-      const v000 = base, v100 = base + 1, v110 = base + 2, v010 = base + 3;
-      const v001 = base + 4, v101 = base + 5, v111 = base + 6, v011 = base + 7;
-      tris[tLen++] = v001; tris[tLen++] = v101; tris[tLen++] = v111;
-      tris[tLen++] = v001; tris[tLen++] = v111; tris[tLen++] = v011;
-      tris[tLen++] = v000; tris[tLen++] = v010; tris[tLen++] = v110;
-      tris[tLen++] = v000; tris[tLen++] = v110; tris[tLen++] = v100;
-      tris[tLen++] = v010; tris[tLen++] = v000; tris[tLen++] = v001;
-      tris[tLen++] = v010; tris[tLen++] = v001; tris[tLen++] = v011;
-      tris[tLen++] = v100; tris[tLen++] = v110; tris[tLen++] = v111;
-      tris[tLen++] = v100; tris[tLen++] = v111; tris[tLen++] = v101;
-      tris[tLen++] = v110; tris[tLen++] = v010; tris[tLen++] = v011;
-      tris[tLen++] = v110; tris[tLen++] = v011; tris[tLen++] = v111;
-      tris[tLen++] = v000; tris[tLen++] = v100; tris[tLen++] = v101;
-      tris[tLen++] = v000; tris[tLen++] = v101; tris[tLen++] = v001;
+      builder.addPrism(x0, y0, x1, y1, z0, x0, y0, x1, y1, z1);
     }
   }
 
-  return {
-    vertices: verts.subarray(0, vLen),
-    triangles: tris.subarray(0, tLen),
-  };
-}
-
-export function getConnectorPocketDepthLayers(
-  filament: Pick<FilamentConfig, 'layerHeightMm' | 'baseLayers'> &
-    Partial<Pick<FilamentConfig, 'variableLayerHeights' | 'backingLayerHeightMm' | 'initialLayerHeightMm' | 'earlyLayerHeightMm' | 'whiteLayers' | 'useGrayFilament' | 'grayLayers'>>,
-  targetPocketDepthMm?: number
-): number {
-  const backingLh = filament.variableLayerHeights
-    ? Math.max(0.08, filament.backingLayerHeightMm ?? 0.2)
-    : Math.max(0.04, filament.layerHeightMm);
-  const target = Math.max(0.4, targetPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM);
-  return Math.max(2, Math.round(target / backingLh));
+  return builder.finish();
 }
 
 function triangulateLoopWithExactBoundary(
@@ -2888,27 +2303,7 @@ function buildSeamChamferedVoxelColumnMesh(
     return out;
   };
 
-  let vCap = 4096 * 3;
-  let tCap = 6144 * 3;
-  let verts = new Float32Array(vCap);
-  let tris = new Uint32Array(tCap);
-  let vLen = 0;
-  let tLen = 0;
-
-  const ensureCapacity = (addV: number, addT: number) => {
-    if (vLen + addV > vCap) {
-      while (vCap < vLen + addV) vCap *= 2;
-      const next = new Float32Array(vCap);
-      next.set(verts.subarray(0, vLen));
-      verts = next;
-    }
-    if (tLen + addT > tCap) {
-      while (tCap < tLen + addT) tCap *= 2;
-      const next = new Uint32Array(tCap);
-      next.set(tris.subarray(0, tLen));
-      tris = next;
-    }
-  };
+  const builder = createVoxelPrismBuilder();
 
   const emitPrism = (x0: number, y0: number, x1: number, y1: number, z0: number, z1: number) => {
     const i0 = insetAt(z0);
@@ -2916,41 +2311,18 @@ function buildSeamChamferedVoxelColumnMesh(
     const band0 = i0 > 1e-6 ? Math.min(Math.min(widthMm, heightMm) * 0.25, Math.max(0.8, i0 * 3)) : 0;
     const band1 = i1 > 1e-6 ? Math.min(Math.min(widthMm, heightMm) * 0.25, Math.max(0.8, i1 * 3)) : 0;
 
-    const bx0 = mapX(x0, i0, band0);
-    const bx1 = mapX(x1, i0, band0);
-    const by0 = mapY(y0, i0, band0);
-    const by1 = mapY(y1, i0, band0);
-
-    const tx0 = mapX(x0, i1, band1);
-    const tx1 = mapX(x1, i1, band1);
-    const ty0 = mapY(y0, i1, band1);
-    const ty1 = mapY(y1, i1, band1);
-
-    ensureCapacity(24, 36);
-    const base = vLen / 3;
-    verts[vLen++] = bx0; verts[vLen++] = by0; verts[vLen++] = z0;
-    verts[vLen++] = bx1; verts[vLen++] = by0; verts[vLen++] = z0;
-    verts[vLen++] = bx1; verts[vLen++] = by1; verts[vLen++] = z0;
-    verts[vLen++] = bx0; verts[vLen++] = by1; verts[vLen++] = z0;
-    verts[vLen++] = tx0; verts[vLen++] = ty0; verts[vLen++] = z1;
-    verts[vLen++] = tx1; verts[vLen++] = ty0; verts[vLen++] = z1;
-    verts[vLen++] = tx1; verts[vLen++] = ty1; verts[vLen++] = z1;
-    verts[vLen++] = tx0; verts[vLen++] = ty1; verts[vLen++] = z1;
-
-    const v000 = base, v100 = base + 1, v110 = base + 2, v010 = base + 3;
-    const v001 = base + 4, v101 = base + 5, v111 = base + 6, v011 = base + 7;
-    tris[tLen++] = v001; tris[tLen++] = v101; tris[tLen++] = v111;
-    tris[tLen++] = v001; tris[tLen++] = v111; tris[tLen++] = v011;
-    tris[tLen++] = v000; tris[tLen++] = v010; tris[tLen++] = v110;
-    tris[tLen++] = v000; tris[tLen++] = v110; tris[tLen++] = v100;
-    tris[tLen++] = v010; tris[tLen++] = v000; tris[tLen++] = v001;
-    tris[tLen++] = v010; tris[tLen++] = v001; tris[tLen++] = v011;
-    tris[tLen++] = v100; tris[tLen++] = v110; tris[tLen++] = v111;
-    tris[tLen++] = v100; tris[tLen++] = v111; tris[tLen++] = v101;
-    tris[tLen++] = v110; tris[tLen++] = v010; tris[tLen++] = v011;
-    tris[tLen++] = v110; tris[tLen++] = v011; tris[tLen++] = v111;
-    tris[tLen++] = v000; tris[tLen++] = v100; tris[tLen++] = v101;
-    tris[tLen++] = v000; tris[tLen++] = v101; tris[tLen++] = v001;
+    builder.addPrism(
+      mapX(x0, i0, band0),
+      mapY(y0, i0, band0),
+      mapX(x1, i0, band0),
+      mapY(y1, i0, band0),
+      z0,
+      mapX(x0, i1, band1),
+      mapY(y0, i1, band1),
+      mapX(x1, i1, band1),
+      mapY(y1, i1, band1),
+      z1
+    );
   };
 
   // Greedy-merge a (loArr, hiArr) grid into maximal rectangles, optionally respecting
@@ -3085,10 +2457,7 @@ function buildSeamChamferedVoxelColumnMesh(
     }
   }
 
-  return {
-    vertices: verts.subarray(0, vLen),
-    triangles: tris.subarray(0, tLen),
-  };
+  return builder.finish();
 }
 
 export interface BuildPanelPartsOptions {
@@ -4803,9 +4172,6 @@ function mergeMeshesWithOffsets(
   return { vertices, triangles };
 }
 
-/** Bambu Studio hard maximum plates per single .3mf project file (verified empirically against 02.09.02.65). */
-export const BAMBU_MAX_PLATES = 36;
-
 function buildConnectorPlateGroup(
   plateIndex: number,
   totalKeys: number,
@@ -5024,7 +4390,7 @@ export async function buildMultiPlateProject3mf(
   return { blob, plateCount };
 }
 
-export function buildPrintInstructions(
+function buildPrintInstructions(
   panels: PanelConfig[],
   layout: LayoutConfig,
   filament: FilamentConfig,
@@ -5119,17 +4485,6 @@ export function buildPrintInstructions(
   });
 
   return lines.join('\n');
-}
-
-export function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export async function generateAllPanelsZip(
@@ -5256,7 +4611,7 @@ export async function generateAllPanelsZip(
   return buildFastZipBlob(entries);
 }
 
-export function mergeMeshData(meshes: MeshData[]): MeshData {
+function mergeMeshData(meshes: MeshData[]): MeshData {
   let totalV = 0;
   let totalT = 0;
   for (const m of meshes) {
@@ -5396,7 +4751,7 @@ const STROKE_FONT: Record<string, Array<[number, number, number, number]>> = {
   ],
 };
 
-export function buildEmbossedTextMesh(
+function buildEmbossedTextMesh(
   text: string,
   originX: number,
   originY: number,

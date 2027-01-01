@@ -698,7 +698,7 @@ export function processPanelRgba(
  * Used both by `processPanel` and by the main thread when handing off raw RGBA
  * buffers to Web Workers for parallel export.
  */
-export function samplePanelSourceRgba(
+function samplePanelSourceRgba(
   source: PanelImageSource,
   panel: PanelConfig,
   allPanels: PanelConfig[],

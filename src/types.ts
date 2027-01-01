@@ -8,7 +8,7 @@ export type PrintOrientation = 'face-down' | 'face-up';
 export type ConnectorStyle = 'tab-hook' | 'tab-dovetail' | 'back-keys' | 'none';
 export type PreviewQuality = 'fast' | 'sharp' | 'ultra';
 export type FilamentColorId = 'black' | 'gray' | 'white';
-export type StatusSeverity = 'info' | 'success' | 'error';
+type StatusSeverity = 'info' | 'success' | 'error';
 
 export interface StatusNotice {
   severity: StatusSeverity;

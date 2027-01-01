@@ -71,42 +71,37 @@ export function InspectorPrintTab({
         </Field>
 
         <div className="grid-2 field">
-          <Field label="First layer" className="">
-            {(id) => (
-              <select
-                id={id}
-                className="select tabular"
-                value={filament.initialLayerHeightMm}
-                onChange={(e) =>
-                  onFilamentChange({ initialLayerHeightMm: Number(e.target.value) })
-                }
-              >
-                <option value={0.06}>0.06 mm</option>
-                <option value={0.08}>0.08 mm</option>
-                <option value={0.1}>0.10 mm</option>
-                <option value={0.12}>0.12 mm</option>
-                <option value={0.16}>0.16 mm</option>
-                <option value={0.2}>0.20 mm</option>
-              </select>
-            )}
-          </Field>
-          <Field label="Detail layer" className="">
-            {(id) => (
-              <select
-                id={id}
-                className="select tabular"
-                value={filament.layerHeightMm}
-                onChange={(e) => onFilamentChange({ layerHeightMm: Number(e.target.value) })}
-              >
-                <option value={0.06}>0.06 mm</option>
-                <option value={0.08}>0.08 mm</option>
-                <option value={0.1}>0.10 mm</option>
-                <option value={0.12}>0.12 mm</option>
-                <option value={0.16}>0.16 mm</option>
-                <option value={0.2}>0.20 mm</option>
-              </select>
-            )}
-          </Field>
+          {(
+            [
+              {
+                label: 'First layer',
+                key: 'initialLayerHeightMm',
+                value: filament.initialLayerHeightMm,
+              },
+              {
+                label: 'Detail layer',
+                key: 'layerHeightMm',
+                value: filament.layerHeightMm,
+              },
+            ] as const
+          ).map((field) => (
+            <Field key={field.key} label={field.label} className="">
+              {(id) => (
+                <select
+                  id={id}
+                  className="select tabular"
+                  value={field.value}
+                  onChange={(e) => onFilamentChange({ [field.key]: Number(e.target.value) })}
+                >
+                  {[0.06, 0.08, 0.1, 0.12, 0.16, 0.2].map((lh) => (
+                    <option key={lh} value={lh}>
+                      {lh.toFixed(2)} mm
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          ))}
         </div>
 
         <label className="checkbox-row" style={{ marginBottom: filament.variableLayerHeights ? 8 : 10 }}>
