@@ -819,41 +819,30 @@ export function CalibrationModal({
 
         {/* Simple 3-control setup bar */}
         <div className="cal-setup-bar">
-          <div className="cal-setup-group">
-            <span className="cal-setup-label">Foreground (front)</span>
-            <div className="cal-color-chips">
-              {COLOR_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`cal-chip ${foreground === opt.id ? 'active' : ''}`}
-                  aria-pressed={foreground === opt.id}
-                  onClick={() => selectForeground(opt.id)}
-                >
-                  <span className="cal-chip-dot" style={{ backgroundColor: opt.dot }} />
-                  <span>{opt.label}</span>
-                </button>
-              ))}
+          {(
+            [
+              { label: 'Foreground (front)', value: foreground, onSelect: selectForeground },
+              { label: 'Background (backing)', value: background, onSelect: selectBackground },
+            ] as const
+          ).map((group) => (
+            <div key={group.label} className="cal-setup-group">
+              <span className="cal-setup-label">{group.label}</span>
+              <div className="cal-color-chips">
+                {COLOR_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`cal-chip ${group.value === opt.id ? 'active' : ''}`}
+                    aria-pressed={group.value === opt.id}
+                    onClick={() => group.onSelect(opt.id)}
+                  >
+                    <span className="cal-chip-dot" style={{ backgroundColor: opt.dot }} />
+                    <span>{opt.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-
-          <div className="cal-setup-group">
-            <span className="cal-setup-label">Background (backing)</span>
-            <div className="cal-color-chips">
-              {COLOR_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`cal-chip ${background === opt.id ? 'active' : ''}`}
-                  aria-pressed={background === opt.id}
-                  onClick={() => selectBackground(opt.id)}
-                >
-                  <span className="cal-chip-dot" style={{ backgroundColor: opt.dot }} />
-                  <span>{opt.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+          ))}
 
           <div className="cal-setup-group">
             <span className="cal-setup-label">Variable layer height</span>

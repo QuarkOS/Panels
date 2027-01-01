@@ -22,9 +22,9 @@ export const DEFAULT_CONNECTOR_POCKET_DEPTH_MM = 2.2;
 export const DEFAULT_CONNECTOR_PROUD_MM = 0.6;
 export const CONNECTOR_MIN_BLACK_FLOOR_MM = 0.6;
 export const DEFAULT_SEAM_SEARCH_WINDOW_MM = 10;
-export const PLA_DENSITY_G_PER_MM3 = 0.00124;
+const PLA_DENSITY_G_PER_MM3 = 0.00124;
 export const TAB_PLATE_SHRINKAGE_PER_SIDE_MM = 0.075;
-export const TAB_SLOT_DEPTH_MM = 3.0;
+const TAB_SLOT_DEPTH_MM = 3.0;
 export const TAB_HOOK_PRONG_HEIGHT_MM = 2.4;
 export const TAB_HOOK_WEDGE_STRAP_HEIGHT_MM = 0.6;
 export const TAB_DOVETAIL_HEIGHT_MM = 2.8;
@@ -171,7 +171,7 @@ export interface ConnectorFilamentImpact {
   totalKeys: number;
 }
 
-export interface SeamVisibilityMetric {
+interface SeamVisibilityMetric {
   axis: 'horizontal' | 'vertical';
   seamIndex: number;
   nominalCell: number;
@@ -380,6 +380,98 @@ export function estimateConnectorFilamentImpact(
   };
 }
 
+interface SeamLineEval {
+  meanLum: number;
+  detailEnergy: number;
+  crossEdge: number;
+}
+
+function scoreSeamLine(m: SeamLineEval): number {
+  return 0.68 * m.meanLum + 0.22 * m.detailEnergy + 0.18 * (1 - Math.min(1, m.crossEdge));
+}
+
+function searchAxisSeamCuts(params: {
+  axis: 'horizontal' | 'vertical';
+  segCount: number;
+  totalCells: number;
+  spanMm: number;
+  maxPlateSpanMm: number;
+  windowMm: number;
+  enabled: boolean;
+  evalLine: (index: number) => SeamLineEval;
+  seamsOut: SeamVisibilityMetric[];
+}): number[] {
+  const { axis, segCount, totalCells, spanMm, maxPlateSpanMm, windowMm, enabled, evalLine, seamsOut } =
+    params;
+  const cuts: number[] = [0];
+  const cellMm = spanMm / totalCells;
+  const minSegCells = Math.max(1, Math.ceil(Math.min(40, (spanMm / segCount) * 0.6) / cellMm));
+  const maxSegCells = Number.isFinite(maxPlateSpanMm)
+    ? Math.max(minSegCells, Math.floor(maxPlateSpanMm / cellMm))
+    : totalCells;
+  const winCells = Math.round(windowMm / cellMm);
+
+  for (let i = 1; i < segCount; i++) {
+    const nom = Math.floor((i * totalCells) / segCount);
+    const prev = cuts[cuts.length - 1];
+    const minCut = Math.max(
+      prev + minSegCells,
+      totalCells - (segCount - i) * maxSegCells,
+      nom - winCells
+    );
+    const maxCut = Math.min(
+      totalCells - (segCount - i) * minSegCells,
+      prev + maxSegCells,
+      nom + winCells
+    );
+    const nomMetrics = evalLine(nom);
+    const nomScore = scoreSeamLine(nomMetrics);
+
+    let chosen = nom;
+    let chosenMetrics = nomMetrics;
+    let chosenScore = nomScore;
+
+    if (enabled && winCells > 0 && maxCut >= minCut) {
+      chosenScore = Infinity;
+      for (let cand = minCut; cand <= maxCut; cand++) {
+        const m = evalLine(cand);
+        const centerPenalty = 0.002 * (Math.abs(cand - nom) / Math.max(1, winCells));
+        const score = scoreSeamLine(m) + centerPenalty;
+        if (score < chosenScore) {
+          chosenScore = score;
+          chosen = cand;
+          chosenMetrics = m;
+        }
+      }
+      chosenScore = scoreSeamLine(chosenMetrics);
+    }
+
+    cuts.push(chosen);
+    const improvement =
+      nomMetrics.meanLum > 1e-6
+        ? ((nomMetrics.meanLum - chosenMetrics.meanLum) / nomMetrics.meanLum) * 100
+        : 0;
+    seamsOut.push({
+      axis,
+      seamIndex: i,
+      nominalCell: nom,
+      chosenCell: chosen,
+      nominalPosMm: nom * cellMm,
+      chosenPosMm: chosen * cellMm,
+      shiftMm: (chosen - nom) * cellMm,
+      nominalMeanLuminance: nomMetrics.meanLum,
+      chosenMeanLuminance: chosenMetrics.meanLum,
+      nominalDetailEnergy: nomMetrics.detailEnergy,
+      chosenDetailEnergy: chosenMetrics.detailEnergy,
+      nominalScore: nomScore,
+      chosenScore,
+      darknessImprovementPct: improvement,
+    });
+  }
+  cuts.push(totalCells);
+  return cuts;
+}
+
 export function computeContentAwareSeamCuts(
   processed: Pick<ProcessedPanel, 'cols' | 'rows' | 'widthMm' | 'heightMm' | 'layerGrid' | 'floatLayerGrid'>,
   plan: { segCols: number; segRows: number },
@@ -425,176 +517,86 @@ export function computeContentAwareSeamCuts(
     return v < 0 ? 0 : v > 1 ? 1 : v;
   };
 
-  const evalRow = (r: number) => {
+  const evalRow = (r: number): SeamLineEval => {
     let lumSum = 0;
-    let detailSum = 0;
+    let alongSum = 0;
+    let crossSum = 0;
     for (let c = 0; c < cols; c++) {
-      const l = lumAt(r, c);
-      lumSum += l;
-      const gx = Math.abs(lumAt(r, c + 1) - lumAt(r, c - 1));
-      const gy = Math.abs(l - lumAt(r - 1, c)) + Math.abs(lumAt(r + 1, c) - l);
-      detailSum += (gx + gy) / 3;
+      lumSum += lumAt(r, c);
+      alongSum += Math.abs(lumAt(r, c + 1) - lumAt(r, c - 1)) * 0.5;
+      crossSum += Math.abs(lumAt(r + 1, c) - lumAt(r - 1, c));
     }
     return {
       meanLum: lumSum / cols,
-      detailEnergy: detailSum / cols,
+      detailEnergy: alongSum / cols,
+      crossEdge: crossSum / cols,
     };
   };
 
-  const evalCol = (localC: number) => {
+  const evalCol = (localC: number): SeamLineEval => {
     const srcC = isFaceDown ? maxC - localC : localC;
     let lumSum = 0;
-    let detailSum = 0;
+    let alongSum = 0;
+    let crossSum = 0;
     for (let r = 0; r < rows; r++) {
-      const l = lumAt(r, srcC);
-      lumSum += l;
-      const gy = Math.abs(lumAt(r + 1, srcC) - lumAt(r - 1, srcC));
-      const gx = Math.abs(l - lumAt(r, srcC - 1)) + Math.abs(lumAt(r, srcC + 1) - l);
-      detailSum += (gx + gy) / 3;
+      lumSum += lumAt(r, srcC);
+      alongSum += Math.abs(lumAt(r + 1, srcC) - lumAt(r - 1, srcC)) * 0.5;
+      crossSum += Math.abs(lumAt(r, srcC + 1) - lumAt(r, srcC - 1));
     }
     return {
       meanLum: lumSum / rows,
-      detailEnergy: detailSum / rows,
+      detailEnergy: alongSum / rows,
+      crossEdge: crossSum / rows,
     };
   };
 
-  const rowCuts: number[] = [0];
-  const colCuts: number[] = [0];
+  let maxPlateSpanX = Infinity;
+  let maxPlateSpanY = Infinity;
+  if (options?.plateWidthMm && options?.plateHeightMm) {
+    const usableW = Math.max(40, options.plateWidthMm - 16);
+    const usableH = Math.max(40, options.plateHeightMm - 16);
+    const fitsNormal =
+      processed.widthMm / segCols <= usableW + 1e-6 &&
+      processed.heightMm / segRows <= usableH + 1e-6;
+    const fitsRotated =
+      processed.widthMm / segCols <= usableH + 1e-6 &&
+      processed.heightMm / segRows <= usableW + 1e-6;
+    if (fitsNormal && !fitsRotated) {
+      maxPlateSpanX = usableW;
+      maxPlateSpanY = usableH;
+    } else if (fitsRotated && !fitsNormal) {
+      maxPlateSpanX = usableH;
+      maxPlateSpanY = usableW;
+    } else {
+      const maxSpan = Math.max(usableW, usableH);
+      maxPlateSpanX = maxSpan;
+      maxPlateSpanY = maxSpan;
+    }
+  }
+
   const seams: SeamVisibilityMetric[] = [];
-  const maxPlateSpan =
-    options?.plateWidthMm && options?.plateHeightMm
-      ? Math.max(options.plateWidthMm, options.plateHeightMm) - 16
-      : Infinity;
-
-  const cellMmY = processed.heightMm / totalCellsY;
-  const minSegCellsY = Math.max(
-    1,
-    Math.ceil(Math.min(40, (processed.heightMm / segRows) * 0.6) / cellMmY)
-  );
-  const maxSegCellsY = Number.isFinite(maxPlateSpan)
-    ? Math.max(minSegCellsY, Math.floor(maxPlateSpan / cellMmY))
-    : totalCellsY;
-  const winCellsY = Math.round(windowMm / cellMmY);
-
-  for (let i = 1; i < segRows; i++) {
-    const nom = Math.floor((i * totalCellsY) / segRows);
-    const prev = rowCuts[rowCuts.length - 1];
-    const minCut = Math.max(prev + minSegCellsY, nom - winCellsY);
-    const maxCut = Math.min(
-      totalCellsY - (segRows - i) * minSegCellsY,
-      prev + maxSegCellsY,
-      nom + winCellsY
-    );
-    const nomMetrics = evalRow(nom);
-    const nomScore = 0.7 * nomMetrics.meanLum + 0.3 * nomMetrics.detailEnergy;
-
-    let chosen = nom;
-    let chosenMetrics = nomMetrics;
-    let chosenScore = nomScore;
-
-    if (enabled && winCellsY > 0 && maxCut >= minCut) {
-      chosenScore = Infinity;
-      for (let cand = minCut; cand <= maxCut; cand++) {
-        const m = evalRow(cand);
-        const centerPenalty = 0.002 * (Math.abs(cand - nom) / Math.max(1, winCellsY));
-        const score = 0.7 * m.meanLum + 0.3 * m.detailEnergy + centerPenalty;
-        if (score < chosenScore) {
-          chosenScore = score;
-          chosen = cand;
-          chosenMetrics = m;
-        }
-      }
-      chosenScore = 0.7 * chosenMetrics.meanLum + 0.3 * chosenMetrics.detailEnergy;
-    }
-
-    rowCuts.push(chosen);
-    const improvement =
-      nomMetrics.meanLum > 1e-6
-        ? ((nomMetrics.meanLum - chosenMetrics.meanLum) / nomMetrics.meanLum) * 100
-        : 0;
-    seams.push({
-      axis: 'horizontal',
-      seamIndex: i,
-      nominalCell: nom,
-      chosenCell: chosen,
-      nominalPosMm: nom * cellMmY,
-      chosenPosMm: chosen * cellMmY,
-      shiftMm: (chosen - nom) * cellMmY,
-      nominalMeanLuminance: nomMetrics.meanLum,
-      chosenMeanLuminance: chosenMetrics.meanLum,
-      nominalDetailEnergy: nomMetrics.detailEnergy,
-      chosenDetailEnergy: chosenMetrics.detailEnergy,
-      nominalScore: nomScore,
-      chosenScore,
-      darknessImprovementPct: improvement,
-    });
-  }
-  rowCuts.push(totalCellsY);
-
-  const cellMmX = processed.widthMm / totalCellsX;
-  const minSegCellsX = Math.max(
-    1,
-    Math.ceil(Math.min(40, (processed.widthMm / segCols) * 0.6) / cellMmX)
-  );
-  const maxSegCellsX = Number.isFinite(maxPlateSpan)
-    ? Math.max(minSegCellsX, Math.floor(maxPlateSpan / cellMmX))
-    : totalCellsX;
-  const winCellsX = Math.round(windowMm / cellMmX);
-
-  for (let j = 1; j < segCols; j++) {
-    const nom = Math.floor((j * totalCellsX) / segCols);
-    const prev = colCuts[colCuts.length - 1];
-    const minCut = Math.max(prev + minSegCellsX, nom - winCellsX);
-    const maxCut = Math.min(
-      totalCellsX - (segCols - j) * minSegCellsX,
-      prev + maxSegCellsX,
-      nom + winCellsX
-    );
-    const nomMetrics = evalCol(nom);
-    const nomScore = 0.7 * nomMetrics.meanLum + 0.3 * nomMetrics.detailEnergy;
-
-    let chosen = nom;
-    let chosenMetrics = nomMetrics;
-    let chosenScore = nomScore;
-
-    if (enabled && winCellsX > 0 && maxCut >= minCut) {
-      chosenScore = Infinity;
-      for (let cand = minCut; cand <= maxCut; cand++) {
-        const m = evalCol(cand);
-        const centerPenalty = 0.002 * (Math.abs(cand - nom) / Math.max(1, winCellsX));
-        const score = 0.7 * m.meanLum + 0.3 * m.detailEnergy + centerPenalty;
-        if (score < chosenScore) {
-          chosenScore = score;
-          chosen = cand;
-          chosenMetrics = m;
-        }
-      }
-      chosenScore = 0.7 * chosenMetrics.meanLum + 0.3 * chosenMetrics.detailEnergy;
-    }
-
-    colCuts.push(chosen);
-    const improvement =
-      nomMetrics.meanLum > 1e-6
-        ? ((nomMetrics.meanLum - chosenMetrics.meanLum) / nomMetrics.meanLum) * 100
-        : 0;
-    seams.push({
-      axis: 'vertical',
-      seamIndex: j,
-      nominalCell: nom,
-      chosenCell: chosen,
-      nominalPosMm: nom * cellMmX,
-      chosenPosMm: chosen * cellMmX,
-      shiftMm: (chosen - nom) * cellMmX,
-      nominalMeanLuminance: nomMetrics.meanLum,
-      chosenMeanLuminance: chosenMetrics.meanLum,
-      nominalDetailEnergy: nomMetrics.detailEnergy,
-      chosenDetailEnergy: chosenMetrics.detailEnergy,
-      nominalScore: nomScore,
-      chosenScore,
-      darknessImprovementPct: improvement,
-    });
-  }
-  colCuts.push(totalCellsX);
+  const rowCuts = searchAxisSeamCuts({
+    axis: 'horizontal',
+    segCount: segRows,
+    totalCells: totalCellsY,
+    spanMm: processed.heightMm,
+    maxPlateSpanMm: maxPlateSpanY,
+    windowMm,
+    enabled,
+    evalLine: evalRow,
+    seamsOut: seams,
+  });
+  const colCuts = searchAxisSeamCuts({
+    axis: 'vertical',
+    segCount: segCols,
+    totalCells: totalCellsX,
+    spanMm: processed.widthMm,
+    maxPlateSpanMm: maxPlateSpanX,
+    windowMm,
+    enabled,
+    evalLine: evalCol,
+    seamsOut: seams,
+  });
 
   const avgNominalLuminance =
     seams.length > 0

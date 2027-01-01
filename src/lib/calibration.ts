@@ -46,7 +46,7 @@ export function linearToSrgb(lin: number): number {
 }
 
 /** Convert sRGB [0..1] to linear reflectance [0..1]. */
-export function srgbToLinear(srgb: number): number {
+function srgbToLinear(srgb: number): number {
   const c = Math.max(0, Math.min(1, srgb));
   if (c <= 0.04045) {
     return c / 12.92;
@@ -498,16 +498,25 @@ export function luminanceToPaletteEntry(lum: number, palette: DualBackingEntry[]
  * `[curve[0] .. curve[N]]` so A4-referenced curves (e.g. 28%..82%) never crush
  * shadows or clip highlights.
  */
-export function luminanceToLayer(lum: number, curve: number[]): number {
+function mapLuminanceToCurveTarget(
+  lum: number,
+  curve: number[]
+): { kind: 'edge'; value: number } | { kind: 'target'; value: number } {
   const clamped = Math.max(0, Math.min(1, lum));
-  if (curve.length <= 1) return 0;
+  if (curve.length <= 1) return { kind: 'edge', value: 0 };
   const minC = curve[0];
   const maxC = curve[curve.length - 1];
   const spanC = maxC - minC;
-  if (spanC < 1e-6) return 0;
-  const target = minC + clamped * spanC;
-  if (clamped <= 0) return 0;
-  if (clamped >= 1) return curve.length - 1;
+  if (spanC < 1e-6) return { kind: 'edge', value: 0 };
+  if (clamped <= 0) return { kind: 'edge', value: 0 };
+  if (clamped >= 1) return { kind: 'edge', value: curve.length - 1 };
+  return { kind: 'target', value: minC + clamped * spanC };
+}
+
+export function luminanceToLayer(lum: number, curve: number[]): number {
+  const mapped = mapLuminanceToCurveTarget(lum, curve);
+  if (mapped.kind === 'edge') return mapped.value;
+  const target = mapped.value;
 
   let bestIdx = 0;
   let bestDist = Infinity;
@@ -528,15 +537,9 @@ export function luminanceToLayer(lum: number, curve: number[]): number {
  * Used for smooth Marching-Squares contour edges and non-pixelated slopes.
  */
 export function luminanceToContinuousLayer(lum: number, curve: number[]): number {
-  const clamped = Math.max(0, Math.min(1, lum));
-  if (curve.length <= 1) return 0;
-  const minC = curve[0];
-  const maxC = curve[curve.length - 1];
-  const spanC = maxC - minC;
-  if (spanC < 1e-6) return 0;
-  const target = minC + clamped * spanC;
-  if (clamped <= 0) return 0;
-  if (clamped >= 1) return curve.length - 1;
+  const mapped = mapLuminanceToCurveTarget(lum, curve);
+  if (mapped.kind === 'edge') return mapped.value;
+  const target = mapped.value;
 
   for (let i = 0; i < curve.length - 1; i++) {
     const lo = curve[i];

@@ -1,9 +1,9 @@
 import type { FilamentConfig, LayoutConfig, PanelConfig, ToneConfig } from '../types';
 
-export const WORKSPACE_DB_NAME = 'panelforge_workspace_v1';
-export const WORKSPACE_DB_VERSION = 1;
-export const WORKSPACE_STORE_NAME = 'drafts';
-export const ACTIVE_DRAFT_KEY = 'active';
+const WORKSPACE_DB_NAME = 'panelforge_workspace_v1';
+const WORKSPACE_DB_VERSION = 1;
+const WORKSPACE_STORE_NAME = 'drafts';
+const ACTIVE_DRAFT_KEY = 'active';
 
 export interface PersistedWorkspaceDraft {
   version: 1;
@@ -29,6 +29,33 @@ export function cacheSourceBlob(
   sourceBlobCache.set(source, Promise.resolve(blob));
 }
 
+export function renderSourceToScaledCanvas(
+  source: HTMLCanvasElement | HTMLImageElement,
+  maxDim = 2400
+): HTMLCanvasElement | null {
+  const srcW =
+    source instanceof HTMLCanvasElement
+      ? source.width
+      : source.naturalWidth || source.width;
+  const srcH =
+    source instanceof HTMLCanvasElement
+      ? source.height
+      : source.naturalHeight || source.height;
+  if (srcW <= 0 || srcH <= 0) return null;
+
+  const scale = Math.min(1, maxDim / Math.max(1, Math.max(srcW, srcH)));
+  const outW = Math.max(1, Math.round(srcW * scale));
+  const outH = Math.max(1, Math.round(srcH * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(source, 0, 0, outW, outH);
+  return canvas;
+}
+
 export function sourceToBlob(
   source: HTMLCanvasElement | HTMLImageElement,
   maxDim = 2400
@@ -38,32 +65,11 @@ export function sourceToBlob(
 
   const promise = new Promise<Blob | null>((resolve) => {
     try {
-      const srcW =
-        source instanceof HTMLCanvasElement
-          ? source.width
-          : source.naturalWidth || source.width;
-      const srcH =
-        source instanceof HTMLCanvasElement
-          ? source.height
-          : source.naturalHeight || source.height;
-      if (srcW <= 0 || srcH <= 0) {
+      const canvas = renderSourceToScaledCanvas(source, maxDim);
+      if (!canvas) {
         resolve(null);
         return;
       }
-
-      const scale = Math.min(1, maxDim / Math.max(1, Math.max(srcW, srcH)));
-      const outW = Math.max(1, Math.round(srcW * scale));
-      const outH = Math.max(1, Math.round(srcH * scale));
-
-      const canvas = document.createElement('canvas');
-      canvas.width = outW;
-      canvas.height = outH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        resolve(null);
-        return;
-      }
-      ctx.drawImage(source, 0, 0, outW, outH);
 
       canvas.toBlob(
         (webpBlob) => {

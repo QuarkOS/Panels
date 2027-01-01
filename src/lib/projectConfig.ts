@@ -12,6 +12,7 @@ import type {
   RampPairKey,
   ToneConfig,
 } from '../types';
+import { renderSourceToScaledCanvas } from './workspaceStorage';
 
 const VALID_MAPPING_MODES: readonly MappingMode[] = ['wall', 'boxes', 'panel'];
 const VALID_CONNECTOR_STYLES: readonly ConnectorStyle[] = [
@@ -461,31 +462,14 @@ export function mergeImportedFilament(
  * Serialize an HTMLImageElement or HTMLCanvasElement to a portable data URL
  * (capped at 2400px max dimension so saved configs stay fast while crisp).
  */
-export function serializeSourceToDataUrl(
+function serializeSourceToDataUrl(
   source: HTMLImageElement | HTMLCanvasElement,
   maxDim = 2400
 ): string {
-  const srcW =
-    source instanceof HTMLCanvasElement
-      ? source.width
-      : source.naturalWidth || source.width;
-  const srcH =
-    source instanceof HTMLCanvasElement
-      ? source.height
-      : source.naturalHeight || source.height;
-
-  const scale = Math.min(1, maxDim / Math.max(1, Math.max(srcW, srcH)));
-  const outW = Math.max(1, Math.round(srcW * scale));
-  const outH = Math.max(1, Math.round(srcH * scale));
-
-  const canvas = document.createElement('canvas');
-  canvas.width = outW;
-  canvas.height = outH;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
+  const canvas = renderSourceToScaledCanvas(source, maxDim);
+  if (!canvas) {
     throw new Error('Could not create canvas context for config export');
   }
-  ctx.drawImage(source, 0, 0, outW, outH);
 
   // Use WebP when smaller for photographic images, falling back to PNG
   const webp = canvas.toDataURL('image/webp', 0.92);
