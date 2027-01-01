@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { CropBox, LayoutConfig, PanelConfig } from '../types';
 import { getPanelHeightMm } from '../lib/imageProcessor';
-import { computePanelSections, getPocketPositionsAlongSeam, isConnectorEnabled } from '../lib/mesh3mf';
+import { computePanelSections, getPocketPositionsAlongSeam, isConnectorEnabled } from '../lib/panelPlanning';
 
 interface CropCanvasProps {
   source: HTMLImageElement | HTMLCanvasElement;
