@@ -8,7 +8,7 @@ import {
   isConnectorEnabled,
   type ContentAwareSeamPlan,
   type PanelSectionPlan,
-} from './mesh3mf';
+} from './panelPlanning';
 
 export interface PreviewSeamLine {
   axis: 'horizontal' | 'vertical';

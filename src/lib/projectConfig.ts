@@ -212,7 +212,7 @@ function validateLayout(raw: unknown): LayoutConfig {
     ),
     connectorElephantFootMm: optionalFiniteNumber(
       raw.connectorElephantFootMm,
-      0.15,
+      0,
       section,
       'elephant foot compensation',
       { min: 0 }

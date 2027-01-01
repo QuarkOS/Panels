@@ -9,7 +9,7 @@ import type {
   ProcessedPanel,
 } from '../types';
 import { getActiveCurve } from '../lib/calibration';
-import { getConnectorPocketDepthLayers } from '../lib/mesh3mf';
+import { getConnectorPocketDepthLayers } from '../lib/panelPlanning';
 import { computePreviewSeamGeometry, disposeObject3D } from '../lib/previewSeams';
 import { PanelSwitcher } from './PanelSwitcher';
 

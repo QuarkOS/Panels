@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CropBox,
   ExportProgress,
@@ -30,7 +30,7 @@ import {
   DEFAULT_CONNECTOR_STYLE,
   downloadBlob,
   isConnectorEnabled,
-} from './lib/mesh3mf';
+} from './lib/panelPlanning';
 import { ExportWorkerClient } from './lib/exportClient';
 import { PanelPreviewCache } from './lib/previewCache';
 import { createSampleArtworkCanvas } from './lib/sampleArt';
@@ -55,9 +55,12 @@ import { TopBar, type SaveStatus } from './components/TopBar';
 import { ActionToast, type ToastNotice } from './components/ActionToast';
 import { WallCanvas } from './components/WallCanvas';
 import { Inspector, type StaggerPresetId } from './components/Inspector';
-import { CalibrationModal } from './components/CalibrationModal';
 import { ErrorBoundary, ErrorFallbackCard } from './components/ErrorBoundary';
 import './App.css';
+
+const CalibrationModal = lazy(() =>
+  import('./components/CalibrationModal').then((m) => ({ default: m.CalibrationModal }))
+);
 
 function getErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof Error && err.message.trim().length > 0) {
@@ -182,7 +185,7 @@ export function App() {
     connectorPocketDepthMm: 2.2,
     connectorProudMm: 0.6,
     connectorRibHeightMm: 2.8,
-    connectorElephantFootMm: 0.15,
+    connectorElephantFootMm: 0,
     seamContentAware: true,
     seamSearchWindowMm: 10,
     seamShiplap: true,
@@ -1134,11 +1137,13 @@ export function App() {
             />
           )}
         >
-          <CalibrationModal
-            filament={filament}
-            onFilamentChange={(patch) => setFilament((prev) => ({ ...prev, ...patch }))}
-            onClose={() => setCalibrationOpen(false)}
-          />
+          <Suspense fallback={null}>
+            <CalibrationModal
+              filament={filament}
+              onFilamentChange={(patch) => setFilament((prev) => ({ ...prev, ...patch }))}
+              onClose={() => setCalibrationOpen(false)}
+            />
+          </Suspense>
         </ErrorBoundary>
       )}
     </div>

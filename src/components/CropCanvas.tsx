@@ -7,7 +7,7 @@ import {
   getPocketPositionsAlongSeam,
   isConnectorEnabled,
   type NormalizedSeamPositions,
-} from '../lib/mesh3mf';
+} from '../lib/panelPlanning';
 
 interface CropCanvasProps {
   source: HTMLImageElement | HTMLCanvasElement;

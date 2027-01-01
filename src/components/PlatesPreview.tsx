@@ -14,7 +14,7 @@ import {
   getPocketPositionsAlongSeam,
   isConnectorEnabled,
   isTabConnectorStyle,
-} from '../lib/mesh3mf';
+} from '../lib/panelPlanning';
 import { PanelSwitcher } from './PanelSwitcher';
 
 interface PlatesPreviewProps {
@@ -50,8 +50,10 @@ function PlateSegmentCanvas({
     if (!canvas || !sourceCanvas) return;
     const sw = Math.max(1, cEnd - cStart);
     const sh = Math.max(1, rEnd - rStart);
-    canvas.width = sw;
-    canvas.height = sh;
+    if (canvas.width !== sw || canvas.height !== sh) {
+      canvas.width = sw;
+      canvas.height = sh;
+    }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 

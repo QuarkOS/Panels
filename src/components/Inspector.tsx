@@ -41,7 +41,7 @@ import {
   isTabConnectorStyle,
   resolveConnectorGeometry,
   TAB_PLATE_SHRINKAGE_PER_SIDE_MM,
-} from '../lib/mesh3mf';
+} from '../lib/panelPlanning';
 import { PanelSwitcher } from './PanelSwitcher';
 
 export type StaggerPresetId =
@@ -968,7 +968,7 @@ export function Inspector({
                               text="Slightly bevels the bottom print edge along seams so first-layer squish (elephant foot) does not stop panels from meeting flush."
                             />
                           }
-                          value={`${(layout.connectorElephantFootMm ?? 0.15).toFixed(2)} mm`}
+                          value={`${(layout.connectorElephantFootMm ?? 0).toFixed(2)} mm`}
                         >
                           {(id) => (
                             <input
@@ -978,7 +978,7 @@ export function Inspector({
                               min={0}
                               max={0.3}
                               step={0.05}
-                              value={layout.connectorElephantFootMm ?? 0.15}
+                              value={layout.connectorElephantFootMm ?? 0}
                               onChange={(e) =>
                                 onLayoutChange({ connectorElephantFootMm: Number(e.target.value) })
                               }

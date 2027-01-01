@@ -207,6 +207,33 @@ export function computeDefaultCropBoxes(
   }));
 }
 
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+
+function packRgba(r: number, g: number, b: number, a = 255): number {
+  return IS_LITTLE_ENDIAN
+    ? ((a << 24) | (b << 16) | (g << 8) | r) >>> 0
+    : ((r << 24) | (g << 16) | (b << 8) | a) >>> 0;
+}
+
+const LUT_SIZE = 4096;
+const LUT_MAX = LUT_SIZE - 1;
+
+let sharedOffscreenCanvas: HTMLCanvasElement | null = null;
+let sharedOffscreenCtx: CanvasRenderingContext2D | null = null;
+
+function getSharedOffscreenContext(cols: number, rows: number): CanvasRenderingContext2D {
+  if (!sharedOffscreenCanvas) {
+    sharedOffscreenCanvas = document.createElement('canvas');
+    sharedOffscreenCtx = sharedOffscreenCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (!sharedOffscreenCtx) {
+    throw new Error('Could not acquire 2D canvas context');
+  }
+  if (sharedOffscreenCanvas.width !== cols) sharedOffscreenCanvas.width = cols;
+  if (sharedOffscreenCanvas.height !== rows) sharedOffscreenCanvas.height = rows;
+  return sharedOffscreenCtx;
+}
+
 /** Apply tone controls (brightness, contrast, gamma, black crush, white clip, invert). */
 function applyTone(rawLum: number, tone: ToneConfig): number {
   let v = rawLum;
@@ -238,6 +265,31 @@ function applyTone(rawLum: number, tone: ToneConfig): number {
   return Math.max(0, Math.min(1, v));
 }
 
+function buildToneLut(tone: ToneConfig): Float32Array {
+  const lut = new Float32Array(LUT_SIZE);
+  const invert = tone.invert;
+  const brightShift = (tone.brightness / 100) * 0.45;
+  const cFactor = Math.pow((tone.contrast + 100) / 100, 1.4);
+  const useGamma = tone.gamma !== 1;
+  const invGamma = useGamma ? 1 / Math.max(0.2, tone.gamma) : 1;
+  const bMin = (tone.blackCrush / 100) * 0.48;
+  const wMax = 1 - (tone.whiteClip / 100) * 0.48;
+  const hasRange = wMax > bMin + 0.01;
+  const invRange = hasRange ? 1 / (wMax - bMin) : 0;
+
+  for (let i = 0; i < LUT_SIZE; i++) {
+    let v = i / LUT_MAX;
+    if (invert) v = 1 - v;
+    v = (v + brightShift - 0.5) * cFactor + 0.5;
+    if (v <= 0) v = 0;
+    else if (v >= 1) v = 1;
+    if (useGamma) v = Math.pow(v, invGamma);
+    v = hasRange ? (v - bMin) * invRange : v >= bMin ? 1 : 0;
+    lut[i] = v <= 0 ? 0 : v >= 1 ? 1 : v;
+  }
+  return lut;
+}
+
 /**
  * Color ramp for the "Layer map" preview mode: deep slate-black -> cool blue -> cyan -> bright white.
  */
@@ -266,6 +318,13 @@ export function layerStepToMapColor(step: number, maxStep: number): [number, num
     Math.round(197 + u * 55),
     Math.round(232 + u * 20),
   ];
+}
+
+function makeEmptyImageData(): ImageData {
+  if (typeof ImageData !== 'undefined') {
+    return new ImageData(1, 1);
+  }
+  return { width: 1, height: 1, data: new Uint8ClampedArray(4), colorSpace: 'srgb' } as ImageData;
 }
 
 /**
@@ -321,11 +380,198 @@ export function computePanelGridSize(
 }
 
 /**
- * Sample the cropped source image pixels for a single panel into an ImageData of size (cols x rows).
- * Uses OffscreenCanvas when running in a Web Worker (or when `preferOffscreen` is enabled),
- * otherwise uses an HTMLCanvasElement on the main thread.
+ * Pure RGBA-to-ProcessedPanel core (DOM-free, usable in Web Workers and main thread).
  */
-export function samplePanelImageData(
+export function processPanelRgba(
+  srcBytes: Uint8ClampedArray,
+  cols: number,
+  rows: number,
+  exactCols: number,
+  exactRows: number,
+  panelId: number,
+  widthMm: number,
+  heightMm: number,
+  yOffsetMm: number,
+  filament: FilamentConfig,
+  tone: ToneConfig,
+  options: { forExport?: boolean; sourceData?: ImageData } = {}
+): ProcessedPanel {
+  const pixelCount = cols * rows;
+  const curve = getActiveCurve(filament);
+  const activeKeys = getActiveRampKeys(filament);
+  const useMultiPalette = activeKeys.length > 1 || activeKeys[0] !== 'white-on-black';
+  const palette = useMultiPalette ? buildDualBackingPalette(filament) : null;
+  const totalSteps = getTotalDetailLayers(filament);
+
+  const layerGrid = new Uint8Array(pixelCount);
+  const floatLayerGrid = new Float32Array(pixelCount);
+  const backingGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
+  const fgGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
+  const bgGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
+  const colorCode = (id: 'black' | 'gray' | 'white') => (id === 'black' ? 0 : id === 'gray' ? 1 : 2);
+
+  const buildPreview = !options.forExport;
+  const simulatedData = buildPreview ? createImageDataBuffer(cols, rows) : makeEmptyImageData();
+  const layerMapData = buildPreview ? createImageDataBuffer(cols, rows) : makeEmptyImageData();
+  const simU32 = buildPreview ? new Uint32Array(simulatedData.data.buffer) : null;
+  const mapU32 = buildPreview ? new Uint32Array(layerMapData.data.buffer) : null;
+
+  const mapColorU32 = new Uint32Array(totalSteps + 1);
+  for (let s = 0; s <= totalSteps; s++) {
+    const [mr, mg, mb] = layerStepToMapColor(s, totalSteps);
+    mapColorU32[s] = packRgba(mr, mg, mb);
+  }
+
+  const toneLut = buildToneLut(tone);
+  const ditherStrength = filament.dithering === 'bayer' ? 1 / Math.max(4, totalSteps * 1.1) : 0;
+  // Scale factor mapping 0.2126*R + 0.7152*G + 0.0722*B (in 0..255) -> 0..LUT_MAX
+  const lumScale = LUT_MAX / 255;
+
+  if (palette && backingGrid && fgGrid && bgGrid) {
+    const stepLut = new Uint8Array(LUT_SIZE);
+    const fgLut = new Uint8Array(LUT_SIZE);
+    const bgLut = new Uint8Array(LUT_SIZE);
+    const backingLut = new Uint8Array(LUT_SIZE);
+    const simLutU32 = new Uint32Array(LUT_SIZE);
+
+    for (let i = 0; i < LUT_SIZE; i++) {
+      const entry = luminanceToPaletteEntry(i / LUT_MAX, palette);
+      stepLut[i] = entry.layers;
+      fgLut[i] = colorCode(entry.foreground);
+      bgLut[i] = colorCode(entry.background);
+      backingLut[i] = entry.background === 'gray' ? 1 : 0;
+      const sv = Math.round(entry.brightness * 255);
+      simLutU32[i] = packRgba(sv, sv, sv);
+    }
+
+    if (ditherStrength === 0) {
+      for (let idx = 0, p = 0; idx < pixelCount; idx++, p += 4) {
+        const rawIdx = ((0.2126 * srcBytes[p] + 0.7152 * srcBytes[p + 1] + 0.0722 * srcBytes[p + 2]) * lumScale + 0.5) | 0;
+        const tIdx = (toneLut[rawIdx] * LUT_MAX + 0.5) | 0;
+        const step = stepLut[tIdx];
+        layerGrid[idx] = step;
+        floatLayerGrid[idx] = step;
+        fgGrid[idx] = fgLut[tIdx];
+        bgGrid[idx] = bgLut[tIdx];
+        backingGrid[idx] = backingLut[tIdx];
+        if (simU32 && mapU32) {
+          simU32[idx] = simLutU32[tIdx];
+          mapU32[idx] = mapColorU32[step];
+        }
+      }
+    } else {
+      for (let r = 0; r < rows; r++) {
+        const bRow = (r & 3) * 4;
+        const rowOff = r * cols;
+        for (let c = 0; c < cols; c++) {
+          const idx = rowOff + c;
+          const p = idx * 4;
+          const rawIdx = ((0.2126 * srcBytes[p] + 0.7152 * srcBytes[p + 1] + 0.0722 * srcBytes[p + 2]) * lumScale + 0.5) | 0;
+          let lum = toneLut[rawIdx] + BAYER_4X4[bRow + (c & 3)] * ditherStrength;
+          if (lum < 0) lum = 0;
+          else if (lum > 1) lum = 1;
+          const tIdx = (lum * LUT_MAX + 0.5) | 0;
+          const step = stepLut[tIdx];
+          layerGrid[idx] = step;
+          floatLayerGrid[idx] = step;
+          fgGrid[idx] = fgLut[tIdx];
+          bgGrid[idx] = bgLut[tIdx];
+          backingGrid[idx] = backingLut[tIdx];
+          if (simU32 && mapU32) {
+            simU32[idx] = simLutU32[tIdx];
+            mapU32[idx] = mapColorU32[step];
+          }
+        }
+      }
+    }
+  } else {
+    const stepLut = new Uint8Array(LUT_SIZE);
+    const fStepLut = new Float32Array(LUT_SIZE);
+    const curveSimU32 = new Uint32Array(curve.length);
+    for (let s = 0; s < curve.length; s++) {
+      const sv = Math.round(curve[s] * 255);
+      curveSimU32[s] = packRgba(sv, sv, sv);
+    }
+    for (let i = 0; i < LUT_SIZE; i++) {
+      const lum = i / LUT_MAX;
+      fStepLut[i] = luminanceToContinuousLayer(lum, curve);
+      stepLut[i] = luminanceToLayer(lum, curve);
+    }
+
+    if (ditherStrength === 0) {
+      for (let idx = 0, p = 0; idx < pixelCount; idx++, p += 4) {
+        const rawIdx = ((0.2126 * srcBytes[p] + 0.7152 * srcBytes[p + 1] + 0.0722 * srcBytes[p + 2]) * lumScale + 0.5) | 0;
+        const tIdx = (toneLut[rawIdx] * LUT_MAX + 0.5) | 0;
+        const step = stepLut[tIdx];
+        floatLayerGrid[idx] = fStepLut[tIdx];
+        layerGrid[idx] = step;
+        if (simU32 && mapU32) {
+          simU32[idx] = curveSimU32[step];
+          mapU32[idx] = mapColorU32[step];
+        }
+      }
+    } else {
+      for (let r = 0; r < rows; r++) {
+        const bRow = (r & 3) * 4;
+        const rowOff = r * cols;
+        for (let c = 0; c < cols; c++) {
+          const idx = rowOff + c;
+          const p = idx * 4;
+          const rawIdx = ((0.2126 * srcBytes[p] + 0.7152 * srcBytes[p + 1] + 0.0722 * srcBytes[p + 2]) * lumScale + 0.5) | 0;
+          let lum = toneLut[rawIdx] + BAYER_4X4[bRow + (c & 3)] * ditherStrength;
+          if (lum < 0) lum = 0;
+          else if (lum > 1) lum = 1;
+          const tIdx = (lum * LUT_MAX + 0.5) | 0;
+          const step = stepLut[tIdx];
+          floatLayerGrid[idx] = fStepLut[tIdx];
+          layerGrid[idx] = step;
+          if (simU32 && mapU32) {
+            simU32[idx] = curveSimU32[step];
+            mapU32[idx] = mapColorU32[step];
+          }
+        }
+      }
+    }
+  }
+
+  const schedule = getLayerHeightSchedule(filament);
+  const baseZMm = schedule.backingZMm;
+  const maxZMm = schedule.totalZMm;
+
+  const perimeter = 2 * (exactCols - 1) + 2 * (exactRows - 1);
+  const triangleCount = 2 * (exactCols - 1) * (exactRows - 1) + 2 * perimeter + perimeter;
+
+  const sourceData =
+    options.sourceData ??
+    (buildPreview ? createImageDataBuffer(cols, rows, new Uint8ClampedArray(srcBytes)) : makeEmptyImageData());
+
+  return {
+    id: panelId,
+    widthMm,
+    heightMm,
+    yOffsetMm,
+    cols,
+    rows,
+    layerGrid,
+    floatLayerGrid,
+    ...(backingGrid ? { backingGrid } : {}),
+    ...(fgGrid ? { fgGrid } : {}),
+    ...(bgGrid ? { bgGrid } : {}),
+    simulatedData,
+    sourceData,
+    layerMapData,
+    maxZMm,
+    baseZMm,
+    triangleCount,
+  };
+}
+
+/**
+ * Sample a cropped panel's RGBA bytes from the source image/canvas.
+ * Used both by `processPanel` and by the main thread when handing off raw RGBA
+ * buffers to Web Workers for parallel export.
+ */
+export function samplePanelSourceRgba(
   source: PanelImageSource,
   panel: PanelConfig,
   allPanels: PanelConfig[],
@@ -333,9 +579,17 @@ export function samplePanelImageData(
   filament: FilamentConfig,
   tone: ToneConfig,
   options: { forExport?: boolean; maxPreviewDim?: number; preferOffscreen?: boolean } = {}
-): ImageData {
+): {
+  sourceData: ImageData;
+  cols: number;
+  rows: number;
+  exactCols: number;
+  exactRows: number;
+  widthMm: number;
+  heightMm: number;
+} {
   const { w: srcW, h: srcH } = getSourceDimensions(source);
-  const { bounds, rect, widthMm, heightMm, cols, rows } = computePanelGridSize(
+  const { bounds, rect, widthMm, heightMm, exactCols, exactRows, cols, rows } = computePanelGridSize(
     panel,
     allPanels,
     layout,
@@ -351,18 +605,14 @@ export function samplePanelImageData(
   if (useOffscreen) {
     const offscreen = new OffscreenCanvas(cols, rows);
     ctx = offscreen.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw new Error('Could not acquire 2D canvas context');
+    }
   } else {
-    const canvas = document.createElement('canvas');
-    canvas.width = cols;
-    canvas.height = rows;
-    ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx = getSharedOffscreenContext(cols, rows);
   }
 
-  if (!ctx) {
-    throw new Error('Could not acquire 2D canvas context');
-  }
-
-  // Fill black background outside image bounds
+  ctx.filter = 'none';
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, cols, rows);
 
@@ -393,7 +643,6 @@ export function samplePanelImageData(
     const box = panel.cropBox;
     drawSourceRegion(box.x * srcW, box.y * srcH, box.w * srcW, box.h * srcH);
   } else if (layout.mappingMode === 'wall') {
-    // Cover the entire staggered wall bounding box with the artwork
     const wallW = bounds.totalWidthMm;
     const wallH = bounds.totalHeightMm;
     const imgAspect = srcW / Math.max(1, srcH);
@@ -417,7 +666,6 @@ export function samplePanelImageData(
     const imgLeftWall = centerWallX - drawW / 2;
     const imgTopWall = centerWallY - drawH / 2;
 
-    // Map wall mm to source px
     const sx = ((rect.x - imgLeftWall) / drawW) * srcW;
     const sy = ((rect.y - imgTopWall) / drawH) * srcH;
     const sw = (rect.width / drawW) * srcW;
@@ -425,7 +673,6 @@ export function samplePanelImageData(
 
     drawSourceRegion(sx, sy, sw, sh);
   } else {
-    // Panel-locked: fit entire image inside each panel independently
     const imgAspect = srcW / Math.max(1, srcH);
     const panelAspect = widthMm / Math.max(1, heightMm);
     let drawW: number;
@@ -443,8 +690,25 @@ export function samplePanelImageData(
   }
 
   ctx.filter = 'none';
+  const sourceData = ctx.getImageData(0, 0, cols, rows);
+  return { sourceData, cols, rows, exactCols, exactRows, widthMm, heightMm };
+}
 
-  return ctx.getImageData(0, 0, cols, rows);
+/**
+ * Sample the cropped source image pixels for a single panel into an ImageData of size (cols x rows).
+ * Uses OffscreenCanvas when running in a Web Worker (or when `preferOffscreen` is enabled),
+ * otherwise uses the shared HTMLCanvasElement on the main thread.
+ */
+export function samplePanelImageData(
+  source: PanelImageSource,
+  panel: PanelConfig,
+  allPanels: PanelConfig[],
+  layout: LayoutConfig,
+  filament: FilamentConfig,
+  tone: ToneConfig,
+  options: { forExport?: boolean; maxPreviewDim?: number; preferOffscreen?: boolean } = {}
+): ImageData {
+  return samplePanelSourceRgba(source, panel, allPanels, layout, filament, tone, options).sourceData;
 }
 
 /**
@@ -467,109 +731,26 @@ export function processPanelFromImageData(
     filament,
     options
   );
-  const cols = sourceData.width;
-  const rows = sourceData.height;
-  const srcBytes = sourceData.data;
-
-  const curve = getActiveCurve(filament);
-  const activeKeys = getActiveRampKeys(filament);
-  const useMultiPalette = activeKeys.length > 1 || activeKeys[0] !== 'white-on-black';
-  const palette = useMultiPalette ? buildDualBackingPalette(filament) : null;
-  const totalSteps = getTotalDetailLayers(filament);
-  const layerGrid = new Uint8Array(cols * rows);
-  const floatLayerGrid = new Float32Array(cols * rows);
-  const backingGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
-  const fgGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
-  const bgGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
-  const colorCode = (id: 'black' | 'gray' | 'white') => (id === 'black' ? 0 : id === 'gray' ? 1 : 2);
-  const simulatedData = createImageDataBuffer(cols, rows);
-  const layerMapData = createImageDataBuffer(cols, rows);
-  const simBytes = simulatedData.data;
-  const mapBytes = layerMapData.data;
-
-  const ditherStrength = filament.dithering === 'bayer' ? 1 / Math.max(4, totalSteps * 1.1) : 0;
-
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const idx = r * cols + c;
-      const p = idx * 4;
-      const lumRaw = (0.2126 * srcBytes[p] + 0.7152 * srcBytes[p + 1] + 0.0722 * srcBytes[p + 2]) / 255;
-      let lum = applyTone(lumRaw, tone);
-
-      if (ditherStrength > 0) {
-        const b = BAYER_4X4[(r & 3) * 4 + (c & 3)];
-        lum = Math.max(0, Math.min(1, lum + b * ditherStrength));
-      }
-
-      let step: number;
-      let fStep: number;
-      let simBrightness: number;
-
-      if (palette && backingGrid && fgGrid && bgGrid) {
-        const entry = luminanceToPaletteEntry(lum, palette);
-        step = entry.layers;
-        fStep = entry.layers;
-        fgGrid[idx] = colorCode(entry.foreground);
-        bgGrid[idx] = colorCode(entry.background);
-        backingGrid[idx] = entry.background === 'gray' ? 1 : 0;
-        simBrightness = entry.brightness;
-      } else {
-        fStep = luminanceToContinuousLayer(lum, curve);
-        step = luminanceToLayer(lum, curve);
-        simBrightness = curve[step];
-      }
-
-      floatLayerGrid[idx] = fStep;
-      layerGrid[idx] = step;
-
-      // Simulated print uses the exact calibrated curve brightness for that tone
-      const simVal = Math.round(simBrightness * 255);
-      simBytes[p] = simVal;
-      simBytes[p + 1] = simVal;
-      simBytes[p + 2] = simVal;
-      simBytes[p + 3] = 255;
-
-      // Layer map tint
-      const [mr, mg, mb] = layerStepToMapColor(step, totalSteps);
-      mapBytes[p] = mr;
-      mapBytes[p + 1] = mg;
-      mapBytes[p + 2] = mb;
-      mapBytes[p + 3] = 255;
-    }
-  }
-
-  const schedule = getLayerHeightSchedule(filament);
-  const baseZMm = schedule.backingZMm;
-  const maxZMm = schedule.totalZMm;
-
-  // Estimate final export triangle count (top grid + sides + bottom fan)
-  const perimeter = 2 * (exactCols - 1) + 2 * (exactRows - 1);
-  const triangleCount = 2 * (exactCols - 1) * (exactRows - 1) + 2 * perimeter + perimeter;
-
-  return {
-    id: panel.id,
+  return processPanelRgba(
+    sourceData.data,
+    sourceData.width,
+    sourceData.height,
+    exactCols,
+    exactRows,
+    panel.id,
     widthMm,
     heightMm,
-    yOffsetMm: panel.yOffsetMm,
-    cols,
-    rows,
-    layerGrid,
-    floatLayerGrid,
-    ...(backingGrid ? { backingGrid } : {}),
-    ...(fgGrid ? { fgGrid } : {}),
-    ...(bgGrid ? { bgGrid } : {}),
-    simulatedData,
-    sourceData,
-    layerMapData,
-    maxZMm,
-    baseZMm,
-    triangleCount,
-  };
+    panel.yOffsetMm,
+    filament,
+    tone,
+    { forExport: options.forExport, sourceData }
+  );
 }
 
 /**
  * Process a single panel into a discrete layer grid and 3 preview ImageDatas.
- * When `forExport` is true, uses exact mesh resolution (`panelWidth / resolutionMm`).
+ * When `forExport` is true, uses exact mesh resolution (`panelWidth / resolutionMm`)
+ * and skips generating preview ImageDatas.
  * For interactive previews, caps grid resolution so dragging/sliders stay 60fps.
  */
 export function processPanel(
@@ -581,6 +762,22 @@ export function processPanel(
   tone: ToneConfig,
   options: { forExport?: boolean; maxPreviewDim?: number; preferOffscreen?: boolean } = {}
 ): ProcessedPanel {
-  const sourceData = samplePanelImageData(source, panel, allPanels, layout, filament, tone, options);
-  return processPanelFromImageData(sourceData, panel, allPanels, layout, filament, tone, options);
+  const sampled = samplePanelSourceRgba(source, panel, allPanels, layout, filament, tone, options);
+  return processPanelRgba(
+    sampled.sourceData.data,
+    sampled.cols,
+    sampled.rows,
+    sampled.exactCols,
+    sampled.exactRows,
+    panel.id,
+    sampled.widthMm,
+    sampled.heightMm,
+    panel.yOffsetMm,
+    filament,
+    tone,
+    { forExport: options.forExport, sourceData: sampled.sourceData }
+  );
 }
+
+// Keep applyTone referenced for any future callers
+void applyTone;
