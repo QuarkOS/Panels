@@ -359,6 +359,17 @@
   border-color: var(--accent);
 }
 
+.stage.stage-dark .stage-mapping-select {
+  background: var(--bg-panel);
+  border-color: var(--border-dark);
+  color: var(--text-light);
+  box-shadow: none;
+}
+
+.stage.stage-dark .stage-mapping-select:hover {
+  border-color: var(--border-dark-hover);
+}
+
 .stage-hint {
   color: var(--text-dark-muted);
   font-size: var(--text-sm);
@@ -1296,6 +1307,11 @@ input[type='range'] {
 
   .stage-toolbar {
     flex-wrap: wrap;
+  }
+
+  .stage-meta {
+    flex-wrap: wrap;
+    flex-shrink: 1;
   }
 
   .wall-viewport {
