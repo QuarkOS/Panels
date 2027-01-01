@@ -22,6 +22,7 @@ import { getSeamTooltip } from '../lib/connectorCopy';
 import { Preview3D } from './Preview3D';
 import { CropCanvas } from './CropCanvas';
 import { PlatesPreview } from './PlatesPreview';
+import { ErrorBoundary, ErrorFallbackCard } from './ErrorBoundary';
 
 interface WallCanvasProps {
   source: HTMLImageElement | HTMLCanvasElement;
@@ -49,6 +50,7 @@ interface WallCanvasProps {
   onPreviewQualityChange: (q: PreviewQuality) => void;
   onImageFile: (file: File) => void;
   onConfigFile: (file: File) => void;
+  onUnsupportedFile: (file: File) => void;
 }
 
 export function WallCanvas({
@@ -77,6 +79,7 @@ export function WallCanvas({
   onPreviewQualityChange,
   onImageFile,
   onConfigFile,
+  onUnsupportedFile,
 }: WallCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRefs = useRef<Map<number, HTMLCanvasElement>>(new Map());
@@ -229,8 +232,13 @@ export function WallCanvas({
     if (!file) return;
     if (file.name.toLowerCase().endsWith('.json') || file.type === 'application/json') {
       onConfigFile(file);
-    } else if (file.type.startsWith('image/')) {
+    } else if (
+      file.type.startsWith('image/') ||
+      (file.type === '' && /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name))
+    ) {
       onImageFile(file);
+    } else {
+      onUnsupportedFile(file);
     }
   };
 
@@ -342,41 +350,95 @@ export function WallCanvas({
       </div>
 
       {viewMode === 'crop' ? (
-        <CropCanvas
-          source={source}
-          panels={panels}
-          layout={layout}
-          selectedPanelId={selectedPanelId}
-          pendingBoxesPrompt={pendingBoxesPrompt}
-          seamOverlays={seamOverlays}
-          onSelectPanel={onSelectPanel}
-          onUpdateCropBox={onUpdateCropBox}
-          onMatchAllSizes={onMatchAllSizes}
-          onSyncWallStagger={onSyncWallStagger}
-          onResetBoxes={onResetBoxes}
-          onApplyBoxesMode={onApplyBoxesMode}
-          onDismissBoxesPrompt={onDismissBoxesPrompt}
-        />
+        <ErrorBoundary
+          resetKeys={[viewMode, selectedPanelId, source]}
+          fallback={({ reset }) => (
+            <ErrorFallbackCard
+              variant="view"
+              title="Crop Panels view encountered an error"
+              description="Your artwork and panel settings are still safe. Return to the 2D wall view or retry this view."
+              primaryLabel="Return to Wall View"
+              onPrimary={() => {
+                reset();
+                onViewModeChange('wall');
+              }}
+              secondaryLabel="Retry"
+              onSecondary={reset}
+            />
+          )}
+        >
+          <CropCanvas
+            source={source}
+            panels={panels}
+            layout={layout}
+            selectedPanelId={selectedPanelId}
+            pendingBoxesPrompt={pendingBoxesPrompt}
+            seamOverlays={seamOverlays}
+            onSelectPanel={onSelectPanel}
+            onUpdateCropBox={onUpdateCropBox}
+            onMatchAllSizes={onMatchAllSizes}
+            onSyncWallStagger={onSyncWallStagger}
+            onResetBoxes={onResetBoxes}
+            onApplyBoxesMode={onApplyBoxesMode}
+            onDismissBoxesPrompt={onDismissBoxesPrompt}
+          />
+        </ErrorBoundary>
       ) : viewMode === 'plates' && selectedProcessed ? (
-        <PlatesPreview
-          panels={panels}
-          selectedPanelId={selectedPanelId}
-          panel={selectedProcessed}
-          layout={layout}
-          filament={filament}
-          onSelectPanel={onSelectPanel}
-        />
+        <ErrorBoundary
+          resetKeys={[viewMode, selectedPanelId, source]}
+          fallback={({ reset }) => (
+            <ErrorFallbackCard
+              variant="view"
+              title="Plates preview encountered an error"
+              description="Your artwork and panel settings are still safe. Return to the 2D wall view or retry this view."
+              primaryLabel="Return to Wall View"
+              onPrimary={() => {
+                reset();
+                onViewModeChange('wall');
+              }}
+              secondaryLabel="Retry"
+              onSecondary={reset}
+            />
+          )}
+        >
+          <PlatesPreview
+            panels={panels}
+            selectedPanelId={selectedPanelId}
+            panel={selectedProcessed}
+            layout={layout}
+            filament={filament}
+            onSelectPanel={onSelectPanel}
+          />
+        </ErrorBoundary>
       ) : viewMode === '3d' && selectedProcessed ? (
-        <Preview3D
-          panels={panels}
-          selectedPanelId={selectedPanelId}
-          panel={selectedProcessed}
-          filament={filament}
-          layout={layout}
-          previewQuality={previewQuality}
-          onSelectPanel={onSelectPanel}
-          onPreviewQualityChange={onPreviewQualityChange}
-        />
+        <ErrorBoundary
+          resetKeys={[viewMode, selectedPanelId, source]}
+          fallback={({ reset }) => (
+            <ErrorFallbackCard
+              variant="view"
+              title="3D preview encountered an error"
+              description="Your artwork and panel settings are still safe. Return to the 2D wall view or retry rendering 3D."
+              primaryLabel="Return to Wall View"
+              onPrimary={() => {
+                reset();
+                onViewModeChange('wall');
+              }}
+              secondaryLabel="Retry"
+              onSecondary={reset}
+            />
+          )}
+        >
+          <Preview3D
+            panels={panels}
+            selectedPanelId={selectedPanelId}
+            panel={selectedProcessed}
+            filament={filament}
+            layout={layout}
+            previewQuality={previewQuality}
+            onSelectPanel={onSelectPanel}
+            onPreviewQualityChange={onPreviewQualityChange}
+          />
+        </ErrorBoundary>
       ) : (
         <div className="wall-viewport" ref={viewportRef}>
           <div
