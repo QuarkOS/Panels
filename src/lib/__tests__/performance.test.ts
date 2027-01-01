@@ -132,7 +132,6 @@ describe('Performance optimization parity & correctness', () => {
     const n = cols * rows;
     const layerGrid = new Uint8Array(n);
     const floatLayerGrid = new Float32Array(n);
-    const backingGrid = new Uint8Array(n);
     const fgGrid = new Uint8Array(n);
     const bgGrid = new Uint8Array(n);
 
@@ -143,7 +142,6 @@ describe('Performance optimization parity & correctness', () => {
         layerGrid[idx] = step;
         floatLayerGrid[idx] = step;
         const isGray = c > cols * 0.3 && c < cols * 0.7;
-        backingGrid[idx] = isGray ? 1 : 0;
         fgGrid[idx] = 2;
         bgGrid[idx] = isGray ? 1 : 0;
       }
@@ -160,7 +158,6 @@ describe('Performance optimization parity & correctness', () => {
       rows,
       layerGrid,
       floatLayerGrid,
-      backingGrid,
       fgGrid,
       bgGrid,
       simulatedData: { data: new Uint8ClampedArray(0), width: 0, height: 0 } as ImageData,
@@ -260,7 +257,6 @@ describe('Performance optimization parity & correctness', () => {
     const p3 = processPanelRgba(rgba, cols, rows, cols, rows, 80, 40, 0, 1, makeFilament(true), tone, {
       forExport: true,
     });
-    expect(p3.backingGrid).toBeDefined();
     expect(p3.fgGrid).toBeDefined();
     expect(p3.bgGrid).toBeDefined();
     expect(p3.layerGrid.length).toBe(cols * rows);

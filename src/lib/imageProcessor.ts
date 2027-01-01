@@ -306,7 +306,6 @@ export function processPanelRgba(
 
   const layerGrid = new Uint8Array(pixelCount);
   const floatLayerGrid = new Float32Array(pixelCount);
-  const backingGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
   const fgGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
   const bgGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
   const colorCode = (id: 'black' | 'gray' | 'white') => (id === 'black' ? 0 : id === 'gray' ? 1 : 2);
@@ -328,11 +327,10 @@ export function processPanelRgba(
   // Scale factor mapping 0.2126*R + 0.7152*G + 0.0722*B (in 0..255) -> 0..LUT_MAX
   const lumScale = LUT_MAX / 255;
 
-  if (palette && backingGrid && fgGrid && bgGrid) {
+  if (palette && fgGrid && bgGrid) {
     const stepLut = new Uint8Array(LUT_SIZE);
     const fgLut = new Uint8Array(LUT_SIZE);
     const bgLut = new Uint8Array(LUT_SIZE);
-    const backingLut = new Uint8Array(LUT_SIZE);
     const simLutU32 = new Uint32Array(LUT_SIZE);
 
     for (let i = 0; i < LUT_SIZE; i++) {
@@ -340,7 +338,6 @@ export function processPanelRgba(
       stepLut[i] = entry.layers;
       fgLut[i] = colorCode(entry.foreground);
       bgLut[i] = colorCode(entry.background);
-      backingLut[i] = entry.background === 'gray' ? 1 : 0;
       const sv = Math.round(entry.brightness * 255);
       simLutU32[i] = packRgba(sv, sv, sv);
     }
@@ -354,7 +351,6 @@ export function processPanelRgba(
         floatLayerGrid[idx] = step;
         fgGrid[idx] = fgLut[tIdx];
         bgGrid[idx] = bgLut[tIdx];
-        backingGrid[idx] = backingLut[tIdx];
         if (simU32 && mapU32) {
           simU32[idx] = simLutU32[tIdx];
           mapU32[idx] = mapColorU32[step];
@@ -377,7 +373,6 @@ export function processPanelRgba(
           floatLayerGrid[idx] = step;
           fgGrid[idx] = fgLut[tIdx];
           bgGrid[idx] = bgLut[tIdx];
-          backingGrid[idx] = backingLut[tIdx];
           if (simU32 && mapU32) {
             simU32[idx] = simLutU32[tIdx];
             mapU32[idx] = mapColorU32[step];
@@ -455,7 +450,6 @@ export function processPanelRgba(
     rows,
     layerGrid,
     floatLayerGrid,
-    ...(backingGrid ? { backingGrid } : {}),
     ...(fgGrid ? { fgGrid } : {}),
     ...(bgGrid ? { bgGrid } : {}),
     simulatedData,

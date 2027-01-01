@@ -283,36 +283,6 @@ export function resampleCurve(steps: number[], targetLength: number): number[] {
 }
 
 /**
- * Compute theoretical Beer-Lambert two-pass reflectance curve for **White on Gray**
- * across `detailZBoundaries` (starting from mid-gray PLA reflectance `0.28`).
- */
-export function computeTheoreticalWhiteOnGrayCurve(
-  config: Pick<FilamentConfig, 'layerHeightMm' | 'whiteLayers' | 'whiteTDMm' | 'useGrayFilament' | 'grayLayers' | 'grayTDMm'> &
-    Partial<Pick<FilamentConfig, 'initialLayerHeightMm' | 'variableLayerHeights' | 'earlyLayerHeightMm' | 'backingLayerHeightMm'>>
-): number[] {
-  const totalSteps = config.whiteLayers;
-  const schedule = getLayerHeightSchedule(config);
-  const grayRefl = 0.28;
-  const whiteRefl = 0.94;
-  const td = Math.max(0.2, config.whiteTDMm);
-  const k = 2.302585 / td;
-
-  const curve: number[] = [];
-  for (let step = 0; step <= totalSteps; step++) {
-    if (step === 0) {
-      curve.push(linearToSrgb(grayRefl));
-      continue;
-    }
-    const t = schedule.detailZBoundaries[step] ?? step * config.layerHeightMm;
-    const trans = Math.exp(-k * t);
-    const twoPass = trans * trans;
-    const refl = whiteRefl * (1 - twoPass) + grayRefl * twoPass;
-    curve.push(linearToSrgb(refl));
-  }
-  return normalizeCurveMonotonic(curve);
-}
-
-/**
  * Compute theoretical Beer-Lambert two-pass reflectance curve for any
  * `(foreground, background)` filament pair across `detailZBoundaries`.
  */
@@ -358,17 +328,6 @@ export function getActiveCurve(config: FilamentConfig): number[] {
     return resampleCurve(config.measuredSteps, totalSteps + 1);
   }
   return computeTheoreticalCurve(config);
-}
-
-/**
- * Return the active White-on-Gray brightness curve (sRGB [0..1] per step 0..whiteLayers).
- */
-export function getActiveWhiteOnGrayCurve(config: FilamentConfig): number[] {
-  const totalSteps = config.whiteLayers;
-  if (config.measuredGraySteps && config.measuredGraySteps.length >= 2) {
-    return resampleCurve(config.measuredGraySteps, totalSteps + 1);
-  }
-  return computeTheoreticalWhiteOnGrayCurve(config);
 }
 
 export function parseRampPairKey(key: RampPairKey): {
@@ -419,8 +378,6 @@ export interface DualBackingEntry {
   background: FilamentColorId;
   layers: number;
   pairKey: RampPairKey;
-  backing: 'black' | 'gray'; // backward-compat alias
-  whiteLayers: number; // backward-compat alias
   brightness: number; // sRGB [0..1]
 }
 
@@ -446,8 +403,6 @@ export function buildDualBackingPalette(config: FilamentConfig): DualBackingEntr
         background,
         layers,
         pairKey: key,
-        backing: background === 'gray' ? 'gray' : 'black',
-        whiteLayers: layers,
         brightness: curve[layers],
       });
     }
@@ -477,8 +432,6 @@ export function luminanceToPaletteEntry(lum: number, palette: DualBackingEntry[]
       background: 'black',
       layers: 0,
       pairKey: 'white-on-black',
-      backing: 'black',
-      whiteLayers: 0,
       brightness: 0,
     };
   }

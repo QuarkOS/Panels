@@ -1319,91 +1319,6 @@ export function buildVoxelColumnMesh(
   };
 }
 
-/**
- * Legacy heightmap mesh helper kept for compatibility and tests.
- */
-export function buildHeightmapMesh(
-  widthMm: number,
-  heightMm: number,
-  cols: number,
-  rows: number,
-  zValues: Float32Array
-): MeshData {
-  if (cols < 2 || rows < 2) {
-    throw new Error('Heightmap mesh requires at least 2x2 grid');
-  }
-  const topCount = cols * rows;
-  const perimeterIndices: number[] = [];
-  for (let c = 0; c < cols; c++) perimeterIndices.push(c);
-  for (let r = 1; r < rows; r++) perimeterIndices.push(r * cols + (cols - 1));
-  for (let c = cols - 2; c >= 0; c--) perimeterIndices.push((rows - 1) * cols + c);
-  for (let r = rows - 2; r >= 1; r--) perimeterIndices.push(r * cols);
-
-  const P = perimeterIndices.length;
-  const centerIdx = topCount + P;
-  const vertices = new Float32Array((topCount + P + 1) * 3);
-
-  for (let r = 0; r < rows; r++) {
-    const y = ((rows - 1 - r) / (rows - 1)) * heightMm;
-    for (let c = 0; c < cols; c++) {
-      const idx = r * cols + c;
-      vertices[idx * 3] = (c / (cols - 1)) * widthMm;
-      vertices[idx * 3 + 1] = y;
-      vertices[idx * 3 + 2] = Math.max(0.05, zValues[idx]);
-    }
-  }
-  for (let i = 0; i < P; i++) {
-    const vTopOff = perimeterIndices[i] * 3;
-    const vBotOff = (topCount + i) * 3;
-    vertices[vBotOff] = vertices[vTopOff];
-    vertices[vBotOff + 1] = vertices[vTopOff + 1];
-    vertices[vBotOff + 2] = 0;
-  }
-  vertices[centerIdx * 3] = widthMm / 2;
-  vertices[centerIdx * 3 + 1] = heightMm / 2;
-  vertices[centerIdx * 3 + 2] = 0;
-
-  const triangles = new Uint32Array((2 * (cols - 1) * (rows - 1) + 2 * P + P) * 3);
-  let tOff = 0;
-  for (let r = 0; r < rows - 1; r++) {
-    for (let c = 0; c < cols - 1; c++) {
-      const v00 = r * cols + c;
-      const v01 = v00 + 1;
-      const v10 = v00 + cols;
-      const v11 = v10 + 1;
-      triangles[tOff++] = v00; triangles[tOff++] = v10; triangles[tOff++] = v01;
-      triangles[tOff++] = v10; triangles[tOff++] = v11; triangles[tOff++] = v01;
-    }
-  }
-  for (let i = 0; i < P; i++) {
-    const next = (i + 1) % P;
-    const t0 = perimeterIndices[i];
-    const t1 = perimeterIndices[next];
-    const b0 = topCount + i;
-    const b1 = topCount + next;
-    triangles[tOff++] = t0; triangles[tOff++] = t1; triangles[tOff++] = b0;
-    triangles[tOff++] = t1; triangles[tOff++] = b1; triangles[tOff++] = b0;
-  }
-  for (let i = 0; i < P; i++) {
-    const next = (i + 1) % P;
-    triangles[tOff++] = centerIdx; triangles[tOff++] = topCount + i; triangles[tOff++] = topCount + next;
-  }
-  return { vertices, triangles };
-}
-
-export function layerGridToZValues(
-  layerGrid: Uint8Array,
-  filament: Pick<FilamentConfig, 'layerHeightMm' | 'baseLayers'>
-): Float32Array {
-  const baseZ = filament.baseLayers * filament.layerHeightMm;
-  const lh = filament.layerHeightMm;
-  const zValues = new Float32Array(layerGrid.length);
-  for (let i = 0; i < layerGrid.length; i++) {
-    zValues[i] = baseZ + layerGrid[i] * lh;
-  }
-  return zValues;
-}
-
 export function getConnectorPocketDepthLayers(
   filament: Pick<FilamentConfig, 'layerHeightMm' | 'baseLayers'> &
     Partial<Pick<FilamentConfig, 'variableLayerHeights' | 'backingLayerHeightMm' | 'initialLayerHeightMm' | 'earlyLayerHeightMm' | 'whiteLayers' | 'useGrayFilament' | 'grayLayers'>>,
@@ -1509,6 +1424,298 @@ interface SeamFeatureEdgeOptions {
     side: 'top' | 'bot';
     count: number;
   };
+}
+
+type SlabSide = 'bot' | 'right' | 'top' | 'left';
+const SLAB_EDGES: readonly SlabSide[] = ['bot', 'right', 'top', 'left'];
+
+type SlabEdgeFeature<K extends 'pocket' | 'slot'> = {
+  kind: K | 'lug' | 'socket' | 'notch';
+  pos: number;
+  spanPerp: number;
+  seamLen: number;
+  hasOppSeam: boolean;
+};
+
+interface SlabSeamFrame {
+  vRegBotZ: number;
+  vRegMidZ: number;
+  pLug: number;
+  pSocket: number;
+  enableShiplap: boolean;
+  zMaleStart: number;
+  zMaleEnd: number;
+  zFemaleStart: number;
+  zFemaleEnd: number;
+  zLugPeak: number;
+  rearRelief: number;
+  zRearReliefStart: number;
+  lapLugUAtZ: (z: number, isLug: boolean) => number;
+  hasSeamOnSide: (side: SlabSide) => boolean;
+  edgeLapU: (side: SlabSide, z: number) => number;
+  cornerAtZ: (ei: number, z: number) => Point2D;
+  toXY: (side: SlabSide, s: number, u: number) => Point2D;
+}
+
+function buildSlabSeamFrame(
+  widthMm: number,
+  heightMm: number,
+  slabBottomZ: number,
+  slabTopZ: number,
+  opts: SeamFeatureEdgeOptions
+): SlabSeamFrame {
+  const slabThickness = Math.max(0.05, slabTopZ - slabBottomZ);
+  const vRegSpan = Math.min(1.0, slabThickness * 0.85);
+  const vRegBotZ = Math.max(slabBottomZ + 0.15, slabTopZ - vRegSpan);
+  const vRegMidZ = (vRegBotZ + slabTopZ) * 0.5;
+  const vRegHalf = Math.max(0.05, (slabTopZ - vRegBotZ) * 0.5);
+  const pLug = Math.min(0.45, vRegHalf * 0.7);
+  const pSocket = Math.min(0.6, vRegHalf * 1.0);
+  const vRegUAtZ = (z: number, isLug: boolean): number => {
+    if (z <= vRegBotZ + 1e-6 || z >= slabTopZ - 1e-6) return 0;
+    const t = 1 - Math.abs(z - vRegMidZ) / vRegHalf;
+    return Math.max(0, t) * (isLug ? -pLug : pSocket);
+  };
+
+  const enableShiplap = Boolean(opts.enableShiplap) && slabThickness >= 0.45;
+  const lapClearance = SEAM_SHIPLAP_CLEARANCE_MM;
+  const minSeamScale = Math.min(
+    1,
+    ((opts.hasBot || opts.hasTop) ? widthMm : 28) / 28,
+    ((opts.hasLeft || opts.hasRight) ? heightMm : 28) / 28
+  );
+  const maxLapDepth = Math.max(0.2, CONNECTOR_NECK_U_MM * minSeamScale - lapClearance - 0.15);
+  const lapDepth = enableShiplap
+    ? Math.min(
+        opts.shiplapDepthMm ?? DEFAULT_SEAM_SHIPLAP_DEPTH_MM,
+        maxLapDepth,
+        Math.max(0.25, (slabThickness - lapClearance) * 0.6)
+      )
+    : 0;
+  const zMaleStart = slabBottomZ + lapClearance;
+  const zMaleEnd = Math.min(slabTopZ, zMaleStart + lapDepth);
+  const zFemaleStart = slabBottomZ;
+  const zFemaleEnd = Math.min(slabTopZ, slabBottomZ + lapDepth + lapClearance);
+  const vLugHalf = enableShiplap ? Math.min(0.2, Math.max(0, (slabTopZ - zMaleEnd) * 0.5)) : 0;
+  const zLugPeak = Math.min(slabTopZ, zMaleEnd + vLugHalf);
+  const rearRelief =
+    !enableShiplap && slabThickness >= 0.4
+      ? Math.min(SEAM_REAR_RELIEF_MM, slabThickness * 0.15)
+      : 0;
+  const zRearReliefStart = round4(slabTopZ - rearRelief);
+  const rearReliefAtZ = (z: number): number => {
+    if (rearRelief <= 1e-6 || z <= zRearReliefStart + 1e-6) return 0;
+    return Math.min(rearRelief, z - zRearReliefStart);
+  };
+  const lapUAtZ = (z: number, isMale: boolean): number => {
+    if (!enableShiplap || lapDepth <= 1e-5) return rearReliefAtZ(z);
+    if (isMale) {
+      if (z <= zMaleStart + 1e-6) return 0;
+      if (z >= zMaleEnd - 1e-6) return -lapDepth;
+      return -lapDepth * ((z - zMaleStart) / Math.max(1e-6, zMaleEnd - zMaleStart));
+    }
+    if (z <= zFemaleStart + 1e-6) return 0;
+    if (z >= zFemaleEnd - 1e-6) return lapDepth + lapClearance;
+    return (lapDepth + lapClearance) * ((z - zFemaleStart) / Math.max(1e-6, zFemaleEnd - zFemaleStart));
+  };
+  const lapLugUAtZ = (z: number, isLug: boolean): number => {
+    if (!enableShiplap || lapDepth <= 1e-5) return rearReliefAtZ(z) + vRegUAtZ(z, isLug);
+    const base = lapUAtZ(z, isLug);
+    if (vLugHalf <= 1e-5 || z <= zMaleEnd + 1e-6 || z >= slabTopZ - 1e-6) return base;
+    const tri = 1 - Math.abs(z - zLugPeak) / Math.max(1e-6, vLugHalf);
+    const extra = Math.max(0, tri) * vLugHalf;
+    return isLug ? base - extra : base + extra;
+  };
+  const hasSeamOnSide = (side: SlabSide): boolean =>
+    (side === 'bot' && opts.hasBot) ||
+    (side === 'top' && opts.hasTop) ||
+    (side === 'left' && opts.hasLeft) ||
+    (side === 'right' && opts.hasRight);
+  const edgeLapU = (side: SlabSide, z: number): number => {
+    if (!hasSeamOnSide(side)) return 0;
+    return lapUAtZ(z, side === 'bot' || side === 'right');
+  };
+  const cornerAtZ = (ei: number, z: number): Point2D => {
+    if (ei === 0) return { x: edgeLapU('left', z), y: edgeLapU('bot', z) };
+    if (ei === 1) return { x: widthMm - edgeLapU('right', z), y: edgeLapU('bot', z) };
+    if (ei === 2) return { x: widthMm - edgeLapU('right', z), y: heightMm - edgeLapU('top', z) };
+    return { x: edgeLapU('left', z), y: heightMm - edgeLapU('top', z) };
+  };
+  const toXY = (side: SlabSide, s: number, u: number): Point2D => {
+    if (side === 'bot') return { x: s, y: u };
+    if (side === 'top') return { x: s, y: heightMm - u };
+    if (side === 'left') return { x: u, y: s };
+    return { x: widthMm - u, y: s };
+  };
+
+  return {
+    vRegBotZ,
+    vRegMidZ,
+    pLug,
+    pSocket,
+    enableShiplap,
+    zMaleStart,
+    zMaleEnd,
+    zFemaleStart,
+    zFemaleEnd,
+    zLugPeak,
+    rearRelief,
+    zRearReliefStart,
+    lapLugUAtZ,
+    hasSeamOnSide,
+    edgeLapU,
+    cornerAtZ,
+    toXY,
+  };
+}
+
+function buildSlabEdgeFeatures<K extends 'pocket' | 'slot'>(
+  side: SlabSide,
+  widthMm: number,
+  heightMm: number,
+  opts: SeamFeatureEdgeOptions,
+  hasSeamOnSide: (side: SlabSide) => boolean,
+  connectorKind: K,
+  getConnectorMargins: (probe: SlabEdgeFeature<K>) => { halfKeep: number; cornerMargin: number }
+): SlabEdgeFeature<K>[] {
+  const seamLen = side === 'bot' || side === 'top' ? widthMm : heightMm;
+  const spanPerp = side === 'bot' || side === 'top' ? heightMm : widthMm;
+  const hasSeam = hasSeamOnSide(side);
+  const hasOppSeam =
+    (side === 'bot' && opts.hasTop) ||
+    (side === 'top' && opts.hasBot) ||
+    (side === 'left' && opts.hasRight) ||
+    (side === 'right' && opts.hasLeft);
+
+  const feats: SlabEdgeFeature<K>[] = [];
+  if (hasSeam) {
+    const isMale = side === 'bot' || side === 'right';
+    const adjStart = side === 'bot' || side === 'top' ? opts.hasLeft : opts.hasBot;
+    const adjEnd = side === 'bot' || side === 'top' ? opts.hasRight : opts.hasTop;
+    const { halfKeep, cornerMargin } = getConnectorMargins({
+      kind: connectorKind,
+      pos: seamLen * 0.5,
+      spanPerp,
+      seamLen,
+      hasOppSeam,
+    });
+    const minPos = adjStart ? cornerMargin : halfKeep + 0.5;
+    const maxPos = adjEnd ? seamLen - cornerMargin : seamLen - halfKeep - 0.5;
+    const connectorPos = getPocketPositionsAlongSeam(seamLen);
+    const placedConnectors: number[] = [];
+    for (const rawPos of connectorPos) {
+      if (maxPos < minPos) break;
+      const pos = Math.max(minPos, Math.min(maxPos, rawPos));
+      if (placedConnectors.every((p) => Math.abs(pos - p) >= halfKeep * 2 + 1.5)) {
+        placedConnectors.push(pos);
+        feats.push({ kind: connectorKind, pos, spanPerp, seamLen, hasOppSeam });
+      }
+    }
+    const regPos = getRegistrationPositionsAlongSeam(seamLen);
+    for (const pos of regPos) {
+      if (pos < (adjStart ? 4.0 : 2.5) || pos > seamLen - (adjEnd ? 4.0 : 2.5)) continue;
+      const clear = placedConnectors.every((p) => Math.abs(pos - p) >= halfKeep + 3.5);
+      if (clear) {
+        feats.push({ kind: isMale ? 'lug' : 'socket', pos, spanPerp, seamLen, hasOppSeam });
+      }
+    }
+  } else if (opts.edgeNotches && opts.edgeNotches.side === side && opts.edgeNotches.count > 0) {
+    const count = opts.edgeNotches.count;
+    const pitch = Math.min(5.0, (seamLen - 16) / Math.max(1, count));
+    for (let i = 0; i < count; i++) {
+      const pos = seamLen * 0.5 + (i - (count - 1) * 0.5) * pitch;
+      feats.push({ kind: 'notch', pos, spanPerp, seamLen, hasOppSeam: false });
+    }
+  }
+
+  const ascending = side === 'bot' || side === 'right';
+  feats.sort((a, b) => (ascending ? a.pos - b.pos : b.pos - a.pos));
+  return feats;
+}
+
+function appendNonConnectorFeaturePts(
+  pts: Point2D[],
+  feat: { kind: string; pos: number },
+  side: SlabSide,
+  dir: number,
+  uEdge: number,
+  z: number,
+  frame: SlabSeamFrame
+) {
+  if (feat.kind === 'lug' || feat.kind === 'socket') {
+    const isLug = feat.kind === 'lug';
+    const wBase = isLug ? 2.6 : 2.78;
+    const wTip = frame.enableShiplap
+      ? isLug
+        ? 2.15
+        : 2.33
+      : Math.max(0.8, wBase - (isLug ? frame.pLug : frame.pSocket));
+    const uTip = frame.lapLugUAtZ(z, isLug);
+    pts.push(
+      frame.toXY(side, feat.pos - dir * wBase, uEdge),
+      frame.toXY(side, feat.pos - dir * wTip, uTip),
+      frame.toXY(side, feat.pos + dir * wTip, uTip),
+      frame.toXY(side, feat.pos + dir * wBase, uEdge)
+    );
+  } else {
+    const halfW = 0.9;
+    pts.push(
+      frame.toXY(side, feat.pos - dir * halfW, 0),
+      frame.toXY(side, feat.pos, 1.0),
+      frame.toXY(side, feat.pos + dir * halfW, 0)
+    );
+  }
+}
+
+function collectSortedSlabZs(
+  slabBottomZ: number,
+  slabTopZ: number,
+  pocketFloorZ: number,
+  frame: SlabSeamFrame,
+  extraZs: number[]
+): number[] {
+  const rawSlabZs = [slabBottomZ, slabTopZ, frame.vRegBotZ, frame.vRegMidZ];
+  if (frame.enableShiplap) {
+    rawSlabZs.push(
+      frame.zMaleStart,
+      frame.zMaleEnd,
+      frame.zFemaleStart,
+      frame.zFemaleEnd,
+      frame.zLugPeak
+    );
+  } else if (frame.rearRelief > 1e-5 && frame.zRearReliefStart > slabBottomZ + 1e-4) {
+    rawSlabZs.push(frame.zRearReliefStart);
+  }
+  if (pocketFloorZ > slabBottomZ + 1e-5 && pocketFloorZ < slabTopZ - 1e-5) {
+    rawSlabZs.push(pocketFloorZ);
+  }
+  rawSlabZs.push(...extraZs);
+  rawSlabZs.sort((a, b) => a - b);
+  const slabZs: number[] = [];
+  for (const z of rawSlabZs) {
+    if (z < slabBottomZ - 1e-5 || z > slabTopZ + 1e-5) continue;
+    const cz = Math.max(slabBottomZ, Math.min(slabTopZ, z));
+    if (slabZs.length === 0 || cz - slabZs[slabZs.length - 1] > 1e-4) {
+      slabZs.push(cz);
+    }
+  }
+  return slabZs;
+}
+
+function emitSlabBandRange(
+  slabZs: number[],
+  zMin: number,
+  zMax: number,
+  buildAtZ: (z: number) => Point2D[],
+  emitBand: (l0: Point2D[], z0: number, l1: Point2D[], z1: number) => void
+) {
+  const segZs = slabZs.filter((z) => z >= zMin - 1e-5 && z <= zMax + 1e-5);
+  for (let i = 0; i < segZs.length - 1; i++) {
+    const za = segZs[i];
+    const zb = segZs[i + 1];
+    if (zb - za <= 1e-5) continue;
+    emitBand(buildAtZ(za), za, buildAtZ(zb), zb);
+  }
 }
 
 class MeshAccumulator {
@@ -1644,6 +1851,52 @@ class MeshAccumulator {
     this.emitBoundaryWallsFromIndices(botTri.indices, botIds, topIds);
   }
 
+  public emitLoopCap(
+    loop: Point2D[],
+    z: number,
+    faceUp: boolean,
+    options?: {
+      ensureWinding?: boolean;
+      usePolyWithHoles?: boolean;
+      skipDegenerate?: boolean;
+    }
+  ) {
+    const normalized = options?.ensureWinding ? ensureWinding(loop, true) : loop;
+    const { coords, indices } = options?.usePolyWithHoles
+      ? triangulatePolyWithHoles(normalized, [])
+      : triangulateLoopWithExactBoundary(normalized);
+    const count = coords.length / 2;
+    const ids = new Array<number>(count);
+    for (let i = 0; i < count; i++) {
+      ids[i] = this.addVertex(coords[i * 2], coords[i * 2 + 1], z);
+    }
+    const skipDegenerate = options?.skipDegenerate ?? false;
+    for (let t = 0; t < indices.length; t += 3) {
+      const a = ids[indices[t]];
+      const b = ids[indices[t + 1]];
+      const c = ids[indices[t + 2]];
+      if (skipDegenerate && (a === b || b === c || c === a)) continue;
+      if (faceUp) {
+        this.tris.push(a, b, c);
+      } else {
+        this.tris.push(a, c, b);
+      }
+    }
+  }
+
+  public emitLoopBand(loop0: Point2D[], z0: number, loop1: Point2D[], z1: number) {
+    const n = loop0.length;
+    for (let i = 0; i < n; i++) {
+      const next = (i + 1) % n;
+      const b0 = this.addVertex(loop0[i].x, loop0[i].y, z0);
+      const b1 = this.addVertex(loop0[next].x, loop0[next].y, z0);
+      const t0 = this.addVertex(loop1[i].x, loop1[i].y, z1);
+      const t1 = this.addVertex(loop1[next].x, loop1[next].y, z1);
+      this.tris.push(b0, b1, t1);
+      this.tris.push(b0, t1, t0);
+    }
+  }
+
   public emitBackedSlabWithSeams(
     widthMm: number,
     heightMm: number,
@@ -1659,101 +1912,13 @@ class MeshAccumulator {
     const effectiveBossTopZ = Math.max(slabTopZ, bossTopZ);
     const hasBoss = effectiveBossTopZ > slabTopZ + 1e-5;
     const pocketDepthMm = Math.max(0.05, effectiveBossTopZ - pocketFloorZ);
-    const slabThickness = Math.max(0.05, slabTopZ - slabBottomZ);
-    const vRegSpan = Math.min(1.0, slabThickness * 0.85);
-    const vRegBotZ = Math.max(slabBottomZ + 0.15, slabTopZ - vRegSpan);
-    const vRegMidZ = (vRegBotZ + slabTopZ) * 0.5;
-    const vRegHalf = Math.max(0.05, (slabTopZ - vRegBotZ) * 0.5);
-    const pLug = Math.min(0.45, vRegHalf * 0.7);
-    const pSocket = Math.min(0.6, vRegHalf * 1.0);
-    const vRegUAtZ = (z: number, isLug: boolean): number => {
-      if (z <= vRegBotZ + 1e-6 || z >= slabTopZ - 1e-6) return 0;
-      const t = 1 - Math.abs(z - vRegMidZ) / vRegHalf;
-      return Math.max(0, t) * (isLug ? -pLug : pSocket);
-    };
-
-    const enableShiplap = Boolean(opts.enableShiplap) && slabThickness >= 0.45;
-    const lapClearance = SEAM_SHIPLAP_CLEARANCE_MM;
-    const minSeamScale = Math.min(
-      1,
-      ((opts.hasBot || opts.hasTop) ? widthMm : 28) / 28,
-      ((opts.hasLeft || opts.hasRight) ? heightMm : 28) / 28
-    );
-    const maxLapDepth = Math.max(0.2, CONNECTOR_NECK_U_MM * minSeamScale - lapClearance - 0.15);
-    const lapDepth = enableShiplap
-      ? Math.min(
-          opts.shiplapDepthMm ?? DEFAULT_SEAM_SHIPLAP_DEPTH_MM,
-          maxLapDepth,
-          Math.max(0.25, (slabThickness - lapClearance) * 0.6)
-        )
-      : 0;
-    const zMaleStart = slabBottomZ + lapClearance;
-    const zMaleEnd = Math.min(slabTopZ, zMaleStart + lapDepth);
-    const zFemaleStart = slabBottomZ;
-    const zFemaleEnd = Math.min(slabTopZ, slabBottomZ + lapDepth + lapClearance);
-    const vLugHalf = enableShiplap ? Math.min(0.2, Math.max(0, (slabTopZ - zMaleEnd) * 0.5)) : 0;
-    const zLugPeak = Math.min(slabTopZ, zMaleEnd + vLugHalf);
-    const rearRelief =
-      !enableShiplap && slabThickness >= 0.4
-        ? Math.min(SEAM_REAR_RELIEF_MM, slabThickness * 0.15)
-        : 0;
-    const zRearReliefStart = round4(slabTopZ - rearRelief);
-    const rearReliefAtZ = (z: number): number => {
-      if (rearRelief <= 1e-6 || z <= zRearReliefStart + 1e-6) return 0;
-      return Math.min(rearRelief, z - zRearReliefStart);
-    };
-    const lapUAtZ = (z: number, isMale: boolean): number => {
-      if (!enableShiplap || lapDepth <= 1e-5) return rearReliefAtZ(z);
-      if (isMale) {
-        if (z <= zMaleStart + 1e-6) return 0;
-        if (z >= zMaleEnd - 1e-6) return -lapDepth;
-        return -lapDepth * ((z - zMaleStart) / Math.max(1e-6, zMaleEnd - zMaleStart));
-      }
-      if (z <= zFemaleStart + 1e-6) return 0;
-      if (z >= zFemaleEnd - 1e-6) return lapDepth + lapClearance;
-      return (lapDepth + lapClearance) * ((z - zFemaleStart) / Math.max(1e-6, zFemaleEnd - zFemaleStart));
-    };
-    const lapLugUAtZ = (z: number, isLug: boolean): number => {
-      if (!enableShiplap || lapDepth <= 1e-5) return rearReliefAtZ(z) + vRegUAtZ(z, isLug);
-      const base = lapUAtZ(z, isLug);
-      if (vLugHalf <= 1e-5 || z <= zMaleEnd + 1e-6 || z >= slabTopZ - 1e-6) return base;
-      const tri = 1 - Math.abs(z - zLugPeak) / Math.max(1e-6, vLugHalf);
-      const extra = Math.max(0, tri) * vLugHalf;
-      return isLug ? base - extra : base + extra;
-    };
-    const hasSeamOnSide = (side: 'bot' | 'right' | 'top' | 'left'): boolean =>
-      (side === 'bot' && opts.hasBot) ||
-      (side === 'top' && opts.hasTop) ||
-      (side === 'left' && opts.hasLeft) ||
-      (side === 'right' && opts.hasRight);
-    const edgeLapU = (side: 'bot' | 'right' | 'top' | 'left', z: number): number => {
-      if (!hasSeamOnSide(side)) return 0;
-      return lapUAtZ(z, side === 'bot' || side === 'right');
-    };
-    const cornerAtZ = (ei: number, z: number): Point2D => {
-      if (ei === 0) return { x: edgeLapU('left', z), y: edgeLapU('bot', z) };
-      if (ei === 1) return { x: widthMm - edgeLapU('right', z), y: edgeLapU('bot', z) };
-      if (ei === 2) return { x: widthMm - edgeLapU('right', z), y: heightMm - edgeLapU('top', z) };
-      return { x: edgeLapU('left', z), y: heightMm - edgeLapU('top', z) };
-    };
+    const frame = buildSlabSeamFrame(widthMm, heightMm, slabBottomZ, slabTopZ, opts);
+    const { hasSeamOnSide, edgeLapU, cornerAtZ, toXY } = frame;
 
     const tol = opts.pocketToleranceOffsetMm ?? 0;
     const drawHalf = Math.max(0, opts.drawMm) * 0.5;
 
-    const toXY = (side: 'bot' | 'right' | 'top' | 'left', s: number, u: number): Point2D => {
-      if (side === 'bot') return { x: s, y: u };
-      if (side === 'top') return { x: s, y: heightMm - u };
-      if (side === 'left') return { x: u, y: s };
-      return { x: widthMm - u, y: s };
-    };
-
-    type EdgeFeature = {
-      kind: 'pocket' | 'lug' | 'socket' | 'notch';
-      pos: number;
-      spanPerp: number;
-      seamLen: number;
-      hasOppSeam: boolean;
-    };
+    type EdgeFeature = SlabEdgeFeature<'pocket'>;
 
     const minSpan = Math.min(widthMm, heightMm);
     const hasPerpSeamPair = (opts.hasTop || opts.hasBot) && (opts.hasLeft || opts.hasRight);
@@ -1777,67 +1942,6 @@ class MeshAccumulator {
         pocketLen + drawHalf + 3.0
       );
       return { pocketLen, scale, lobeHalfW, bossHalfW, bossDepthU };
-    };
-
-    const buildEdgeFeatures = (side: 'bot' | 'right' | 'top' | 'left'): EdgeFeature[] => {
-      const seamLen = side === 'bot' || side === 'top' ? widthMm : heightMm;
-      const spanPerp = side === 'bot' || side === 'top' ? heightMm : widthMm;
-      const hasSeam = hasSeamOnSide(side);
-      const hasOppSeam =
-        (side === 'bot' && opts.hasTop) ||
-        (side === 'top' && opts.hasBot) ||
-        (side === 'left' && opts.hasRight) ||
-        (side === 'right' && opts.hasLeft);
-
-      const feats: EdgeFeature[] = [];
-      if (hasSeam) {
-        const isMale = side === 'bot' || side === 'right';
-        const adjStart = side === 'bot' || side === 'top' ? opts.hasLeft : opts.hasBot;
-        const adjEnd = side === 'bot' || side === 'top' ? opts.hasRight : opts.hasTop;
-        const probeDims = pocketDimsFor({
-          kind: 'pocket',
-          pos: seamLen * 0.5,
-          spanPerp,
-          seamLen,
-          hasOppSeam,
-        });
-        const halfKeep = hasBoss ? probeDims.bossHalfW : probeDims.lobeHalfW;
-        const cornerMargin =
-          (hasBoss
-            ? probeDims.bossDepthU + probeDims.bossHalfW
-            : probeDims.pocketLen + probeDims.lobeHalfW + drawHalf) + 1.2;
-        const minPos = adjStart ? cornerMargin : halfKeep + 0.5;
-        const maxPos = adjEnd ? seamLen - cornerMargin : seamLen - halfKeep - 0.5;
-        const pocketPos = getPocketPositionsAlongSeam(seamLen);
-        const placedPockets: number[] = [];
-        for (const rawPos of pocketPos) {
-          if (maxPos < minPos) break;
-          const pos = Math.max(minPos, Math.min(maxPos, rawPos));
-          if (placedPockets.every((p) => Math.abs(pos - p) >= halfKeep * 2 + 1.5)) {
-            placedPockets.push(pos);
-            feats.push({ kind: 'pocket', pos, spanPerp, seamLen, hasOppSeam });
-          }
-        }
-        const regPos = getRegistrationPositionsAlongSeam(seamLen);
-        for (const pos of regPos) {
-          if (pos < (adjStart ? 4.0 : 2.5) || pos > seamLen - (adjEnd ? 4.0 : 2.5)) continue;
-          const clear = placedPockets.every((p) => Math.abs(pos - p) >= halfKeep + 3.5);
-          if (clear) {
-            feats.push({ kind: isMale ? 'lug' : 'socket', pos, spanPerp, seamLen, hasOppSeam });
-          }
-        }
-      } else if (opts.edgeNotches && opts.edgeNotches.side === side && opts.edgeNotches.count > 0) {
-        const count = opts.edgeNotches.count;
-        const pitch = Math.min(5.0, (seamLen - 16) / Math.max(1, count));
-        for (let i = 0; i < count; i++) {
-          const pos = seamLen * 0.5 + (i - (count - 1) * 0.5) * pitch;
-          feats.push({ kind: 'notch', pos, spanPerp, seamLen, hasOppSeam: false });
-        }
-      }
-
-      const ascending = side === 'bot' || side === 'right';
-      feats.sort((a, b) => (ascending ? a.pos - b.pos : b.pos - a.pos));
-      return feats;
     };
 
     const ucProfile = resolvePocketUndercutProfile(pocketDepthMm);
@@ -1887,11 +1991,20 @@ class MeshAccumulator {
       };
     };
 
-    const edges: Array<'bot' | 'right' | 'top' | 'left'> = ['bot', 'right', 'top', 'left'];
-    const edgeFeats = edges.map((e) => buildEdgeFeatures(e));
-    const pocketRefs: Array<{ side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }> = [];
+    const edgeFeats = SLAB_EDGES.map((side) =>
+      buildSlabEdgeFeatures(side, widthMm, heightMm, opts, hasSeamOnSide, 'pocket', (probe) => {
+        const probeDims = pocketDimsFor(probe);
+        const halfKeep = hasBoss ? probeDims.bossHalfW : probeDims.lobeHalfW;
+        const cornerMargin =
+          (hasBoss
+            ? probeDims.bossDepthU + probeDims.bossHalfW
+            : probeDims.pocketLen + probeDims.lobeHalfW + drawHalf) + 1.2;
+        return { halfKeep, cornerMargin };
+      })
+    );
+    const pocketRefs: Array<{ side: SlabSide; dir: number; feat: EdgeFeature }> = [];
     for (let ei = 0; ei < 4; ei++) {
-      const side = edges[ei];
+      const side = SLAB_EDGES[ei];
       const dir = side === 'bot' || side === 'right' ? 1 : -1;
       for (const f of edgeFeats[ei]) {
         if (f.kind === 'pocket') {
@@ -1905,7 +2018,7 @@ class MeshAccumulator {
       const dz = Math.max(0, Math.min(pocketDepthMm, z - pocketFloorZ));
 
       for (let ei = 0; ei < 4; ei++) {
-        const side = edges[ei];
+        const side = SLAB_EDGES[ei];
         const dir = side === 'bot' || side === 'right' ? 1 : -1;
         const uEdge = edgeLapU(side, z);
         pts.push(cornerAtZ(ei, z));
@@ -1935,28 +2048,8 @@ class MeshAccumulator {
             if (hasBoss) {
               pts.push(toXY(side, feat.pos + dir * bossHalfW, uEdge));
             }
-          } else if (feat.kind === 'lug' || feat.kind === 'socket') {
-            const isLug = feat.kind === 'lug';
-            const wBase = isLug ? 2.6 : 2.78;
-            const wTip = enableShiplap
-              ? isLug
-                ? 2.15
-                : 2.33
-              : Math.max(0.8, wBase - (isLug ? pLug : pSocket));
-            const uTip = lapLugUAtZ(z, isLug);
-            pts.push(
-              toXY(side, feat.pos - dir * wBase, uEdge),
-              toXY(side, feat.pos - dir * wTip, uTip),
-              toXY(side, feat.pos + dir * wTip, uTip),
-              toXY(side, feat.pos + dir * wBase, uEdge)
-            );
           } else {
-            const halfW = 0.9;
-            pts.push(
-              toXY(side, feat.pos - dir * halfW, 0),
-              toXY(side, feat.pos, 1.0),
-              toXY(side, feat.pos + dir * halfW, 0)
-            );
+            appendNonConnectorFeaturePts(pts, feat, side, dir, uEdge, z, frame);
           }
         }
       }
@@ -1966,7 +2059,7 @@ class MeshAccumulator {
     const buildSlabTopCapLoop = (z: number): Point2D[] => {
       const pts: Point2D[] = [];
       for (let ei = 0; ei < 4; ei++) {
-        const side = edges[ei];
+        const side = SLAB_EDGES[ei];
         const dir = side === 'bot' || side === 'right' ? 1 : -1;
         const uEdge = edgeLapU(side, z);
         pts.push(cornerAtZ(ei, z));
@@ -1979,35 +2072,15 @@ class MeshAccumulator {
               toXY(side, feat.pos + dir * bossHalfW, bossDepthU),
               toXY(side, feat.pos + dir * bossHalfW, uEdge)
             );
-          } else if (feat.kind === 'lug' || feat.kind === 'socket') {
-            const isLug = feat.kind === 'lug';
-            const wBase = isLug ? 2.6 : 2.78;
-            const wTip = enableShiplap
-              ? isLug
-                ? 2.15
-                : 2.33
-              : Math.max(0.8, wBase - (isLug ? pLug : pSocket));
-            const uTip = lapLugUAtZ(z, isLug);
-            pts.push(
-              toXY(side, feat.pos - dir * wBase, uEdge),
-              toXY(side, feat.pos - dir * wTip, uTip),
-              toXY(side, feat.pos + dir * wTip, uTip),
-              toXY(side, feat.pos + dir * wBase, uEdge)
-            );
           } else {
-            const halfW = 0.9;
-            pts.push(
-              toXY(side, feat.pos - dir * halfW, 0),
-              toXY(side, feat.pos, 1.0),
-              toXY(side, feat.pos + dir * halfW, 0)
-            );
+            appendNonConnectorFeaturePts(pts, feat, side, dir, uEdge, z, frame);
           }
         }
       }
       return pts;
     };
 
-    const buildPocketFloorLoop = (ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }): Point2D[] => {
+    const buildPocketFloorLoop = (ref: { side: SlabSide; dir: number; feat: EdgeFeature }): Point2D[] => {
       const { wMouth, wPadStep, wPadStart, wEnd, uNeck, uPadStep, uPadStart, uEnd } =
         pocketHalfProfile(ref.feat, 0);
       const uFront = edgeLapU(ref.side, Math.min(slabTopZ, pocketFloorZ));
@@ -2025,7 +2098,7 @@ class MeshAccumulator {
     };
 
     const buildBossPedestalLoop = (
-      ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }
+      ref: { side: SlabSide; dir: number; feat: EdgeFeature }
     ): Point2D[] => {
       const { wMouth, bossHalfW, bossDepthU } = pocketHalfProfile(ref.feat, 0);
       const uFront = edgeLapU(ref.side, slabTopZ);
@@ -2040,7 +2113,7 @@ class MeshAccumulator {
     };
 
     const buildBossULoop = (
-      ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature },
+      ref: { side: SlabSide; dir: number; feat: EdgeFeature },
       dz: number
     ): Point2D[] => {
       const { wMouth, wPadStep, wPadStart, wEnd, uNeck, uPadStep, uPadStart, uEnd, bossHalfW, bossDepthU } =
@@ -2064,65 +2137,13 @@ class MeshAccumulator {
       ];
     };
 
-    const emitCap = (loop: Point2D[], z: number, faceUp: boolean) => {
-      const { coords, indices } = triangulateLoopWithExactBoundary(loop);
-      const count = coords.length / 2;
-      const ids = new Array<number>(count);
-      for (let i = 0; i < count; i++) {
-        ids[i] = this.addVertex(coords[i * 2], coords[i * 2 + 1], z);
-      }
-      for (let t = 0; t < indices.length; t += 3) {
-        const a = indices[t];
-        const b = indices[t + 1];
-        const c = indices[t + 2];
-        if (faceUp) {
-          this.tris.push(ids[a], ids[b], ids[c]);
-        } else {
-          this.tris.push(ids[a], ids[c], ids[b]);
-        }
-      }
-    };
-
-    const emitBand = (loop0: Point2D[], z0: number, loop1: Point2D[], z1: number) => {
-      const n = loop0.length;
-      for (let i = 0; i < n; i++) {
-        const next = (i + 1) % n;
-        const b0 = this.addVertex(loop0[i].x, loop0[i].y, z0);
-        const b1 = this.addVertex(loop0[next].x, loop0[next].y, z0);
-        const t0 = this.addVertex(loop1[i].x, loop1[i].y, z1);
-        const t1 = this.addVertex(loop1[next].x, loop1[next].y, z1);
-        this.tris.push(b0, b1, t1);
-        this.tris.push(b0, t1, t0);
-      }
-    };
-
-    const rawSlabZs = [slabBottomZ, slabTopZ, vRegBotZ, vRegMidZ];
-    if (enableShiplap) {
-      rawSlabZs.push(zMaleStart, zMaleEnd, zFemaleStart, zFemaleEnd, zLugPeak);
-    } else if (rearRelief > 1e-5 && zRearReliefStart > slabBottomZ + 1e-4) {
-      rawSlabZs.push(zRearReliefStart);
-    }
-    if (pocketFloorZ > slabBottomZ + 1e-5 && pocketFloorZ < slabTopZ - 1e-5) {
-      rawSlabZs.push(pocketFloorZ);
-    }
-    if (zUcBot > pocketFloorZ + 1e-5 && zUcBot < slabTopZ - 1e-5) {
-      rawSlabZs.push(zUcBot);
-    }
-    if (zUcTop > pocketFloorZ + 1e-5 && zUcTop < slabTopZ - 1e-5) {
-      rawSlabZs.push(zUcTop);
-    }
-    rawSlabZs.sort((a, b) => a - b);
-    const slabZs: number[] = [];
-    for (const z of rawSlabZs) {
-      if (z < slabBottomZ - 1e-5 || z > slabTopZ + 1e-5) continue;
-      const cz = Math.max(slabBottomZ, Math.min(slabTopZ, z));
-      if (slabZs.length === 0 || cz - slabZs[slabZs.length - 1] > 1e-4) {
-        slabZs.push(cz);
-      }
-    }
+    const extraSlabZs: number[] = [];
+    if (zUcBot > pocketFloorZ + 1e-5 && zUcBot < slabTopZ - 1e-5) extraSlabZs.push(zUcBot);
+    if (zUcTop > pocketFloorZ + 1e-5 && zUcTop < slabTopZ - 1e-5) extraSlabZs.push(zUcTop);
+    const slabZs = collectSortedSlabZs(slabBottomZ, slabTopZ, pocketFloorZ, frame, extraSlabZs);
 
     const emitBossBands = (
-      ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature },
+      ref: { side: SlabSide; dir: number; feat: EdgeFeature },
       zMin: number,
       zMax: number
     ) => {
@@ -2140,60 +2161,65 @@ class MeshAccumulator {
         const za = stops[i];
         const zb = stops[i + 1];
         if (zb - za <= 1e-5) continue;
-        emitBand(buildBossULoop(ref, za - pocketFloorZ), za, buildBossULoop(ref, zb - pocketFloorZ), zb);
+        this.emitLoopBand(
+          buildBossULoop(ref, za - pocketFloorZ),
+          za,
+          buildBossULoop(ref, zb - pocketFloorZ),
+          zb
+        );
       }
     };
 
     const emitSlabBands = (zMin: number, zMax: number, includePockets: boolean) => {
-      const segZs = slabZs.filter((z) => z >= zMin - 1e-5 && z <= zMax + 1e-5);
-      for (let i = 0; i < segZs.length - 1; i++) {
-        const za = segZs[i];
-        const zb = segZs[i + 1];
-        if (zb - za <= 1e-5) continue;
-        emitBand(buildLoop(includePockets, za), za, buildLoop(includePockets, zb), zb);
-      }
+      emitSlabBandRange(
+        slabZs,
+        zMin,
+        zMax,
+        (z) => buildLoop(includePockets, z),
+        (l0, z0, l1, z1) => this.emitLoopBand(l0, z0, l1, z1)
+      );
     };
 
     const floorInSlab = pocketFloorZ > slabBottomZ + 1e-5 && pocketFloorZ < slabTopZ - 1e-5;
 
     if (!hasBoss) {
       if (pocketFloorZ > slabBottomZ + 1e-5) {
-        emitCap(buildLoop(false, slabBottomZ), slabBottomZ, false);
+        this.emitLoopCap(buildLoop(false, slabBottomZ), slabBottomZ, false);
         emitSlabBands(slabBottomZ, pocketFloorZ, false);
         for (const ref of pocketRefs) {
-          emitCap(buildPocketFloorLoop(ref), pocketFloorZ, true);
+          this.emitLoopCap(buildPocketFloorLoop(ref), pocketFloorZ, true);
         }
         emitSlabBands(pocketFloorZ, slabTopZ, true);
-        emitCap(buildLoop(true, slabTopZ), slabTopZ, true);
+        this.emitLoopCap(buildLoop(true, slabTopZ), slabTopZ, true);
       } else {
-        emitCap(buildLoop(true, pocketFloorZ), pocketFloorZ, false);
+        this.emitLoopCap(buildLoop(true, pocketFloorZ), pocketFloorZ, false);
         emitSlabBands(pocketFloorZ, slabTopZ, true);
-        emitCap(buildLoop(true, slabTopZ), slabTopZ, true);
+        this.emitLoopCap(buildLoop(true, slabTopZ), slabTopZ, true);
       }
     } else if (floorInSlab) {
-      emitCap(buildLoop(false, slabBottomZ), slabBottomZ, false);
+      this.emitLoopCap(buildLoop(false, slabBottomZ), slabBottomZ, false);
       emitSlabBands(slabBottomZ, pocketFloorZ, false);
       for (const ref of pocketRefs) {
-        emitCap(buildPocketFloorLoop(ref), pocketFloorZ, true);
+        this.emitLoopCap(buildPocketFloorLoop(ref), pocketFloorZ, true);
       }
       emitSlabBands(pocketFloorZ, slabTopZ, true);
-      emitCap(buildSlabTopCapLoop(slabTopZ), slabTopZ, true);
+      this.emitLoopCap(buildSlabTopCapLoop(slabTopZ), slabTopZ, true);
       for (const ref of pocketRefs) {
         emitBossBands(ref, slabTopZ, effectiveBossTopZ);
-        emitCap(buildBossULoop(ref, pocketDepthMm), effectiveBossTopZ, true);
+        this.emitLoopCap(buildBossULoop(ref, pocketDepthMm), effectiveBossTopZ, true);
       }
     } else {
-      emitCap(buildLoop(false, slabBottomZ), slabBottomZ, false);
+      this.emitLoopCap(buildLoop(false, slabBottomZ), slabBottomZ, false);
       emitSlabBands(slabBottomZ, slabTopZ, false);
-      emitCap(buildSlabTopCapLoop(slabTopZ), slabTopZ, true);
+      this.emitLoopCap(buildSlabTopCapLoop(slabTopZ), slabTopZ, true);
       for (const ref of pocketRefs) {
         if (pocketFloorZ > slabTopZ + 1e-5) {
           const pedLoop = buildBossPedestalLoop(ref);
-          emitBand(pedLoop, slabTopZ, pedLoop, pocketFloorZ);
+          this.emitLoopBand(pedLoop, slabTopZ, pedLoop, pocketFloorZ);
         }
-        emitCap(buildPocketFloorLoop(ref), pocketFloorZ, true);
+        this.emitLoopCap(buildPocketFloorLoop(ref), pocketFloorZ, true);
         emitBossBands(ref, pocketFloorZ, effectiveBossTopZ);
-        emitCap(buildBossULoop(ref, pocketDepthMm), effectiveBossTopZ, true);
+        this.emitLoopCap(buildBossULoop(ref, pocketDepthMm), effectiveBossTopZ, true);
       }
     }
 
@@ -2217,89 +2243,8 @@ class MeshAccumulator {
     const effectiveBossTopZ = Math.max(slabTopZ, bossTopZ);
     const hasBoss = effectiveBossTopZ > slabTopZ + 1e-5;
     const pocketDepthMm = Math.max(0.4, effectiveBossTopZ - pocketFloorZ);
-    const slabThickness = Math.max(0.05, slabTopZ - slabBottomZ);
-    const vRegSpan = Math.min(1.0, slabThickness * 0.85);
-    const vRegBotZ = Math.max(slabBottomZ + 0.15, slabTopZ - vRegSpan);
-    const vRegMidZ = (vRegBotZ + slabTopZ) * 0.5;
-    const vRegHalf = Math.max(0.05, (slabTopZ - vRegBotZ) * 0.5);
-    const pLug = Math.min(0.45, vRegHalf * 0.7);
-    const pSocket = Math.min(0.6, vRegHalf * 1.0);
-    const vRegUAtZ = (z: number, isLug: boolean): number => {
-      if (z <= vRegBotZ + 1e-6 || z >= slabTopZ - 1e-6) return 0;
-      const t = 1 - Math.abs(z - vRegMidZ) / vRegHalf;
-      return Math.max(0, t) * (isLug ? -pLug : pSocket);
-    };
-
-    const enableShiplap = Boolean(opts.enableShiplap) && slabThickness >= 0.45;
-    const lapClearance = SEAM_SHIPLAP_CLEARANCE_MM;
-    const minSeamScale = Math.min(
-      1,
-      ((opts.hasBot || opts.hasTop) ? widthMm : 28) / 28,
-      ((opts.hasLeft || opts.hasRight) ? heightMm : 28) / 28
-    );
-    const maxLapDepth = Math.max(0.2, CONNECTOR_NECK_U_MM * minSeamScale - lapClearance - 0.15);
-    const lapDepth = enableShiplap
-      ? Math.min(
-          opts.shiplapDepthMm ?? DEFAULT_SEAM_SHIPLAP_DEPTH_MM,
-          maxLapDepth,
-          Math.max(0.25, (slabThickness - lapClearance) * 0.6)
-        )
-      : 0;
-    const zMaleStart = slabBottomZ + lapClearance;
-    const zMaleEnd = Math.min(slabTopZ, zMaleStart + lapDepth);
-    const zFemaleStart = slabBottomZ;
-    const zFemaleEnd = Math.min(slabTopZ, slabBottomZ + lapDepth + lapClearance);
-    const vLugHalf = enableShiplap ? Math.min(0.2, Math.max(0, (slabTopZ - zMaleEnd) * 0.5)) : 0;
-    const zLugPeak = Math.min(slabTopZ, zMaleEnd + vLugHalf);
-    const rearRelief =
-      !enableShiplap && slabThickness >= 0.4
-        ? Math.min(SEAM_REAR_RELIEF_MM, slabThickness * 0.15)
-        : 0;
-    const zRearReliefStart = round4(slabTopZ - rearRelief);
-    const rearReliefAtZ = (z: number): number => {
-      if (rearRelief <= 1e-6 || z <= zRearReliefStart + 1e-6) return 0;
-      return Math.min(rearRelief, z - zRearReliefStart);
-    };
-    const lapUAtZ = (z: number, isMale: boolean): number => {
-      if (!enableShiplap || lapDepth <= 1e-5) return rearReliefAtZ(z);
-      if (isMale) {
-        if (z <= zMaleStart + 1e-6) return 0;
-        if (z >= zMaleEnd - 1e-6) return -lapDepth;
-        return -lapDepth * ((z - zMaleStart) / Math.max(1e-6, zMaleEnd - zMaleStart));
-      }
-      if (z <= zFemaleStart + 1e-6) return 0;
-      if (z >= zFemaleEnd - 1e-6) return lapDepth + lapClearance;
-      return (lapDepth + lapClearance) * ((z - zFemaleStart) / Math.max(1e-6, zFemaleEnd - zFemaleStart));
-    };
-    const lapLugUAtZ = (z: number, isLug: boolean): number => {
-      if (!enableShiplap || lapDepth <= 1e-5) return rearReliefAtZ(z) + vRegUAtZ(z, isLug);
-      const base = lapUAtZ(z, isLug);
-      if (vLugHalf <= 1e-5 || z <= zMaleEnd + 1e-6 || z >= slabTopZ - 1e-6) return base;
-      const tri = 1 - Math.abs(z - zLugPeak) / Math.max(1e-6, vLugHalf);
-      const extra = Math.max(0, tri) * vLugHalf;
-      return isLug ? base - extra : base + extra;
-    };
-    const hasSeamOnSide = (side: 'bot' | 'right' | 'top' | 'left'): boolean =>
-      (side === 'bot' && opts.hasBot) ||
-      (side === 'top' && opts.hasTop) ||
-      (side === 'left' && opts.hasLeft) ||
-      (side === 'right' && opts.hasRight);
-    const edgeLapU = (side: 'bot' | 'right' | 'top' | 'left', z: number): number => {
-      if (!hasSeamOnSide(side)) return 0;
-      return lapUAtZ(z, side === 'bot' || side === 'right');
-    };
-    const cornerAtZ = (ei: number, z: number): Point2D => {
-      if (ei === 0) return { x: edgeLapU('left', z), y: edgeLapU('bot', z) };
-      if (ei === 1) return { x: widthMm - edgeLapU('right', z), y: edgeLapU('bot', z) };
-      if (ei === 2) return { x: widthMm - edgeLapU('right', z), y: heightMm - edgeLapU('top', z) };
-      return { x: edgeLapU('left', z), y: heightMm - edgeLapU('top', z) };
-    };
-    const toXY = (side: 'bot' | 'right' | 'top' | 'left', s: number, u: number): Point2D => {
-      if (side === 'bot') return { x: s, y: u };
-      if (side === 'top') return { x: s, y: heightMm - u };
-      if (side === 'left') return { x: u, y: s };
-      return { x: widthMm - u, y: s };
-    };
+    const frame = buildSlabSeamFrame(widthMm, heightMm, slabBottomZ, slabTopZ, opts);
+    const { hasSeamOnSide, edgeLapU, cornerAtZ, toXY } = frame;
 
     const rawCavityH =
       tabStyle === 'tab-hook' ? TAB_HOOK_CAVITY_H_MM : TAB_DOVETAIL_LATCH_CAVITY_H_MM;
@@ -2312,13 +2257,7 @@ class MeshAccumulator {
     const zLeadStart = round4(effectiveBossTopZ - leadInH);
     const clr = Math.max(0.05, Math.min(0.45, slotWallClearanceMm));
 
-    type EdgeFeature = {
-      kind: 'slot' | 'lug' | 'socket' | 'notch';
-      pos: number;
-      spanPerp: number;
-      seamLen: number;
-      hasOppSeam: boolean;
-    };
+    type EdgeFeature = SlabEdgeFeature<'slot'>;
 
     const minSpan = Math.min(widthMm, heightMm);
     const hasPerpSeamPair = (opts.hasTop || opts.hasBot) && (opts.hasLeft || opts.hasRight);
@@ -2383,72 +2322,20 @@ class MeshAccumulator {
       };
     };
 
-    const buildEdgeFeatures = (side: 'bot' | 'right' | 'top' | 'left'): EdgeFeature[] => {
-      const seamLen = side === 'bot' || side === 'top' ? widthMm : heightMm;
-      const spanPerp = side === 'bot' || side === 'top' ? heightMm : widthMm;
-      const hasSeam = hasSeamOnSide(side);
-      const hasOppSeam =
-        (side === 'bot' && opts.hasTop) ||
-        (side === 'top' && opts.hasBot) ||
-        (side === 'left' && opts.hasRight) ||
-        (side === 'right' && opts.hasLeft);
-
-      const feats: EdgeFeature[] = [];
-      if (hasSeam) {
-        const isMale = side === 'bot' || side === 'right';
-        const adjStart = side === 'bot' || side === 'top' ? opts.hasLeft : opts.hasBot;
-        const adjEnd = side === 'bot' || side === 'top' ? opts.hasRight : opts.hasTop;
-        const probeDims = slotDimsFor({
-          kind: 'slot',
-          pos: seamLen * 0.5,
-          spanPerp,
-          seamLen,
-          hasOppSeam,
-        });
+    const edgeFeats = SLAB_EDGES.map((side) =>
+      buildSlabEdgeFeatures(side, widthMm, heightMm, opts, hasSeamOnSide, 'slot', (probe) => {
+        const probeDims = slotDimsFor(probe);
         const halfKeep = hasBoss ? probeDims.bossHalfW : probeDims.wRecess;
         const cornerMargin =
           (hasBoss
             ? probeDims.bossDepthU + probeDims.bossHalfW
             : probeDims.uBay + probeDims.wRecess) + 1.2;
-        const minPos = adjStart ? cornerMargin : halfKeep + 0.5;
-        const maxPos = adjEnd ? seamLen - cornerMargin : seamLen - halfKeep - 0.5;
-        const slotPos = getPocketPositionsAlongSeam(seamLen);
-        const placedSlots: number[] = [];
-        for (const rawPos of slotPos) {
-          if (maxPos < minPos) break;
-          const pos = Math.max(minPos, Math.min(maxPos, rawPos));
-          if (placedSlots.every((p) => Math.abs(pos - p) >= halfKeep * 2 + 1.5)) {
-            placedSlots.push(pos);
-            feats.push({ kind: 'slot', pos, spanPerp, seamLen, hasOppSeam });
-          }
-        }
-        const regPos = getRegistrationPositionsAlongSeam(seamLen);
-        for (const pos of regPos) {
-          if (pos < (adjStart ? 4.0 : 2.5) || pos > seamLen - (adjEnd ? 4.0 : 2.5)) continue;
-          const clear = placedSlots.every((p) => Math.abs(pos - p) >= halfKeep + 3.5);
-          if (clear) {
-            feats.push({ kind: isMale ? 'lug' : 'socket', pos, spanPerp, seamLen, hasOppSeam });
-          }
-        }
-      } else if (opts.edgeNotches && opts.edgeNotches.side === side && opts.edgeNotches.count > 0) {
-        const count = opts.edgeNotches.count;
-        const pitch = Math.min(5.0, (seamLen - 16) / Math.max(1, count));
-        for (let i = 0; i < count; i++) {
-          const pos = seamLen * 0.5 + (i - (count - 1) * 0.5) * pitch;
-          feats.push({ kind: 'notch', pos, spanPerp, seamLen, hasOppSeam: false });
-        }
-      }
-
-      const ascending = side === 'bot' || side === 'right';
-      feats.sort((a, b) => (ascending ? a.pos - b.pos : b.pos - a.pos));
-      return feats;
-    };
-
-    const edges: Array<'bot' | 'right' | 'top' | 'left'> = ['bot', 'right', 'top', 'left'];
-    const edgeFeats = edges.map((e) => buildEdgeFeatures(e));
-    const slotRefs: Array<{ side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }> = [];
+        return { halfKeep, cornerMargin };
+      })
+    );
+    const slotRefs: Array<{ side: SlabSide; dir: number; feat: EdgeFeature }> = [];
     for (let ei = 0; ei < 4; ei++) {
-      const side = edges[ei];
+      const side = SLAB_EDGES[ei];
       const dir = side === 'bot' || side === 'right' ? 1 : -1;
       for (const f of edgeFeats[ei]) {
         if (f.kind === 'slot') slotRefs.push({ side, dir, feat: f });
@@ -2456,7 +2343,7 @@ class MeshAccumulator {
     }
 
     const slotInnerPts = (
-      side: 'bot' | 'right' | 'top' | 'left',
+      side: SlabSide,
       dir: number,
       feat: EdgeFeature,
       zone: 'lower' | 'upper',
@@ -2509,7 +2396,7 @@ class MeshAccumulator {
       const pts: Point2D[] = [];
       const fl = !hasBoss && zone === 'upper' ? leadInAtZ(z) : 0;
       for (let ei = 0; ei < 4; ei++) {
-        const side = edges[ei];
+        const side = SLAB_EDGES[ei];
         const dir = side === 'bot' || side === 'right' ? 1 : -1;
         const uEdge = edgeLapU(side, z);
         pts.push(cornerAtZ(ei, z));
@@ -2526,28 +2413,8 @@ class MeshAccumulator {
               pts.push(...slotInnerPts(side, dir, feat, zone, uEdge, fl));
             }
             if (hasBoss) pts.push(toXY(side, feat.pos + dir * d.bossHalfW, uEdge));
-          } else if (feat.kind === 'lug' || feat.kind === 'socket') {
-            const isLug = feat.kind === 'lug';
-            const wBase = isLug ? 2.6 : 2.78;
-            const wTip = enableShiplap
-              ? isLug
-                ? 2.15
-                : 2.33
-              : Math.max(0.8, wBase - (isLug ? pLug : pSocket));
-            const uTip = lapLugUAtZ(z, isLug);
-            pts.push(
-              toXY(side, feat.pos - dir * wBase, uEdge),
-              toXY(side, feat.pos - dir * wTip, uTip),
-              toXY(side, feat.pos + dir * wTip, uTip),
-              toXY(side, feat.pos + dir * wBase, uEdge)
-            );
           } else {
-            const halfW = 0.9;
-            pts.push(
-              toXY(side, feat.pos - dir * halfW, 0),
-              toXY(side, feat.pos, 1.0),
-              toXY(side, feat.pos + dir * halfW, 0)
-            );
+            appendNonConnectorFeaturePts(pts, feat, side, dir, uEdge, z, frame);
           }
         }
       }
@@ -2557,7 +2424,7 @@ class MeshAccumulator {
     const buildSlabTopCapLoop = (z: number): Point2D[] => {
       const pts: Point2D[] = [];
       for (let ei = 0; ei < 4; ei++) {
-        const side = edges[ei];
+        const side = SLAB_EDGES[ei];
         const dir = side === 'bot' || side === 'right' ? 1 : -1;
         const uEdge = edgeLapU(side, z);
         pts.push(cornerAtZ(ei, z));
@@ -2570,28 +2437,8 @@ class MeshAccumulator {
               toXY(side, feat.pos + dir * d.bossHalfW, d.bossDepthU),
               toXY(side, feat.pos + dir * d.bossHalfW, uEdge)
             );
-          } else if (feat.kind === 'lug' || feat.kind === 'socket') {
-            const isLug = feat.kind === 'lug';
-            const wBase = isLug ? 2.6 : 2.78;
-            const wTip = enableShiplap
-              ? isLug
-                ? 2.15
-                : 2.33
-              : Math.max(0.8, wBase - (isLug ? pLug : pSocket));
-            const uTip = lapLugUAtZ(z, isLug);
-            pts.push(
-              toXY(side, feat.pos - dir * wBase, uEdge),
-              toXY(side, feat.pos - dir * wTip, uTip),
-              toXY(side, feat.pos + dir * wTip, uTip),
-              toXY(side, feat.pos + dir * wBase, uEdge)
-            );
           } else {
-            const halfW = 0.9;
-            pts.push(
-              toXY(side, feat.pos - dir * halfW, 0),
-              toXY(side, feat.pos, 1.0),
-              toXY(side, feat.pos + dir * halfW, 0)
-            );
+            appendNonConnectorFeaturePts(pts, feat, side, dir, uEdge, z, frame);
           }
         }
       }
@@ -2599,14 +2446,14 @@ class MeshAccumulator {
     };
 
     const buildSlotFloorLoop = (
-      ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }
+      ref: { side: SlabSide; dir: number; feat: EdgeFeature }
     ): Point2D[] => {
       const uFront = edgeLapU(ref.side, Math.min(slabTopZ, pocketFloorZ));
       return ensureWinding(slotInnerPts(ref.side, ref.dir, ref.feat, 'lower', uFront), true);
     };
 
     const buildBossPedestalLoop = (
-      ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }
+      ref: { side: SlabSide; dir: number; feat: EdgeFeature }
     ): Point2D[] => {
       const d = slotDimsFor(ref.feat);
       const uFront = edgeLapU(ref.side, slabTopZ);
@@ -2621,7 +2468,7 @@ class MeshAccumulator {
     };
 
     const buildBossULoop = (
-      ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature },
+      ref: { side: SlabSide; dir: number; feat: EdgeFeature },
       zone: 'lower' | 'upper',
       leadIn = 0
     ): Point2D[] => {
@@ -2637,40 +2484,8 @@ class MeshAccumulator {
       ];
     };
 
-    const emitCap = (loop: Point2D[], z: number, faceUp: boolean) => {
-      const { coords, indices } = triangulateLoopWithExactBoundary(loop);
-      const count = coords.length / 2;
-      const ids = new Array<number>(count);
-      for (let i = 0; i < count; i++) {
-        ids[i] = this.addVertex(coords[i * 2], coords[i * 2 + 1], z);
-      }
-      for (let t = 0; t < indices.length; t += 3) {
-        const a = indices[t];
-        const b = indices[t + 1];
-        const c = indices[t + 2];
-        if (faceUp) {
-          this.tris.push(ids[a], ids[b], ids[c]);
-        } else {
-          this.tris.push(ids[a], ids[c], ids[b]);
-        }
-      }
-    };
-
-    const emitBand = (loop0: Point2D[], z0: number, loop1: Point2D[], z1: number) => {
-      const n = loop0.length;
-      for (let i = 0; i < n; i++) {
-        const next = (i + 1) % n;
-        const b0 = this.addVertex(loop0[i].x, loop0[i].y, z0);
-        const b1 = this.addVertex(loop0[next].x, loop0[next].y, z0);
-        const t0 = this.addVertex(loop1[i].x, loop1[i].y, z1);
-        const t1 = this.addVertex(loop1[next].x, loop1[next].y, z1);
-        this.tris.push(b0, b1, t1);
-        this.tris.push(b0, t1, t0);
-      }
-    };
-
     const emitCeilingCaps = (
-      ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature }
+      ref: { side: SlabSide; dir: number; feat: EdgeFeature }
     ) => {
       const d = slotDimsFor(ref.feat);
       if (tabStyle === 'tab-hook') {
@@ -2682,62 +2497,44 @@ class MeshAccumulator {
         const e1 = toXY(ref.side, ref.feat.pos + ref.dir * d.wRecess, d.uEnd);
         const r1 = toXY(ref.side, ref.feat.pos + ref.dir * d.wRecess, d.uThroat);
         const t1 = toXY(ref.side, ref.feat.pos + ref.dir * d.wThroat, d.uThroat);
-        emitCap(ensureWinding([t0, r0, e0, c0], true), zLipBot, false);
-        emitCap(ensureWinding([c1, e1, r1, t1], true), zLipBot, false);
+        this.emitLoopCap(ensureWinding([t0, r0, e0, c0], true), zLipBot, false);
+        this.emitLoopCap(ensureWinding([c1, e1, r1, t1], true), zLipBot, false);
       } else {
         const b0 = toXY(ref.side, ref.feat.pos - ref.dir * d.wBay, d.uEnd);
         const k0 = toXY(ref.side, ref.feat.pos - ref.dir * d.wBay, d.uBay);
         const k1 = toXY(ref.side, ref.feat.pos + ref.dir * d.wBay, d.uBay);
         const b1 = toXY(ref.side, ref.feat.pos + ref.dir * d.wBay, d.uEnd);
-        emitCap(ensureWinding([b0, k0, k1, b1], true), zLipBot, false);
+        this.emitLoopCap(ensureWinding([b0, k0, k1, b1], true), zLipBot, false);
       }
     };
 
-    const rawSlabZs = [slabBottomZ, slabTopZ, vRegBotZ, vRegMidZ];
-    if (enableShiplap) {
-      rawSlabZs.push(zMaleStart, zMaleEnd, zFemaleStart, zFemaleEnd, zLugPeak);
-    } else if (rearRelief > 1e-5 && zRearReliefStart > slabBottomZ + 1e-4) {
-      rawSlabZs.push(zRearReliefStart);
-    }
-    if (pocketFloorZ > slabBottomZ + 1e-5 && pocketFloorZ < slabTopZ - 1e-5) {
-      rawSlabZs.push(pocketFloorZ);
-    }
-    if (zLipBot > slabBottomZ + 1e-5 && zLipBot < slabTopZ - 1e-5) {
-      rawSlabZs.push(zLipBot);
-    }
+    const extraSlabZs: number[] = [];
+    if (zLipBot > slabBottomZ + 1e-5 && zLipBot < slabTopZ - 1e-5) extraSlabZs.push(zLipBot);
     if (!hasBoss && leadInH > 1e-4 && zLeadStart > zLipBot + 1e-4 && zLeadStart < slabTopZ - 1e-4) {
-      rawSlabZs.push(zLeadStart);
+      extraSlabZs.push(zLeadStart);
     }
-    rawSlabZs.sort((a, b) => a - b);
-    const slabZs: number[] = [];
-    for (const z of rawSlabZs) {
-      if (z < slabBottomZ - 1e-5 || z > slabTopZ + 1e-5) continue;
-      const cz = Math.max(slabBottomZ, Math.min(slabTopZ, z));
-      if (slabZs.length === 0 || cz - slabZs[slabZs.length - 1] > 1e-4) {
-        slabZs.push(cz);
-      }
-    }
+    const slabZs = collectSortedSlabZs(slabBottomZ, slabTopZ, pocketFloorZ, frame, extraSlabZs);
 
     const emitSlabBands = (zMin: number, zMax: number, zone: 'none' | 'lower' | 'upper') => {
-      const segZs = slabZs.filter((z) => z >= zMin - 1e-5 && z <= zMax + 1e-5);
-      for (let i = 0; i < segZs.length - 1; i++) {
-        const za = segZs[i];
-        const zb = segZs[i + 1];
-        if (zb - za <= 1e-5) continue;
-        emitBand(buildLoop(zone, za), za, buildLoop(zone, zb), zb);
-      }
+      emitSlabBandRange(
+        slabZs,
+        zMin,
+        zMax,
+        (z) => buildLoop(zone, z),
+        (l0, z0, l1, z1) => this.emitLoopBand(l0, z0, l1, z1)
+      );
     };
 
     const emitUpperBossWithLeadIn = (
-      ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature },
+      ref: { side: SlabSide; dir: number; feat: EdgeFeature },
       zStart: number,
       zEnd: number
     ) => {
       if (leadInH > 1e-4 && zLeadStart > zStart + 1e-4 && zLeadStart < zEnd - 1e-4) {
-        emitBand(buildBossULoop(ref, 'upper', 0), zStart, buildBossULoop(ref, 'upper', 0), zLeadStart);
-        emitBand(buildBossULoop(ref, 'upper', 0), zLeadStart, buildBossULoop(ref, 'upper', leadInH), zEnd);
+        this.emitLoopBand(buildBossULoop(ref, 'upper', 0), zStart, buildBossULoop(ref, 'upper', 0), zLeadStart);
+        this.emitLoopBand(buildBossULoop(ref, 'upper', 0), zLeadStart, buildBossULoop(ref, 'upper', leadInH), zEnd);
       } else {
-        emitBand(buildBossULoop(ref, 'upper', 0), zStart, buildBossULoop(ref, 'upper', 0), zEnd);
+        this.emitLoopBand(buildBossULoop(ref, 'upper', 0), zStart, buildBossULoop(ref, 'upper', 0), zEnd);
       }
     };
 
@@ -2747,18 +2544,18 @@ class MeshAccumulator {
         : 0;
 
     const emitBossBands = (
-      ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature },
+      ref: { side: SlabSide; dir: number; feat: EdgeFeature },
       zMin: number,
       zMax: number
     ) => {
       if (zLipBot > zMin + 1e-5 && zLipBot < zMax - 1e-5) {
-        emitBand(buildBossULoop(ref, 'lower'), zMin, buildBossULoop(ref, 'lower'), zLipBot);
+        this.emitLoopBand(buildBossULoop(ref, 'lower'), zMin, buildBossULoop(ref, 'lower'), zLipBot);
         emitCeilingCaps(ref);
         emitUpperBossWithLeadIn(ref, zLipBot, zMax);
       } else if (zLipBot <= zMin + 1e-5) {
         emitUpperBossWithLeadIn(ref, zMin, zMax);
       } else {
-        emitBand(buildBossULoop(ref, 'lower'), zMin, buildBossULoop(ref, 'lower'), zMax);
+        this.emitLoopBand(buildBossULoop(ref, 'lower'), zMin, buildBossULoop(ref, 'lower'), zMax);
       }
     };
 
@@ -2766,20 +2563,20 @@ class MeshAccumulator {
 
     if (!hasBoss) {
       if (pocketFloorZ > slabBottomZ + 1e-5) {
-        emitCap(buildLoop('none', slabBottomZ), slabBottomZ, false);
+        this.emitLoopCap(buildLoop('none', slabBottomZ), slabBottomZ, false);
         emitSlabBands(slabBottomZ, pocketFloorZ, 'none');
-        for (const ref of slotRefs) emitCap(buildSlotFloorLoop(ref), pocketFloorZ, true);
+        for (const ref of slotRefs) this.emitLoopCap(buildSlotFloorLoop(ref), pocketFloorZ, true);
       } else {
-        emitCap(buildLoop('lower', pocketFloorZ), pocketFloorZ, false);
+        this.emitLoopCap(buildLoop('lower', pocketFloorZ), pocketFloorZ, false);
       }
       emitSlabBands(pocketFloorZ, zLipBot, 'lower');
       for (const ref of slotRefs) emitCeilingCaps(ref);
       emitSlabBands(zLipBot, slabTopZ, 'upper');
-      emitCap(buildLoop('upper', slabTopZ), slabTopZ, true);
+      this.emitLoopCap(buildLoop('upper', slabTopZ), slabTopZ, true);
     } else if (floorInSlab) {
-      emitCap(buildLoop('none', slabBottomZ), slabBottomZ, false);
+      this.emitLoopCap(buildLoop('none', slabBottomZ), slabBottomZ, false);
       emitSlabBands(slabBottomZ, pocketFloorZ, 'none');
-      for (const ref of slotRefs) emitCap(buildSlotFloorLoop(ref), pocketFloorZ, true);
+      for (const ref of slotRefs) this.emitLoopCap(buildSlotFloorLoop(ref), pocketFloorZ, true);
       if (zLipBot < slabTopZ - 1e-5) {
         emitSlabBands(pocketFloorZ, zLipBot, 'lower');
         for (const ref of slotRefs) emitCeilingCaps(ref);
@@ -2790,23 +2587,23 @@ class MeshAccumulator {
           for (const ref of slotRefs) emitCeilingCaps(ref);
         }
       }
-      emitCap(buildSlabTopCapLoop(slabTopZ), slabTopZ, true);
+      this.emitLoopCap(buildSlabTopCapLoop(slabTopZ), slabTopZ, true);
       for (const ref of slotRefs) {
         emitBossBands(ref, slabTopZ, effectiveBossTopZ);
-        emitCap(buildBossULoop(ref, 'upper', bossTopLeadIn(slabTopZ)), effectiveBossTopZ, true);
+        this.emitLoopCap(buildBossULoop(ref, 'upper', bossTopLeadIn(slabTopZ)), effectiveBossTopZ, true);
       }
     } else {
-      emitCap(buildLoop('none', slabBottomZ), slabBottomZ, false);
+      this.emitLoopCap(buildLoop('none', slabBottomZ), slabBottomZ, false);
       emitSlabBands(slabBottomZ, slabTopZ, 'none');
-      emitCap(buildSlabTopCapLoop(slabTopZ), slabTopZ, true);
+      this.emitLoopCap(buildSlabTopCapLoop(slabTopZ), slabTopZ, true);
       for (const ref of slotRefs) {
         if (pocketFloorZ > slabTopZ + 1e-5) {
           const pedLoop = buildBossPedestalLoop(ref);
-          emitBand(pedLoop, slabTopZ, pedLoop, pocketFloorZ);
+          this.emitLoopBand(pedLoop, slabTopZ, pedLoop, pocketFloorZ);
         }
-        emitCap(buildSlotFloorLoop(ref), pocketFloorZ, true);
+        this.emitLoopCap(buildSlotFloorLoop(ref), pocketFloorZ, true);
         emitBossBands(ref, pocketFloorZ, effectiveBossTopZ);
-        emitCap(buildBossULoop(ref, 'upper', bossTopLeadIn(pocketFloorZ)), effectiveBossTopZ, true);
+        this.emitLoopCap(buildBossULoop(ref, 'upper', bossTopLeadIn(pocketFloorZ)), effectiveBossTopZ, true);
       }
     }
 
@@ -3363,12 +3160,7 @@ export function buildPanelMultiMaterialParts(
       processed.fgGrid.length === processed.cols * processed.rows &&
       processed.bgGrid.length === processed.cols * processed.rows
   );
-  const hasLegacyDual = Boolean(
-    filament.useGrayFilament &&
-      processed.backingGrid &&
-      processed.backingGrid.length === processed.cols * processed.rows
-  );
-  const isThreeColor = isFaceDown && (hasFgBg || hasLegacyDual);
+  const isThreeColor = isFaceDown && hasFgBg;
 
   const hasSeamFeatures = isFaceDown && isConnectorEnabled(connectorStyle) && hasAnySeam;
   const geom = resolveConnectorGeometry(filament, {
@@ -3410,6 +3202,74 @@ export function buildPanelMultiMaterialParts(
     { x: sectionWidthMm, y: sectionHeightMm },
     { x: 0, y: sectionHeightMm },
   ];
+
+  const emitBackingSlab = (targetAcc: MeshAccumulator, bottomZ: number): number => {
+    if (hasSeamFeatures && pocketDepthMm > 0) {
+      const seamOpts: SeamFeatureEdgeOptions = {
+        hasTop: hasTopSeam,
+        hasBot: hasBottomSeam,
+        hasLeft: hasLeftSeam,
+        hasRight: hasRightSeam,
+        drawMm,
+        pocketToleranceOffsetMm: pocketTolOffsetMm,
+        enableShiplap,
+        edgeNotches: options.edgeNotches,
+      };
+      return isTabConnectorStyle(connectorStyle)
+        ? targetAcc.emitBackedSlabWithTabSlots(
+            sectionWidthMm,
+            sectionHeightMm,
+            bottomZ,
+            geom.pocketFloorZMm,
+            totalZ,
+            geom.bossTopZMm,
+            connectorStyle,
+            tabSlotWallClearanceMm,
+            seamOpts
+          )
+        : targetAcc.emitBackedSlabWithSeams(
+            sectionWidthMm,
+            sectionHeightMm,
+            bottomZ,
+            geom.pocketFloorZMm,
+            totalZ,
+            geom.bossTopZMm,
+            seamOpts
+          );
+    }
+    targetAcc.emitPolyWithHoles({ outer: panelRect, holes: [] }, bottomZ, totalZ);
+    return 0;
+  };
+
+  const assembleParts = (
+    blackMesh: MeshData,
+    whiteMesh: MeshData,
+    grayMesh?: MeshData
+  ): MultiMaterialPart[] => {
+    const parts: MultiMaterialPart[] = [];
+    if (blackMesh.triangles.length > 0) {
+      parts.push({ name: 'Black', mesh: blackMesh, extruder: 1, colorHex: FILAMENT_COLORS.black });
+    }
+    if (whiteMesh.triangles.length > 0) {
+      parts.push({ name: 'White', mesh: whiteMesh, extruder: 2, colorHex: FILAMENT_COLORS.white });
+    }
+    if (grayMesh && grayMesh.triangles.length > 0) {
+      parts.push({ name: 'Gray', mesh: grayMesh, extruder: 3, colorHex: FILAMENT_COLORS.gray });
+    }
+    return parts;
+  };
+
+  const buildResult = (parts: MultiMaterialPart[], pocketCount: number) => ({
+    parts,
+    sectionWidthMm,
+    sectionHeightMm,
+    pocketCount,
+    pocketDepthMm: hasSeamFeatures ? geom.pocketDepthMm : 0,
+    pocketFloorZMm: hasSeamFeatures ? geom.pocketFloorZMm : totalZ,
+    slabTopZMm: totalZ,
+    bossTopZMm: hasSeamFeatures ? geom.bossTopZMm : totalZ,
+    bossExtraHeightMm: hasSeamFeatures ? geom.bossExtraHeightMm : 0,
+  });
 
   if (isThreeColor) {
     const backingLayers = Math.max(2, filament.baseLayers);
@@ -3481,12 +3341,8 @@ export function buildPanelMultiMaterialParts(
         const srcIdx = srcR * processed.cols + srcC;
         const idx = r * vCols + c;
         let w = Math.max(0, Math.min(totalDetail, Math.round(processed.layerGrid[srcIdx] ?? 0)));
-        const fgCode = hasFgBg ? (processed.fgGrid![srcIdx] ?? 2) : 2;
-        let bgCode = hasFgBg
-          ? (processed.bgGrid![srcIdx] ?? 0)
-          : processed.backingGrid![srcIdx] === 1
-            ? 1
-            : 0;
+        const fgCode = processed.fgGrid![srcIdx] ?? 2;
+        let bgCode = processed.bgGrid![srcIdx] ?? 0;
 
         if (darkEdgeEnabled && darkEdgeWidthMm > 0) {
           const xLeftDist = hasLeftSeam ? xMid : Infinity;
@@ -3525,42 +3381,7 @@ export function buildPanelMultiMaterialParts(
     const whiteMesh = buildSeamChamferedVoxelColumnMesh(sectionWidthMm, sectionHeightMm, vCols, vRows, filament.layerHeightMm, loByColor[2], hiByColor[2], schedule.allZLevels, efMm, efZ, seamFlags, xEdges, yEdges);
 
     const upperBlackAcc = new MeshAccumulator();
-    let pocketCount = 0;
-    if (hasSeamFeatures && pocketDepthMm > 0) {
-      const seamOpts: SeamFeatureEdgeOptions = {
-        hasTop: hasTopSeam,
-        hasBot: hasBottomSeam,
-        hasLeft: hasLeftSeam,
-        hasRight: hasRightSeam,
-        drawMm,
-        pocketToleranceOffsetMm: pocketTolOffsetMm,
-        enableShiplap,
-        edgeNotches: options.edgeNotches,
-      };
-      pocketCount = isTabConnectorStyle(connectorStyle)
-        ? upperBlackAcc.emitBackedSlabWithTabSlots(
-            sectionWidthMm,
-            sectionHeightMm,
-            bufferTopZ,
-            geom.pocketFloorZMm,
-            totalZ,
-            geom.bossTopZMm,
-            connectorStyle,
-            tabSlotWallClearanceMm,
-            seamOpts
-          )
-        : upperBlackAcc.emitBackedSlabWithSeams(
-            sectionWidthMm,
-            sectionHeightMm,
-            bufferTopZ,
-            geom.pocketFloorZMm,
-            totalZ,
-            geom.bossTopZMm,
-            seamOpts
-          );
-    } else {
-      upperBlackAcc.emitPolyWithHoles({ outer: panelRect, holes: [] }, bufferTopZ, totalZ);
-    }
+    const pocketCount = emitBackingSlab(upperBlackAcc, bufferTopZ);
     const upperBlackMesh = upperBlackAcc.toMeshData();
 
     const bMesh =
@@ -3570,27 +3391,7 @@ export function buildPanelMultiMaterialParts(
           ? blackDetailMesh
           : upperBlackMesh;
 
-    const parts: MultiMaterialPart[] = [];
-    if (bMesh.triangles.length > 0) {
-      parts.push({ name: 'Black', mesh: bMesh, extruder: 1, colorHex: FILAMENT_COLORS.black });
-    }
-    if (whiteMesh.triangles.length > 0) {
-      parts.push({ name: 'White', mesh: whiteMesh, extruder: 2, colorHex: FILAMENT_COLORS.white });
-    }
-    if (grayMesh.triangles.length > 0) {
-      parts.push({ name: 'Gray', mesh: grayMesh, extruder: 3, colorHex: FILAMENT_COLORS.gray });
-    }
-    return {
-      parts,
-      sectionWidthMm,
-      sectionHeightMm,
-      pocketCount,
-      pocketDepthMm: hasSeamFeatures ? geom.pocketDepthMm : 0,
-      pocketFloorZMm: hasSeamFeatures ? geom.pocketFloorZMm : totalZ,
-      slabTopZMm: totalZ,
-      bossTopZMm: hasSeamFeatures ? geom.bossTopZMm : totalZ,
-      bossExtraHeightMm: hasSeamFeatures ? geom.bossExtraHeightMm : 0,
-    };
+    return buildResult(assembleParts(bMesh, whiteMesh, grayMesh), pocketCount);
   }
 
   const segField = new Float32Array(sCols * sRows);
@@ -3635,6 +3436,7 @@ export function buildPanelMultiMaterialParts(
 
   const blackAcc = new MeshAccumulator();
   const whiteAcc = new MeshAccumulator();
+  let pocketCount = 0;
 
   if (isFaceDown) {
     for (let k = 1; k <= totalDetail; k++) {
@@ -3684,64 +3486,7 @@ export function buildPanelMultiMaterialParts(
       }
     }
 
-    let pocketCount = 0;
-    if (hasSeamFeatures && pocketDepthMm > 0) {
-      const seamOpts: SeamFeatureEdgeOptions = {
-        hasTop: hasTopSeam,
-        hasBot: hasBottomSeam,
-        hasLeft: hasLeftSeam,
-        hasRight: hasRightSeam,
-        drawMm,
-        pocketToleranceOffsetMm: pocketTolOffsetMm,
-        enableShiplap,
-        edgeNotches: options.edgeNotches,
-      };
-      pocketCount = isTabConnectorStyle(connectorStyle)
-        ? blackAcc.emitBackedSlabWithTabSlots(
-            sectionWidthMm,
-            sectionHeightMm,
-            detailZ,
-            geom.pocketFloorZMm,
-            totalZ,
-            geom.bossTopZMm,
-            connectorStyle,
-            tabSlotWallClearanceMm,
-            seamOpts
-          )
-        : blackAcc.emitBackedSlabWithSeams(
-            sectionWidthMm,
-            sectionHeightMm,
-            detailZ,
-            geom.pocketFloorZMm,
-            totalZ,
-            geom.bossTopZMm,
-            seamOpts
-          );
-    } else {
-      blackAcc.emitPolyWithHoles({ outer: panelRect, holes: [] }, detailZ, totalZ);
-    }
-
-    const parts: MultiMaterialPart[] = [];
-    const blackMesh = blackAcc.toMeshData();
-    if (blackMesh.triangles.length > 0) {
-      parts.push({ name: 'Black', mesh: blackMesh, extruder: 1, colorHex: FILAMENT_COLORS.black });
-    }
-    const whiteMesh = whiteAcc.toMeshData();
-    if (whiteMesh.triangles.length > 0) {
-      parts.push({ name: 'White', mesh: whiteMesh, extruder: 2, colorHex: FILAMENT_COLORS.white });
-    }
-
-    return {
-      parts,
-      sectionWidthMm,
-      sectionHeightMm,
-      pocketCount,
-      pocketDepthMm: hasSeamFeatures ? geom.pocketDepthMm : 0,
-      pocketFloorZMm: hasSeamFeatures ? geom.pocketFloorZMm : totalZ,
-      slabTopZMm: totalZ,
-      bossTopZMm: hasSeamFeatures ? geom.bossTopZMm : totalZ,
-      bossExtraHeightMm: hasSeamFeatures ? geom.bossExtraHeightMm : 0,
-    };
+    pocketCount = emitBackingSlab(blackAcc, detailZ);
   } else {
     blackAcc.emitPolyWithHoles({ outer: panelRect, holes: [] }, 0, baseZ);
     for (let k = 1; k <= totalDetail; k++) {
@@ -3762,27 +3507,7 @@ export function buildPanelMultiMaterialParts(
     }
   }
 
-  const parts: MultiMaterialPart[] = [];
-  const blackMesh = blackAcc.toMeshData();
-  if (blackMesh.triangles.length > 0) {
-    parts.push({ name: 'Black', mesh: blackMesh, extruder: 1, colorHex: FILAMENT_COLORS.black });
-  }
-  const whiteMesh = whiteAcc.toMeshData();
-  if (whiteMesh.triangles.length > 0) {
-    parts.push({ name: 'White', mesh: whiteMesh, extruder: 2, colorHex: FILAMENT_COLORS.white });
-  }
-
-  return {
-    parts,
-    sectionWidthMm,
-    sectionHeightMm,
-    pocketCount: 0,
-    pocketDepthMm: 0,
-    pocketFloorZMm: totalZ,
-    slabTopZMm: totalZ,
-    bossTopZMm: totalZ,
-    bossExtraHeightMm: 0,
-  };
+  return buildResult(assembleParts(blackAcc.toMeshData(), whiteAcc.toMeshData()), pocketCount);
 }
 
 export function buildTabHookConnectorMesh(): MeshData {
@@ -3850,43 +3575,7 @@ export function buildTabHookConnectorMesh(): MeshData {
 
   const loopLower = [...halfLoop(1, true), ...halfLoop(-1, true)];
   const loopUpper = [...halfLoop(1, false), ...halfLoop(-1, false)];
-
-  const verts: number[] = [];
-  const tris: number[] = [];
-  const map = new Map<string, number>();
-  const addV = (x: number, y: number, z: number): number => {
-    const rx = Math.round(x * 10000);
-    const ry = Math.round(y * 10000);
-    const rz = Math.round(z * 10000);
-    const key = `${rx},${ry},${rz}`;
-    const ex = map.get(key);
-    if (ex !== undefined) return ex;
-    const id = verts.length / 3;
-    map.set(key, id);
-    verts.push(rx / 10000, ry / 10000, rz / 10000);
-    return id;
-  };
-
-  const emitCap = (loop: Point2D[], z: number, faceUp: boolean) => {
-    const { coords, indices } = triangulateLoopWithExactBoundary(loop);
-    const ids = new Array<number>(coords.length / 2);
-    for (let i = 0; i < ids.length; i++) ids[i] = addV(coords[i * 2], coords[i * 2 + 1], z);
-    for (let t = 0; t < indices.length; t += 3) {
-      if (faceUp) tris.push(ids[indices[t]], ids[indices[t + 1]], ids[indices[t + 2]]);
-      else tris.push(ids[indices[t]], ids[indices[t + 2]], ids[indices[t + 1]]);
-    }
-  };
-
-  const emitBand = (l0: Point2D[], z0: number, l1: Point2D[], z1: number) => {
-    for (let i = 0; i < l0.length; i++) {
-      const next = (i + 1) % l0.length;
-      const b0 = addV(l0[i].x, l0[i].y, z0);
-      const b1 = addV(l0[next].x, l0[next].y, z0);
-      const t0 = addV(l1[i].x, l1[i].y, z1);
-      const t1 = addV(l1[next].x, l1[next].y, z1);
-      tris.push(b0, b1, t1, b0, t1, t0);
-    }
-  };
+  const acc = new MeshAccumulator();
 
   const earCapBase: Point2D[] = [
     { x: s, y: retY },
@@ -3897,18 +3586,18 @@ export function buildTabHookConnectorMesh(): MeshData {
     { x: s, y: yCross },
   ];
 
-  emitCap(loopLower, 0, false);
-  emitBand(loopLower, 0, loopLower, TAB_HOOK_HEIGHT_MM);
+  acc.emitLoopCap(loopLower, 0, false);
+  acc.emitLoopBand(loopLower, 0, loopLower, TAB_HOOK_HEIGHT_MM);
   for (const sx of [1, -1]) {
     for (const sy of [1, -1]) {
       const ear = earCapBase.map((p) => ({ x: p.x * sx, y: p.y * sy }));
-      emitCap(ensureWinding(ear, true), TAB_HOOK_HEIGHT_MM, true);
+      acc.emitLoopCap(ear, TAB_HOOK_HEIGHT_MM, true, { ensureWinding: true });
     }
   }
-  emitBand(loopUpper, TAB_HOOK_HEIGHT_MM, loopUpper, TAB_HOOK_PRONG_HEIGHT_MM);
-  emitCap(loopUpper, TAB_HOOK_PRONG_HEIGHT_MM, true);
+  acc.emitLoopBand(loopUpper, TAB_HOOK_HEIGHT_MM, loopUpper, TAB_HOOK_PRONG_HEIGHT_MM);
+  acc.emitLoopCap(loopUpper, TAB_HOOK_PRONG_HEIGHT_MM, true);
 
-  return { vertices: new Float32Array(verts), triangles: new Uint32Array(tris) };
+  return acc.toMeshData();
 }
 
 export function buildTabHookWedgeMesh(): MeshData {
@@ -3920,40 +3609,8 @@ export function buildTabHookWedgeMesh(): MeshData {
   const zTop = TAB_HOOK_WEDGE_TOTAL_HEIGHT_MM;
   const inset = zTop - zt;
 
-  const verts: number[] = [];
-  const tris: number[] = [];
-  const map = new Map<string, number>();
-  const addV = (x: number, y: number, z: number): number => {
-    const rx = Math.round(x * 10000);
-    const ry = Math.round(y * 10000);
-    const rz = Math.round(z * 10000);
-    const key = `${rx},${ry},${rz}`;
-    const ex = map.get(key);
-    if (ex !== undefined) return ex;
-    const id = verts.length / 3;
-    map.set(key, id);
-    verts.push(rx / 10000, ry / 10000, rz / 10000);
-    return id;
-  };
-  const emitCap = (loop: Point2D[], z: number, faceUp: boolean) => {
-    const { coords, indices } = triangulateLoopWithExactBoundary(ensureWinding(loop, true));
-    const ids = new Array<number>(coords.length / 2);
-    for (let i = 0; i < ids.length; i++) ids[i] = addV(coords[i * 2], coords[i * 2 + 1], z);
-    for (let t = 0; t < indices.length; t += 3) {
-      if (faceUp) tris.push(ids[indices[t]], ids[indices[t + 1]], ids[indices[t + 2]]);
-      else tris.push(ids[indices[t]], ids[indices[t + 2]], ids[indices[t + 1]]);
-    }
-  };
-  const emitBand = (l0: Point2D[], z0: number, l1: Point2D[], z1: number) => {
-    for (let i = 0; i < l0.length; i++) {
-      const next = (i + 1) % l0.length;
-      const b0 = addV(l0[i].x, l0[i].y, z0);
-      const b1 = addV(l0[next].x, l0[next].y, z0);
-      const t0 = addV(l1[i].x, l1[i].y, z1);
-      const t1 = addV(l1[next].x, l1[next].y, z1);
-      tris.push(b0, b1, t1, b0, t1, t0);
-    }
-  };
+  const acc = new MeshAccumulator();
+  const capOpts = { ensureWinding: true };
 
   const strapLoop: Point2D[] = [
     { x: hw, y: -hl },
@@ -3996,17 +3653,17 @@ export function buildTabHookWedgeMesh(): MeshData {
     { x: -hw + inset, y: -bc - inset },
   ];
 
-  emitCap(strapLoop, 0, false);
-  emitBand(strapLoop, 0, strapLoop, zs);
-  emitCap(midCap, zs, true);
-  emitBand(tinePosBase, zs, tinePosBase, zt);
-  emitBand(tinePosBase, zt, tinePosTop, zTop);
-  emitCap(tinePosTop, zTop, true);
-  emitBand(tineNegBase, zs, tineNegBase, zt);
-  emitBand(tineNegBase, zt, tineNegTop, zTop);
-  emitCap(tineNegTop, zTop, true);
+  acc.emitLoopCap(strapLoop, 0, false, capOpts);
+  acc.emitLoopBand(strapLoop, 0, strapLoop, zs);
+  acc.emitLoopCap(midCap, zs, true, capOpts);
+  acc.emitLoopBand(tinePosBase, zs, tinePosBase, zt);
+  acc.emitLoopBand(tinePosBase, zt, tinePosTop, zTop);
+  acc.emitLoopCap(tinePosTop, zTop, true, capOpts);
+  acc.emitLoopBand(tineNegBase, zs, tineNegBase, zt);
+  acc.emitLoopBand(tineNegBase, zt, tineNegTop, zTop);
+  acc.emitLoopCap(tineNegTop, zTop, true, capOpts);
 
-  return { vertices: new Float32Array(verts), triangles: new Uint32Array(tris) };
+  return acc.toMeshData();
 }
 
 export function buildTabDovetailConnectorMesh(): MeshData {
@@ -4074,49 +3731,13 @@ export function buildTabDovetailConnectorMesh(): MeshData {
   const loopLead = [...halfLoop(1, nosePeakY), ...halfLoop(-1, nosePeakY)];
   const loopUpper = [...halfLoop(1, null), ...halfLoop(-1, null)];
 
-  const verts: number[] = [];
-  const tris: number[] = [];
-  const map = new Map<string, number>();
-  const addV = (x: number, y: number, z: number): number => {
-    const rx = Math.round(x * 10000);
-    const ry = Math.round(y * 10000);
-    const rz = Math.round(z * 10000);
-    const key = `${rx},${ry},${rz}`;
-    const ex = map.get(key);
-    if (ex !== undefined) return ex;
-    const id = verts.length / 3;
-    map.set(key, id);
-    verts.push(rx / 10000, ry / 10000, rz / 10000);
-    return id;
-  };
-  const emitCap = (loop: Point2D[], z: number, faceUp: boolean) => {
-    const { coords, indices } = triangulatePolyWithHoles(ensureWinding(loop, true), []);
-    const ids = new Array<number>(coords.length / 2);
-    for (let i = 0; i < ids.length; i++) ids[i] = addV(coords[i * 2], coords[i * 2 + 1], z);
-    for (let t = 0; t < indices.length; t += 3) {
-      const a = ids[indices[t]];
-      const b = ids[indices[t + 1]];
-      const c = ids[indices[t + 2]];
-      if (a === b || b === c || c === a) continue;
-      if (faceUp) tris.push(a, b, c);
-      else tris.push(a, c, b);
-    }
-  };
-  const emitBand = (l0: Point2D[], z0: number, l1: Point2D[], z1: number) => {
-    for (let i = 0; i < l0.length; i++) {
-      const next = (i + 1) % l0.length;
-      const b0 = addV(l0[i].x, l0[i].y, z0);
-      const b1 = addV(l0[next].x, l0[next].y, z0);
-      const t0 = addV(l1[i].x, l1[i].y, z1);
-      const t1 = addV(l1[next].x, l1[next].y, z1);
-      tris.push(b0, b1, t1, b0, t1, t0);
-    }
-  };
+  const acc = new MeshAccumulator();
+  const capOpts = { ensureWinding: true, usePolyWithHoles: true, skipDegenerate: true };
 
-  emitCap(loop0, 0, false);
-  emitBand(loop0, 0, loopLead, zLead);
-  emitBand(loopLead, zLead, loopLead, zStep);
-  emitCap(
+  acc.emitLoopCap(loop0, 0, false, capOpts);
+  acc.emitLoopBand(loop0, 0, loopLead, zLead);
+  acc.emitLoopBand(loopLead, zLead, loopLead, zStep);
+  acc.emitLoopCap(
     [
       { x: nx1, y: hl },
       { x: nx1, y: nosePeakY },
@@ -4124,9 +3745,10 @@ export function buildTabDovetailConnectorMesh(): MeshData {
       { x: nx0, y: hl },
     ],
     zStep,
-    true
+    true,
+    capOpts
   );
-  emitCap(
+  acc.emitLoopCap(
     [
       { x: -nx1, y: -hl },
       { x: -nx1, y: -nosePeakY },
@@ -4134,404 +3756,13 @@ export function buildTabDovetailConnectorMesh(): MeshData {
       { x: -nx0, y: -hl },
     ],
     zStep,
-    true
+    true,
+    capOpts
   );
-  emitBand(loopUpper, zStep, loopUpper, zTop);
-  emitCap(loopUpper, zTop, true);
+  acc.emitLoopBand(loopUpper, zStep, loopUpper, zTop);
+  acc.emitLoopCap(loopUpper, zTop, true, capOpts);
 
-  return { vertices: new Float32Array(verts), triangles: new Uint32Array(tris) };
-}
-
-function transformMesh(
-  mesh: MeshData,
-  fn: (x: number, y: number, z: number) => [number, number, number],
-  flipWinding = false
-): MeshData {
-  const vertices = new Float32Array(mesh.vertices.length);
-  for (let i = 0; i < mesh.vertices.length; i += 3) {
-    const [nx, ny, nz] = fn(mesh.vertices[i], mesh.vertices[i + 1], mesh.vertices[i + 2]);
-    vertices[i] = nx;
-    vertices[i + 1] = ny;
-    vertices[i + 2] = nz;
-  }
-  const triangles = new Uint32Array(mesh.triangles.length);
-  if (flipWinding) {
-    for (let t = 0; t < mesh.triangles.length; t += 3) {
-      triangles[t] = mesh.triangles[t];
-      triangles[t + 1] = mesh.triangles[t + 2];
-      triangles[t + 2] = mesh.triangles[t + 1];
-    }
-  } else {
-    triangles.set(mesh.triangles);
-  }
-  return { vertices, triangles };
-}
-
-function pointInPoly2D(pt: Point2D, poly: Point2D[]): boolean {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const xi = poly[i].x, yi = poly[i].y;
-    const xj = poly[j].x, yj = poly[j].y;
-    const intersect =
-      yi > pt.y !== yj > pt.y && pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-18) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
-}
-
-function signedArea2D(poly: Point2D[]): number {
-  let a = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const p = poly[i];
-    const q = poly[(i + 1) % poly.length];
-    a += p.x * q.y - q.x * p.y;
-  }
-  return a * 0.5;
-}
-
-function clipSingleShellAtMaxX(mesh: MeshData, maxX: number): MeshData {
-  const { vertices, triangles } = mesh;
-  const eps = 1e-6;
-  const keyPt = (y: number, z: number) => `${Math.round(y * 10000)},${Math.round(z * 10000)}`;
-
-  const outVerts: number[] = [];
-  const outTris: number[] = [];
-  const vMap = new Map<string, number>();
-  const addV = (x: number, y: number, z: number): number => {
-    const rx = Math.round(x * 10000);
-    const ry = Math.round(y * 10000);
-    const rz = Math.round(z * 10000);
-    const k = `${rx},${ry},${rz}`;
-    const ex = vMap.get(k);
-    if (ex !== undefined) return ex;
-    const id = outVerts.length / 3;
-    vMap.set(k, id);
-    outVerts.push(rx / 10000, ry / 10000, rz / 10000);
-    return id;
-  };
-
-  type Pt3 = [number, number, number];
-  const interp = (a: Pt3, b: Pt3): Pt3 => {
-    const t = (maxX - a[0]) / (b[0] - a[0]);
-    return [maxX, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-  };
-
-  const emitTri = (a: Pt3, b: Pt3, c: Pt3) => {
-    const ia = addV(a[0], a[1], a[2]);
-    const ib = addV(b[0], b[1], b[2]);
-    const ic = addV(c[0], c[1], c[2]);
-    if (ia === ib || ib === ic || ic === ia) return;
-    outTris.push(ia, ib, ic);
-  };
-
-  for (let t = 0; t < triangles.length; t += 3) {
-    const i0 = triangles[t] * 3;
-    const i1 = triangles[t + 1] * 3;
-    const i2 = triangles[t + 2] * 3;
-    const pts: Pt3[] = [
-      [vertices[i0], vertices[i0 + 1], vertices[i0 + 2]],
-      [vertices[i1], vertices[i1 + 1], vertices[i1 + 2]],
-      [vertices[i2], vertices[i2 + 1], vertices[i2 + 2]],
-    ];
-    const inside = pts.map((p) => p[0] <= maxX + eps);
-    const inCount = (inside[0] ? 1 : 0) + (inside[1] ? 1 : 0) + (inside[2] ? 1 : 0);
-    if (inCount === 0) continue;
-    if (inCount === 3) {
-      emitTri(pts[0], pts[1], pts[2]);
-      continue;
-    }
-
-    const poly: Pt3[] = [];
-    for (let e = 0; e < 3; e++) {
-      const a = pts[e];
-      const b = pts[(e + 1) % 3];
-      const aIn = inside[e];
-      const bIn = inside[(e + 1) % 3];
-      if (aIn) poly.push(a);
-      if (aIn !== bIn) poly.push(interp(a, b));
-    }
-    if (poly.length >= 3) {
-      for (let k = 1; k < poly.length - 1; k++) {
-        emitTri(poly[0], poly[k], poly[k + 1]);
-      }
-    }
-  }
-
-  const halfEdges = new Map<string, { u: number; v: number; count: number }>();
-  for (let t = 0; t < outTris.length; t += 3) {
-    const a = outTris[t];
-    const b = outTris[t + 1];
-    const c = outTris[t + 2];
-    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
-      const k = `${u}->${v}`;
-      const ex = halfEdges.get(k);
-      if (ex) ex.count++;
-      else halfEdges.set(k, { u, v, count: 1 });
-    }
-  }
-
-  const dirAdj = new Map<string, Point2D[]>();
-  const ptLookup = new Map<string, Point2D>();
-  for (const entry of halfEdges.values()) {
-    const revCount = halfEdges.get(`${entry.v}->${entry.u}`)?.count ?? 0;
-    const net = entry.count - revCount;
-    if (net <= 0) continue;
-    const ux = outVerts[entry.u * 3];
-    const vx = outVerts[entry.v * 3];
-    if (Math.abs(ux - maxX) > 1e-3 || Math.abs(vx - maxX) > 1e-3) continue;
-    const pU: Point2D = { x: outVerts[entry.v * 3 + 1], y: outVerts[entry.v * 3 + 2] };
-    const pV: Point2D = { x: outVerts[entry.u * 3 + 1], y: outVerts[entry.u * 3 + 2] };
-    const ku = keyPt(pU.x, pU.y);
-    const kv = keyPt(pV.x, pV.y);
-    if (ku === kv) continue;
-    for (let c = 0; c < net; c++) {
-      ptLookup.set(ku, pU);
-      ptLookup.set(kv, pV);
-      const list = dirAdj.get(ku);
-      if (list) list.push(pV);
-      else dirAdj.set(ku, [pV]);
-    }
-  }
-
-  const loops: Point2D[][] = [];
-  for (const [startK, list] of dirAdj.entries()) {
-    while (list.length > 0) {
-      const startPt = ptLookup.get(startK)!;
-      const loop: Point2D[] = [startPt];
-      let nextPt = list.pop()!;
-      let guard = 0;
-      while (keyPt(nextPt.x, nextPt.y) !== startK && guard++ < 5000) {
-        loop.push(nextPt);
-        const nk = keyPt(nextPt.x, nextPt.y);
-        const nextList = dirAdj.get(nk);
-        if (!nextList || nextList.length === 0) break;
-        nextPt = nextList.pop()!;
-      }
-      if (loop.length >= 3 && Math.abs(signedArea2D(loop)) > 1e-6) {
-        loops.push(loop);
-      }
-    }
-  }
-
-  const outers = loops.filter((l) => signedArea2D(l) > 0);
-  const holes = loops.filter((l) => signedArea2D(l) < 0);
-  const groups = outers.map((outer) => ({ outer, holes: [] as Point2D[][], area: signedArea2D(outer) }));
-  for (const h of holes) {
-    let bestIdx = -1;
-    let bestArea = Infinity;
-    for (let i = 0; i < groups.length; i++) {
-      if (groups[i].area < bestArea && pointInPoly2D(h[0], groups[i].outer)) {
-        bestArea = groups[i].area;
-        bestIdx = i;
-      }
-    }
-    if (bestIdx >= 0) groups[bestIdx].holes.push(h);
-  }
-
-  for (const g of groups) {
-    const { coords, indices } = triangulatePolyWithHoles(g.outer, g.holes);
-    const ptCount = coords.length / 2;
-    let tris = indices.slice();
-    const px = (i: number) => coords[i * 2];
-    const py = (i: number) => coords[i * 2 + 1];
-    let changed = true;
-    let guard = 0;
-    while (changed && guard++ < 16) {
-      changed = false;
-      const next: number[] = [];
-      for (let t = 0; t < tris.length; t += 3) {
-        const a = tris[t];
-        const b = tris[t + 1];
-        const c = tris[t + 2];
-        const area2 =
-          (px(b) - px(a)) * (py(c) - py(a)) - (py(b) - py(a)) * (px(c) - px(a));
-        if (Math.abs(area2) <= 1e-6) continue;
-        let split = false;
-        const triEdges: Array<[number, number, number]> = [
-          [a, b, c],
-          [b, c, a],
-          [c, a, b],
-        ];
-        for (const [u, v, opp] of triEdges) {
-          const ux = px(u);
-          const uy = py(u);
-          const dx = px(v) - ux;
-          const dy = py(v) - uy;
-          const lenSq = dx * dx + dy * dy;
-          if (lenSq < 1e-8) continue;
-          const len = Math.sqrt(lenSq);
-          const mids: Array<{ idx: number; proj: number }> = [];
-          for (let m = 0; m < ptCount; m++) {
-            if (m === u || m === v || m === opp) continue;
-            const rx = px(m) - ux;
-            const ry = py(m) - uy;
-            const proj = rx * dx + ry * dy;
-            if (proj <= 1e-5 || proj >= lenSq - 1e-5) continue;
-            const cross = Math.abs(rx * dy - ry * dx) / len;
-            if (cross <= 1e-5) {
-              mids.push({ idx: m, proj });
-            }
-          }
-          if (mids.length > 0) {
-            mids.sort((p, q) => p.proj - q.proj);
-            const chain = [u, ...mids.map((m) => m.idx), v];
-            for (let k = 0; k < chain.length - 1; k++) {
-              next.push(chain[k], chain[k + 1], opp);
-            }
-            split = true;
-            changed = true;
-            break;
-          }
-        }
-        if (!split) next.push(a, b, c);
-      }
-      tris = next;
-    }
-    const ids = new Array<number>(ptCount);
-    for (let i = 0; i < ptCount; i++) {
-      ids[i] = addV(maxX, px(i), py(i));
-    }
-    for (let t = 0; t < tris.length; t += 3) {
-      const a = ids[tris[t]];
-      const b = ids[tris[t + 1]];
-      const c = ids[tris[t + 2]];
-      if (a === b || b === c || c === a) continue;
-      outTris.push(a, b, c);
-    }
-  }
-
-  return { vertices: new Float32Array(outVerts), triangles: new Uint32Array(outTris) };
-}
-
-function splitMeshIntoShells(mesh: MeshData): MeshData[] {
-  const vCount = mesh.vertices.length / 3;
-  const parent = new Int32Array(vCount);
-  for (let i = 0; i < vCount; i++) parent[i] = i;
-  const find = (x: number): number => {
-    while (parent[x] !== x) {
-      parent[x] = parent[parent[x]];
-      x = parent[x];
-    }
-    return x;
-  };
-  const union = (a: number, b: number) => {
-    const ra = find(a);
-    const rb = find(b);
-    if (ra !== rb) parent[rb] = ra;
-  };
-  for (let t = 0; t < mesh.triangles.length; t += 3) {
-    union(mesh.triangles[t], mesh.triangles[t + 1]);
-    union(mesh.triangles[t + 1], mesh.triangles[t + 2]);
-  }
-  const triGroups = new Map<number, number[]>();
-  for (let t = 0; t < mesh.triangles.length; t += 3) {
-    const r = find(mesh.triangles[t]);
-    const list = triGroups.get(r);
-    if (list) list.push(t);
-    else triGroups.set(r, [t]);
-  }
-  const shells: MeshData[] = [];
-  for (const tris of triGroups.values()) {
-    const remap = new Map<number, number>();
-    const verts: number[] = [];
-    const outTris: number[] = [];
-    for (const t of tris) {
-      for (let k = 0; k < 3; k++) {
-        const oldIdx = mesh.triangles[t + k];
-        let nextIdx = remap.get(oldIdx);
-        if (nextIdx === undefined) {
-          nextIdx = verts.length / 3;
-          remap.set(oldIdx, nextIdx);
-          verts.push(
-            mesh.vertices[oldIdx * 3],
-            mesh.vertices[oldIdx * 3 + 1],
-            mesh.vertices[oldIdx * 3 + 2]
-          );
-        }
-        outTris.push(nextIdx);
-      }
-    }
-    shells.push({ vertices: new Float32Array(verts), triangles: new Uint32Array(outTris) });
-  }
-  return shells;
-}
-
-function clipClosedMeshAtMaxX(mesh: MeshData, maxX: number): MeshData {
-  const shells = splitMeshIntoShells(mesh);
-  const clipped = shells
-    .map((s) => clipSingleShellAtMaxX(s, maxX))
-    .filter((s) => s.triangles.length > 0);
-  return mergeMeshData(clipped);
-}
-
-export function buildSeatedJointSectionMesh(
-  layout: LayoutConfig,
-  filament: FilamentConfig,
-  slotWallClearanceMm = 0.1 + TAB_PLATE_SHRINKAGE_PER_SIDE_MM
-): MeshData {
-  const plateW = 40;
-  const plateH = 30;
-  const couponFilament: FilamentConfig = {
-    ...filament,
-    orientation: 'face-down',
-    useGrayFilament: false,
-    curveSmoothing: 0,
-  };
-  const geom = resolveConnectorGeometry(couponFilament, {
-    connectorStyle: 'tab-hook',
-    isThreeColor: false,
-  });
-  const fixture = makeCouponProcessedPanel(plateW, plateH * 2, couponFilament);
-  const builtA = buildPanelMultiMaterialParts(fixture, couponFilament, {
-    segCol: 0,
-    segRow: 0,
-    segCols: 1,
-    segRows: 2,
-    connectorStyle: 'tab-hook',
-    connectorClearanceMm: layout.connectorClearanceMm,
-    tabSlotWallClearanceMm: slotWallClearanceMm,
-    connectorElephantFootMm: 0,
-    seamShiplap: false,
-    seamDarkEdgeEnabled: false,
-  });
-  const builtB = buildPanelMultiMaterialParts(fixture, couponFilament, {
-    segCol: 0,
-    segRow: 1,
-    segCols: 1,
-    segRows: 2,
-    connectorStyle: 'tab-hook',
-    connectorClearanceMm: layout.connectorClearanceMm,
-    tabSlotWallClearanceMm: slotWallClearanceMm,
-    connectorElephantFootMm: 0,
-    seamShiplap: false,
-    seamDarkEdgeEnabled: false,
-  });
-
-  const slotCenterX = getPocketPositionsAlongSeam(plateW)[0];
-  const shiftA = builtA.parts.map((p) =>
-    transformMesh(p.mesh, (x, y, z) => [x - slotCenterX, y, z])
-  );
-  const shiftB = builtB.parts.map((p) =>
-    transformMesh(p.mesh, (x, y, z) => [x - slotCenterX, y - builtB.sectionHeightMm, z])
-  );
-  const hook = transformMesh(buildTabHookConnectorMesh(), (x, y, z) => [
-    x,
-    y,
-    geom.pocketFloorZMm + z,
-  ]);
-  const wedge = transformMesh(
-    buildTabHookWedgeMesh(),
-    (x, y, z) => [x, y, geom.bossTopZMm - z],
-    true
-  );
-
-  const cutX = 3.55;
-  return mergeMeshData([
-    ...shiftA.map((m) => clipClosedMeshAtMaxX(m, cutX)),
-    ...shiftB.map((m) => clipClosedMeshAtMaxX(m, cutX)),
-    clipClosedMeshAtMaxX(hook, cutX),
-    clipClosedMeshAtMaxX(wedge, cutX),
-  ]);
+  return acc.toMeshData();
 }
 
 export function buildConnectorKeyMesh(
@@ -4836,13 +4067,6 @@ export function buildCalibrationSwatchParts(
     heightMm,
     stepCount,
   };
-}
-
-export function buildCalibrationSwatchMesh(
-  filament: Pick<FilamentConfig, 'layerHeightMm' | 'baseLayers' | 'whiteLayers' | 'useGrayFilament' | 'grayLayers'>
-): { mesh: MeshData; widthMm: number; heightMm: number; stepCount: number } {
-  const res = buildCalibrationSwatchParts({ ...filament, orientation: 'face-down' });
-  return { mesh: res.parts[0].mesh, widthMm: res.widthMm, heightMm: res.heightMm, stepCount: res.stepCount };
 }
 
 function escapeXml(str: string): string {
@@ -5458,11 +4682,6 @@ function mergeMeshesWithOffsets(
 /** Bambu Studio hard maximum plates per single .3mf project file (verified empirically against 02.09.02.65). */
 export const BAMBU_MAX_PLATES = 36;
 
-/**
- * Build a single Bambu Studio multi-plate `.3MF` file (when totalPlates <= 36)
- * OR a `.zip` containing multiple `<= 36`-plate Bambu Studio project `.3MF` files
- * (when totalPlates > 36) so Bambu Studio never crashes on its 36-plate limit.
- */
 function buildConnectorPlateGroup(
   plateIndex: number,
   totalKeys: number,
@@ -5587,110 +4806,6 @@ function buildConnectorPlateGroup(
   };
 }
 
-export async function buildMultiPlateProjectBatch(
-  segmentGroups: ExportObjectGroup[],
-  panels: PanelConfig[],
-  layout: LayoutConfig,
-  filament: FilamentConfig,
-  totalKeys: number
-): Promise<{ blob: Blob; filename: string; fileCount: number; plateCount: number }> {
-  const allGroups: ExportObjectGroup[] = segmentGroups.map((g, i) => ({
-    ...g,
-    plateIndex: i + 1,
-    plateName: g.plateName ?? g.name,
-    offsetX: 0,
-    offsetY: 0,
-  }));
-
-  let plateCount = segmentGroups.length;
-  let bossExtraLayers = 0;
-
-  if (totalKeys > 0 && filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)) {
-    plateCount += 1;
-    const built = buildConnectorPlateGroup(plateCount, totalKeys, layout, filament);
-    bossExtraLayers = built.bossExtraLayers;
-    allGroups.push(built.group);
-  }
-
-  if (plateCount <= BAMBU_MAX_PLATES) {
-    const blob = await generateMultiMaterial3mfBlob(
-      allGroups,
-      {
-        title: `PanelForge (${plateCount} plates)`,
-        orientation: filament.orientation,
-        layerHeightMm: filament.layerHeightMm,
-        initialLayerHeightMm: filament.initialLayerHeightMm,
-        variableLayerHeights: filament.variableLayerHeights,
-        earlyLayerHeightMm: filament.earlyLayerHeightMm,
-        backingLayerHeightMm: filament.backingLayerHeightMm,
-        baseLayers: filament.baseLayers,
-        bossExtraLayers,
-        whiteLayers: filament.whiteLayers,
-        useGrayFilament: paletteUsesGray(filament),
-        grayLayers: filament.grayLayers,
-        profileName: filament.profileName,
-      },
-      { plateWidthMm: layout.plateWidthMm, plateHeightMm: layout.plateHeightMm }
-    );
-    return {
-      blob,
-      filename: `panelforge_${panels.length}_panels_${plateCount}plates.3mf`,
-      fileCount: 1,
-      plateCount,
-    };
-  }
-
-  const chunkCount = Math.ceil(allGroups.length / BAMBU_MAX_PLATES);
-  const chunkEntries = await Promise.all(
-    Array.from({ length: chunkCount }, async (_, c): Promise<FastZipEntry> => {
-      const start = c * BAMBU_MAX_PLATES;
-      const end = Math.min(allGroups.length, start + BAMBU_MAX_PLATES);
-      const chunk = allGroups.slice(start, end).map((g, idx) => ({
-        ...g,
-        plateIndex: idx + 1,
-      }));
-      const chunkBlob = await generateMultiMaterial3mfBlob(
-        chunk,
-        {
-          title: `PanelForge Part ${c + 1} (plates ${start + 1}-${end})`,
-          orientation: filament.orientation,
-          layerHeightMm: filament.layerHeightMm,
-          initialLayerHeightMm: filament.initialLayerHeightMm,
-          variableLayerHeights: filament.variableLayerHeights,
-          earlyLayerHeightMm: filament.earlyLayerHeightMm,
-          backingLayerHeightMm: filament.backingLayerHeightMm,
-          baseLayers: filament.baseLayers,
-          bossExtraLayers,
-          whiteLayers: filament.whiteLayers,
-          useGrayFilament: paletteUsesGray(filament),
-          grayLayers: filament.grayLayers,
-          profileName: filament.profileName,
-        },
-        { plateWidthMm: layout.plateWidthMm, plateHeightMm: layout.plateHeightMm }
-      );
-      return {
-        name: `panelforge_part${c + 1}_plates_${start + 1}-${end}.3mf`,
-        data: chunkBlob,
-        compress: false, // Already DEFLATE-compressed .3mf
-      };
-    })
-  );
-
-  chunkEntries.push({
-    name: 'PRINT_INSTRUCTIONS.txt',
-    data: buildPrintInstructions(panels, layout, filament, totalKeys),
-    compress: true,
-  });
-  const zipBlob = await buildFastZipBlob(chunkEntries);
-
-  return {
-    blob: zipBlob,
-    filename: `panelforge_${panels.length}_panels_${plateCount}plates_${chunkCount}files.zip`,
-    fileCount: chunkCount,
-    plateCount,
-  };
-}
-
 /**
  * Export **one multi-plate Bambu Studio `.3MF` project file per character (panel)**
  * bundled into a `.zip` alongside `PRINT_INSTRUCTIONS.txt`.
@@ -5783,21 +4898,6 @@ export async function buildMultiPlateProject3mf(
   );
 
   return { blob, plateCount };
-}
-
-export async function generate3mfBlob(
-  objects: Array<{ name: string; mesh: MeshData; offsetX?: number; offsetY?: number }>,
-  metadata: Omit<PrintMetadata, 'orientation'> & { orientation?: PrintMetadata['orientation'] }
-): Promise<Blob> {
-  return generateMultiMaterial3mfBlob(
-    objects.map((o) => ({
-      name: o.name,
-      offsetX: o.offsetX,
-      offsetY: o.offsetY,
-      parts: [{ name: o.name, mesh: o.mesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
-    })),
-    { ...metadata, orientation: metadata.orientation ?? 'face-down' }
-  );
 }
 
 export function buildPrintInstructions(
@@ -6056,49 +5156,6 @@ export function mergeMeshData(meshes: MeshData[]): MeshData {
   return { vertices, triangles };
 }
 
-export function meshToBinaryStl(mesh: MeshData): Uint8Array {
-  const { vertices, triangles } = mesh;
-  const triCount = Math.floor(triangles.length / 3);
-  const buf = new ArrayBuffer(84 + triCount * 50);
-  const view = new DataView(buf);
-  view.setUint32(80, triCount, true);
-  let offset = 84;
-  for (let t = 0; t < triCount; t++) {
-    const a = triangles[t * 3] * 3;
-    const b = triangles[t * 3 + 1] * 3;
-    const c = triangles[t * 3 + 2] * 3;
-    const ax = vertices[a], ay = vertices[a + 1], az = vertices[a + 2];
-    const bx = vertices[b], by = vertices[b + 1], bz = vertices[b + 2];
-    const cx = vertices[c], cy = vertices[c + 1], cz = vertices[c + 2];
-    const ux = bx - ax, uy = by - ay, uz = bz - az;
-    const vx = cx - ax, vy = cy - ay, vz = cz - az;
-    let nx = uy * vz - uz * vy;
-    let ny = uz * vx - ux * vz;
-    let nz = ux * vy - uy * vx;
-    const len = Math.hypot(nx, ny, nz);
-    if (len > 1e-12) {
-      nx /= len;
-      ny /= len;
-      nz /= len;
-    }
-    view.setFloat32(offset, nx, true);
-    view.setFloat32(offset + 4, ny, true);
-    view.setFloat32(offset + 8, nz, true);
-    view.setFloat32(offset + 12, ax, true);
-    view.setFloat32(offset + 16, ay, true);
-    view.setFloat32(offset + 20, az, true);
-    view.setFloat32(offset + 24, bx, true);
-    view.setFloat32(offset + 28, by, true);
-    view.setFloat32(offset + 32, bz, true);
-    view.setFloat32(offset + 36, cx, true);
-    view.setFloat32(offset + 40, cy, true);
-    view.setFloat32(offset + 44, cz, true);
-    view.setUint16(offset + 48, 0, true);
-    offset += 50;
-  }
-  return new Uint8Array(buf);
-}
-
 const STROKE_FONT: Record<string, Array<[number, number, number, number]>> = {
   '-': [[0.1, 0.43, 0.9, 0.57]],
   '+': [
@@ -6300,6 +5357,198 @@ function measureEmbossedTextWidth(text: string, charHeightMm: number): number {
   return text.length > 0 && text[text.length - 1] !== ' ' ? Math.max(0, width - gapW) : width;
 }
 
+function buildCouponSidePair(params: {
+  sideW: number;
+  sideH: number;
+  couponFilament: FilamentConfig;
+  slabTopZMm: number;
+  label: string;
+  charHeightMm: number;
+  labelYA: number;
+  labelYB: number;
+  strokeWidthMm: number;
+  notchCount: number;
+  panelOptions: Omit<
+    NonNullable<Parameters<typeof buildPanelMultiMaterialParts>[2]>,
+    'segCol' | 'segRow' | 'segCols' | 'segRows' | 'edgeNotches'
+  >;
+}): { sideAParts: MultiMaterialPart[]; sideBParts: MultiMaterialPart[] } {
+  const {
+    sideW,
+    sideH,
+    couponFilament,
+    slabTopZMm,
+    label,
+    charHeightMm,
+    labelYA,
+    labelYB,
+    strokeWidthMm,
+    notchCount,
+    panelOptions,
+  } = params;
+  const fixture = makeCouponProcessedPanel(sideW, sideH * 2, couponFilament);
+  const buildSide = (segRow: 0 | 1, side: 'top' | 'bot') =>
+    buildPanelMultiMaterialParts(fixture, couponFilament, {
+      ...panelOptions,
+      segCol: 0,
+      segRow,
+      segCols: 1,
+      segRows: 2,
+      edgeNotches: { side, count: notchCount },
+    });
+
+  const builtA = buildSide(0, 'top');
+  const builtB = buildSide(1, 'bot');
+
+  const labelHeightMm = 0.4;
+  const labelTextA = `${label} A`;
+  const labelTextB = `${label} B`;
+  const originXA = Math.max(4, (sideW - measureEmbossedTextWidth(labelTextA, charHeightMm)) * 0.5);
+  const originXB = Math.max(4, (sideW - measureEmbossedTextWidth(labelTextB, charHeightMm)) * 0.5);
+  const textMeshA = buildEmbossedTextMesh(labelTextA, originXA, labelYA, slabTopZMm, labelHeightMm, charHeightMm, strokeWidthMm);
+  const textMeshB = buildEmbossedTextMesh(labelTextB, originXB, labelYB, slabTopZMm, labelHeightMm, charHeightMm, strokeWidthMm);
+
+  const attachLabel = (parts: MultiMaterialPart[], labelMesh: MeshData): MultiMaterialPart[] => {
+    const meshes = parts.map((p) => p.mesh);
+    meshes.push(labelMesh);
+    return [{ name: 'Black', mesh: mergeMeshData(meshes), extruder: 1, colorHex: FILAMENT_COLORS.black }];
+  };
+
+  return {
+    sideAParts: attachLabel(builtA.parts, textMeshA),
+    sideBParts: attachLabel(builtB.parts, textMeshB),
+  };
+}
+
+interface CouponPlateRow {
+  id: string;
+  sideHeightMm: number;
+  sideAParts: MultiMaterialPart[];
+  sideBParts: MultiMaterialPart[];
+  sideAX: number;
+  sideBX: number;
+  extraPieces: Array<{ suffix: string; offsetX: number; mesh: MeshData }>;
+}
+
+async function buildCouponPlate3mf<T>(params: {
+  variants: readonly T[];
+  layout: LayoutConfig;
+  filament: FilamentConfig;
+  bossExtraLayers: number;
+  title: string;
+  filename: string;
+  rowPitch: number;
+  singlePlateName: string;
+  multiPlatePrefix: string;
+  buildRow: (variant: T, singlePlate: boolean) => CouponPlateRow;
+}): Promise<{
+  blob: Blob;
+  filename: string;
+  plateCount: number;
+  variants: readonly T[];
+  objectNames: string[];
+}> {
+  const {
+    variants,
+    layout,
+    filament,
+    bossExtraLayers,
+    title,
+    filename,
+    rowPitch,
+    singlePlateName,
+    multiPlatePrefix,
+    buildRow,
+  } = params;
+  const plateW = layout.plateWidthMm || 256;
+  const plateH = layout.plateHeightMm || 256;
+  const singlePlate = plateW >= 220 && plateH >= 220;
+  const groups: ExportObjectGroup[] = [];
+  const objectNames: string[] = [];
+
+  for (let i = 0; i < variants.length; i++) {
+    const row = buildRow(variants[i], singlePlate);
+    const plateIndex = singlePlate ? 1 : i < 3 ? 1 : 2;
+    const rowInPlate = singlePlate ? i : i < 3 ? i : i - 3;
+    const rowsOnThisPlate = singlePlate ? variants.length : 3;
+    const totalGridH = (rowsOnThisPlate - 1) * rowPitch + row.sideHeightMm;
+    const rowY = -totalGridH * 0.5 + rowInPlate * rowPitch;
+    const plateName = singlePlate ? singlePlateName : `${multiPlatePrefix}${plateIndex}`;
+
+    const nameA = `coupon_${row.id}_A`;
+    const nameB = `coupon_${row.id}_B`;
+    objectNames.push(nameA, nameB);
+    groups.push(
+      {
+        name: nameA,
+        plateIndex,
+        plateName,
+        widthMm: 0,
+        heightMm: 0,
+        offsetX: row.sideAX,
+        offsetY: rowY,
+        parts: row.sideAParts,
+      },
+      {
+        name: nameB,
+        plateIndex,
+        plateName,
+        widthMm: 0,
+        heightMm: 0,
+        offsetX: row.sideBX,
+        offsetY: rowY,
+        parts: row.sideBParts,
+      }
+    );
+
+    for (const piece of row.extraPieces) {
+      const name = `coupon_${row.id}_${piece.suffix}`;
+      objectNames.push(name);
+      groups.push({
+        name,
+        plateIndex,
+        plateName,
+        widthMm: 0,
+        heightMm: 0,
+        offsetX: piece.offsetX,
+        offsetY: rowY + row.sideHeightMm * 0.5,
+        skipLayerRanges: true,
+        parts: [{ name, mesh: piece.mesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
+      });
+    }
+  }
+
+  const plateCount = singlePlate ? 1 : 2;
+  const blob = await generateMultiMaterial3mfBlob(
+    groups,
+    {
+      title,
+      orientation: 'face-down',
+      layerHeightMm: filament.layerHeightMm,
+      initialLayerHeightMm: filament.initialLayerHeightMm,
+      variableLayerHeights: filament.variableLayerHeights,
+      earlyLayerHeightMm: filament.earlyLayerHeightMm,
+      backingLayerHeightMm: filament.backingLayerHeightMm,
+      baseLayers: filament.baseLayers,
+      bossExtraLayers,
+      whiteLayers: filament.whiteLayers,
+      useGrayFilament: false,
+      grayLayers: 0,
+      singleColor: true,
+      profileName: filament.profileName,
+    },
+    { plateWidthMm: plateW, plateHeightMm: plateH }
+  );
+
+  return {
+    blob,
+    filename,
+    plateCount,
+    variants,
+    objectNames,
+  };
+}
+
 export function buildConnectorCouponVariantMeshes(
   variant: CouponVariantSpec,
   layout: LayoutConfig,
@@ -6320,7 +5569,6 @@ export function buildConnectorCouponVariantMeshes(
 } {
   const sideW = 60;
   const sideH = 36;
-  const panelHeightTotal = sideH * 2;
   const couponFilament: FilamentConfig = {
     ...filament,
     orientation: 'face-down',
@@ -6335,54 +5583,29 @@ export function buildConnectorCouponVariantMeshes(
   const drawMm = layout.connectorDrawMm ?? DEFAULT_CONNECTOR_DRAW_MM;
   const efMm = layout.connectorElephantFootMm ?? DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM;
   const enableShiplap = layout.seamShiplap ?? true;
-  const fixture = makeCouponProcessedPanel(sideW, panelHeightTotal, couponFilament);
 
-  const builtA = buildPanelMultiMaterialParts(fixture, couponFilament, {
-    segCol: 0,
-    segRow: 0,
-    segCols: 1,
-    segRows: 2,
-    connectorStyle: 'back-keys',
-    connectorClearanceMm: layout.connectorClearanceMm,
-    connectorDrawMm: drawMm,
-    connectorPocketDepthMm: geom.pocketDepthMm,
-    connectorProudMm: geom.proudMm,
-    connectorElephantFootMm: efMm,
-    connectorPocketToleranceOffsetMm: -variant.toleranceErrorMm,
-    seamShiplap: enableShiplap,
-    edgeNotches: { side: 'top', count: variant.notchCount },
+  const { sideAParts, sideBParts } = buildCouponSidePair({
+    sideW,
+    sideH,
+    couponFilament,
+    slabTopZMm: geom.slabTopZMm,
+    label: variant.label,
+    charHeightMm: 4.6,
+    labelYA: 22,
+    labelYB: 9,
+    strokeWidthMm: 0.85,
+    notchCount: variant.notchCount,
+    panelOptions: {
+      connectorStyle: 'back-keys',
+      connectorClearanceMm: layout.connectorClearanceMm,
+      connectorDrawMm: drawMm,
+      connectorPocketDepthMm: geom.pocketDepthMm,
+      connectorProudMm: geom.proudMm,
+      connectorElephantFootMm: efMm,
+      connectorPocketToleranceOffsetMm: -variant.toleranceErrorMm,
+      seamShiplap: enableShiplap,
+    },
   });
-
-  const builtB = buildPanelMultiMaterialParts(fixture, couponFilament, {
-    segCol: 0,
-    segRow: 1,
-    segCols: 1,
-    segRows: 2,
-    connectorStyle: 'back-keys',
-    connectorClearanceMm: layout.connectorClearanceMm,
-    connectorDrawMm: drawMm,
-    connectorPocketDepthMm: geom.pocketDepthMm,
-    connectorProudMm: geom.proudMm,
-    connectorElephantFootMm: efMm,
-    connectorPocketToleranceOffsetMm: -variant.toleranceErrorMm,
-    seamShiplap: enableShiplap,
-    edgeNotches: { side: 'bot', count: variant.notchCount },
-  });
-
-  const labelHeightMm = 0.4;
-  const charHeightMm = 4.6;
-  const labelTextA = `${variant.label} A`;
-  const labelTextB = `${variant.label} B`;
-  const originXA = Math.max(4, (sideW - measureEmbossedTextWidth(labelTextA, charHeightMm)) * 0.5);
-  const originXB = Math.max(4, (sideW - measureEmbossedTextWidth(labelTextB, charHeightMm)) * 0.5);
-  const textMeshA = buildEmbossedTextMesh(labelTextA, originXA, 22, geom.slabTopZMm, labelHeightMm, charHeightMm, 0.85);
-  const textMeshB = buildEmbossedTextMesh(labelTextB, originXB, 9, geom.slabTopZMm, labelHeightMm, charHeightMm, 0.85);
-
-  const attachLabel = (parts: MultiMaterialPart[], labelMesh: MeshData): MultiMaterialPart[] => {
-    const meshes = parts.map((p) => p.mesh);
-    meshes.push(labelMesh);
-    return [{ name: 'Black', mesh: mergeMeshData(meshes), extruder: 1, colorHex: FILAMENT_COLORS.black }];
-  };
 
   const keyMesh = buildConnectorKeyMesh(geom.keyTotalHeightMm, layout.connectorClearanceMm, {
     pocketDepthMm: geom.pocketDepthMm,
@@ -6393,8 +5616,8 @@ export function buildConnectorCouponVariantMeshes(
 
   return {
     variant,
-    sideAParts: attachLabel(builtA.parts, textMeshA),
-    sideBParts: attachLabel(builtB.parts, textMeshB),
+    sideAParts,
+    sideBParts,
     keyMesh,
     sideWidthMm: sideW,
     sideHeightMm: sideH,
@@ -6427,7 +5650,6 @@ export function buildTabCouponVariantMeshes(
 } {
   const sideW = 60;
   const sideH = 37;
-  const panelHeightTotal = sideH * 2;
   const couponFilament: FilamentConfig = {
     ...filament,
     orientation: 'face-down',
@@ -6440,48 +5662,26 @@ export function buildTabCouponVariantMeshes(
   });
   const efMm = layout.connectorElephantFootMm ?? DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM;
   const enableShiplap = layout.seamShiplap ?? true;
-  const fixture = makeCouponProcessedPanel(sideW, panelHeightTotal, couponFilament);
 
-  const builtA = buildPanelMultiMaterialParts(fixture, couponFilament, {
-    segCol: 0,
-    segRow: 0,
-    segCols: 1,
-    segRows: 2,
-    connectorStyle: variant.style,
-    connectorClearanceMm: layout.connectorClearanceMm,
-    tabSlotWallClearanceMm: variant.slotWallClearanceMm,
-    connectorElephantFootMm: efMm,
-    seamShiplap: enableShiplap,
-    edgeNotches: { side: 'top', count: variant.notchCount },
+  const { sideAParts, sideBParts } = buildCouponSidePair({
+    sideW,
+    sideH,
+    couponFilament,
+    slabTopZMm: geom.slabTopZMm,
+    label: variant.label,
+    charHeightMm: 4.2,
+    labelYA: 26.0,
+    labelYB: 6.5,
+    strokeWidthMm: 0.8,
+    notchCount: variant.notchCount,
+    panelOptions: {
+      connectorStyle: variant.style,
+      connectorClearanceMm: layout.connectorClearanceMm,
+      tabSlotWallClearanceMm: variant.slotWallClearanceMm,
+      connectorElephantFootMm: efMm,
+      seamShiplap: enableShiplap,
+    },
   });
-
-  const builtB = buildPanelMultiMaterialParts(fixture, couponFilament, {
-    segCol: 0,
-    segRow: 1,
-    segCols: 1,
-    segRows: 2,
-    connectorStyle: variant.style,
-    connectorClearanceMm: layout.connectorClearanceMm,
-    tabSlotWallClearanceMm: variant.slotWallClearanceMm,
-    connectorElephantFootMm: efMm,
-    seamShiplap: enableShiplap,
-    edgeNotches: { side: 'bot', count: variant.notchCount },
-  });
-
-  const labelHeightMm = 0.4;
-  const charHeightMm = 4.2;
-  const labelTextA = `${variant.label} A`;
-  const labelTextB = `${variant.label} B`;
-  const originXA = Math.max(4, (sideW - measureEmbossedTextWidth(labelTextA, charHeightMm)) * 0.5);
-  const originXB = Math.max(4, (sideW - measureEmbossedTextWidth(labelTextB, charHeightMm)) * 0.5);
-  const textMeshA = buildEmbossedTextMesh(labelTextA, originXA, 26.0, geom.slabTopZMm, labelHeightMm, charHeightMm, 0.8);
-  const textMeshB = buildEmbossedTextMesh(labelTextB, originXB, 6.5, geom.slabTopZMm, labelHeightMm, charHeightMm, 0.8);
-
-  const attachLabel = (parts: MultiMaterialPart[], labelMesh: MeshData): MultiMaterialPart[] => {
-    const meshes = parts.map((p) => p.mesh);
-    meshes.push(labelMesh);
-    return [{ name: 'Black', mesh: mergeMeshData(meshes), extruder: 1, colorHex: FILAMENT_COLORS.black }];
-  };
 
   const connectorMesh =
     variant.style === 'tab-hook' ? buildTabHookConnectorMesh() : buildTabDovetailConnectorMesh();
@@ -6489,8 +5689,8 @@ export function buildTabCouponVariantMeshes(
 
   return {
     variant,
-    sideAParts: attachLabel(builtA.parts, textMeshA),
-    sideBParts: attachLabel(builtB.parts, textMeshB),
+    sideAParts,
+    sideBParts,
     connectorMesh,
     wedgeMesh,
     sideWidthMm: sideW,
@@ -6513,139 +5713,44 @@ export async function buildTabConnectorTestCoupon3mf(
   variants: readonly TabCouponVariantSpec[];
   objectNames: string[];
 }> {
-  const plateW = layout.plateWidthMm || 256;
-  const plateH = layout.plateHeightMm || 256;
-  const singlePlate = plateW >= 220 && plateH >= 220;
-  const groups: ExportObjectGroup[] = [];
-  const objectNames: string[] = [];
   const couponGeom = resolveConnectorGeometry(
     { ...filament, orientation: 'face-down', useGrayFilament: false },
     { connectorStyle: 'tab-hook', isThreeColor: false }
   );
 
-  for (let i = 0; i < TAB_COUPON_VARIANTS.length; i++) {
-    const variant = TAB_COUPON_VARIANTS[i];
-    const built = buildTabCouponVariantMeshes(variant, layout, filament);
-    const plateIndex = singlePlate ? 1 : i < 3 ? 1 : 2;
-    const rowInPlate = singlePlate ? i : i < 3 ? i : i - 3;
-    const rowsOnThisPlate = singlePlate ? TAB_COUPON_VARIANTS.length : 3;
-    const rowPitch = 39.2;
-    const totalGridH = (rowsOnThisPlate - 1) * rowPitch + built.sideHeightMm;
-    const rowY = -totalGridH * 0.5 + rowInPlate * rowPitch;
-
-    const sideAX = singlePlate ? -114 : -92;
-    const sideBX = singlePlate ? -49 : -28;
-    const c1X = singlePlate ? 30 : 50;
-    const c2X = singlePlate ? 50 : 70;
-    const w1X = singlePlate ? 68 : 88;
-    const w2X = singlePlate ? 80 : 100;
-
-    const nameA = `coupon_${variant.id}_A`;
-    const nameB = `coupon_${variant.id}_B`;
-    const nameC1 = `coupon_${variant.id}_tab1`;
-    const nameC2 = `coupon_${variant.id}_tab2`;
-    objectNames.push(nameA, nameB, nameC1, nameC2);
-
-    groups.push({
-      name: nameA,
-      plateIndex,
-      plateName: singlePlate ? 'Tab_Connector_Coupon' : `Tab_Coupon_Plate_${plateIndex}`,
-      widthMm: 0,
-      heightMm: 0,
-      offsetX: sideAX,
-      offsetY: rowY,
-      parts: built.sideAParts,
-    });
-    groups.push({
-      name: nameB,
-      plateIndex,
-      plateName: singlePlate ? 'Tab_Connector_Coupon' : `Tab_Coupon_Plate_${plateIndex}`,
-      widthMm: 0,
-      heightMm: 0,
-      offsetX: sideBX,
-      offsetY: rowY,
-      parts: built.sideBParts,
-    });
-    groups.push({
-      name: nameC1,
-      plateIndex,
-      plateName: singlePlate ? 'Tab_Connector_Coupon' : `Tab_Coupon_Plate_${plateIndex}`,
-      widthMm: 0,
-      heightMm: 0,
-      offsetX: c1X,
-      offsetY: rowY + built.sideHeightMm * 0.5,
-      skipLayerRanges: true,
-      parts: [{ name: nameC1, mesh: built.connectorMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
-    });
-    groups.push({
-      name: nameC2,
-      plateIndex,
-      plateName: singlePlate ? 'Tab_Connector_Coupon' : `Tab_Coupon_Plate_${plateIndex}`,
-      widthMm: 0,
-      heightMm: 0,
-      offsetX: c2X,
-      offsetY: rowY + built.sideHeightMm * 0.5,
-      skipLayerRanges: true,
-      parts: [{ name: nameC2, mesh: built.connectorMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
-    });
-    if (built.wedgeMesh) {
-      const nameW1 = `coupon_${variant.id}_wedge1`;
-      const nameW2 = `coupon_${variant.id}_wedge2`;
-      objectNames.push(nameW1, nameW2);
-      groups.push({
-        name: nameW1,
-        plateIndex,
-        plateName: singlePlate ? 'Tab_Connector_Coupon' : `Tab_Coupon_Plate_${plateIndex}`,
-        widthMm: 0,
-        heightMm: 0,
-        offsetX: w1X,
-        offsetY: rowY + built.sideHeightMm * 0.5,
-        skipLayerRanges: true,
-        parts: [{ name: nameW1, mesh: built.wedgeMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
-      });
-      groups.push({
-        name: nameW2,
-        plateIndex,
-        plateName: singlePlate ? 'Tab_Connector_Coupon' : `Tab_Coupon_Plate_${plateIndex}`,
-        widthMm: 0,
-        heightMm: 0,
-        offsetX: w2X,
-        offsetY: rowY + built.sideHeightMm * 0.5,
-        skipLayerRanges: true,
-        parts: [{ name: nameW2, mesh: built.wedgeMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
-      });
-    }
-  }
-
-  const plateCount = singlePlate ? 1 : 2;
-  const blob = await generateMultiMaterial3mfBlob(
-    groups,
-    {
-      title: 'PanelForge Tab Connector Test Coupon (Hook + Dovetail, 0.10/0.18/0.25)',
-      orientation: 'face-down',
-      layerHeightMm: filament.layerHeightMm,
-      initialLayerHeightMm: filament.initialLayerHeightMm,
-      variableLayerHeights: filament.variableLayerHeights,
-      earlyLayerHeightMm: filament.earlyLayerHeightMm,
-      backingLayerHeightMm: filament.backingLayerHeightMm,
-      baseLayers: filament.baseLayers,
-      bossExtraLayers: couponGeom.bossExtraLayers,
-      whiteLayers: filament.whiteLayers,
-      useGrayFilament: false,
-      grayLayers: 0,
-      singleColor: true,
-      profileName: filament.profileName,
-    },
-    { plateWidthMm: plateW, plateHeightMm: plateH }
-  );
-
-  return {
-    blob,
-    filename: 'panelforge_tab_connector_test_coupon.3mf',
-    plateCount,
+  return buildCouponPlate3mf({
     variants: TAB_COUPON_VARIANTS,
-    objectNames,
-  };
+    layout,
+    filament,
+    bossExtraLayers: couponGeom.bossExtraLayers,
+    title: 'PanelForge Tab Connector Test Coupon (Hook + Dovetail, 0.10/0.18/0.25)',
+    filename: 'panelforge_tab_connector_test_coupon.3mf',
+    rowPitch: 39.2,
+    singlePlateName: 'Tab_Connector_Coupon',
+    multiPlatePrefix: 'Tab_Coupon_Plate_',
+    buildRow: (variant, singlePlate) => {
+      const built = buildTabCouponVariantMeshes(variant, layout, filament);
+      const extraPieces: CouponPlateRow['extraPieces'] = [
+        { suffix: 'tab1', offsetX: singlePlate ? 30 : 50, mesh: built.connectorMesh },
+        { suffix: 'tab2', offsetX: singlePlate ? 50 : 70, mesh: built.connectorMesh },
+      ];
+      if (built.wedgeMesh) {
+        extraPieces.push(
+          { suffix: 'wedge1', offsetX: singlePlate ? 68 : 88, mesh: built.wedgeMesh },
+          { suffix: 'wedge2', offsetX: singlePlate ? 80 : 100, mesh: built.wedgeMesh }
+        );
+      }
+      return {
+        id: variant.id,
+        sideHeightMm: built.sideHeightMm,
+        sideAParts: built.sideAParts,
+        sideBParts: built.sideBParts,
+        sideAX: singlePlate ? -114 : -92,
+        sideBX: singlePlate ? -49 : -28,
+        extraPieces,
+      };
+    },
+  });
 }
 
 export async function buildConnectorTestCoupon3mf(
@@ -6670,11 +5775,6 @@ export async function buildConnectorTestCoupon3mf(
       objectNames: tabRes.objectNames,
     };
   }
-  const plateW = layout.plateWidthMm || 256;
-  const plateH = layout.plateHeightMm || 256;
-  const singlePlate = plateW >= 220 && plateH >= 220;
-  const groups: ExportObjectGroup[] = [];
-  const objectNames: string[] = [];
   const couponGeom = resolveConnectorGeometry(
     { ...filament, orientation: 'face-down', useGrayFilament: false },
     {
@@ -6684,98 +5784,30 @@ export async function buildConnectorTestCoupon3mf(
     }
   );
 
-  for (let i = 0; i < COUPON_VARIANTS.length; i++) {
-    const variant = COUPON_VARIANTS[i];
-    const built = buildConnectorCouponVariantMeshes(variant, layout, filament);
-    const plateIndex = singlePlate ? 1 : i < 3 ? 1 : 2;
-    const rowInPlate = singlePlate ? i : i < 3 ? i : i - 3;
-    const rowsOnThisPlate = singlePlate ? COUPON_VARIANTS.length : 3;
-    const rowPitch = 38.5;
-    const totalGridH = (rowsOnThisPlate - 1) * rowPitch + built.sideHeightMm;
-    const rowY = -totalGridH * 0.5 + rowInPlate * rowPitch;
-
-    const sideAX = singlePlate ? -88 : -72;
-    const sideBX = singlePlate ? -22 : -6;
-    const key1X = singlePlate ? 55 : 58;
-    const key2X = singlePlate ? 73 : 76;
-
-    const nameA = `coupon_${variant.id}_A`;
-    const nameB = `coupon_${variant.id}_B`;
-    const nameK1 = `coupon_${variant.id}_key1`;
-    const nameK2 = `coupon_${variant.id}_key2`;
-    objectNames.push(nameA, nameB, nameK1, nameK2);
-
-    groups.push({
-      name: nameA,
-      plateIndex,
-      plateName: singlePlate ? 'Connector_Test_Coupon' : `Coupon_Plate_${plateIndex}`,
-      widthMm: 0,
-      heightMm: 0,
-      offsetX: sideAX,
-      offsetY: rowY,
-      parts: built.sideAParts,
-    });
-    groups.push({
-      name: nameB,
-      plateIndex,
-      plateName: singlePlate ? 'Connector_Test_Coupon' : `Coupon_Plate_${plateIndex}`,
-      widthMm: 0,
-      heightMm: 0,
-      offsetX: sideBX,
-      offsetY: rowY,
-      parts: built.sideBParts,
-    });
-    groups.push({
-      name: nameK1,
-      plateIndex,
-      plateName: singlePlate ? 'Connector_Test_Coupon' : `Coupon_Plate_${plateIndex}`,
-      widthMm: 0,
-      heightMm: 0,
-      offsetX: key1X,
-      offsetY: rowY + built.sideHeightMm * 0.5,
-      skipLayerRanges: true,
-      parts: [{ name: nameK1, mesh: built.keyMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
-    });
-    groups.push({
-      name: nameK2,
-      plateIndex,
-      plateName: singlePlate ? 'Connector_Test_Coupon' : `Coupon_Plate_${plateIndex}`,
-      widthMm: 0,
-      heightMm: 0,
-      offsetX: key2X,
-      offsetY: rowY + built.sideHeightMm * 0.5,
-      skipLayerRanges: true,
-      parts: [{ name: nameK2, mesh: built.keyMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
-    });
-  }
-
-  const plateCount = singlePlate ? 1 : 2;
-  const blob = await generateMultiMaterial3mfBlob(
-    groups,
-    {
-      title: 'PanelForge Snap-Latch Test Coupon (0 & +0.05 mm, L/M/H)',
-      orientation: 'face-down',
-      layerHeightMm: filament.layerHeightMm,
-      initialLayerHeightMm: filament.initialLayerHeightMm,
-      variableLayerHeights: filament.variableLayerHeights,
-      earlyLayerHeightMm: filament.earlyLayerHeightMm,
-      backingLayerHeightMm: filament.backingLayerHeightMm,
-      baseLayers: filament.baseLayers,
-      bossExtraLayers: couponGeom.bossExtraLayers,
-      whiteLayers: filament.whiteLayers,
-      useGrayFilament: false,
-      grayLayers: 0,
-      singleColor: true,
-      profileName: filament.profileName,
-    },
-    { plateWidthMm: plateW, plateHeightMm: plateH }
-  );
-
-  return {
-    blob,
-    filename: 'panelforge_connector_test_coupon.3mf',
-    plateCount,
+  return buildCouponPlate3mf({
     variants: COUPON_VARIANTS,
-    objectNames,
-  };
+    layout,
+    filament,
+    bossExtraLayers: couponGeom.bossExtraLayers,
+    title: 'PanelForge Snap-Latch Test Coupon (0 & +0.05 mm, L/M/H)',
+    filename: 'panelforge_connector_test_coupon.3mf',
+    rowPitch: 38.5,
+    singlePlateName: 'Connector_Test_Coupon',
+    multiPlatePrefix: 'Coupon_Plate_',
+    buildRow: (variant, singlePlate) => {
+      const built = buildConnectorCouponVariantMeshes(variant, layout, filament);
+      return {
+        id: variant.id,
+        sideHeightMm: built.sideHeightMm,
+        sideAParts: built.sideAParts,
+        sideBParts: built.sideBParts,
+        sideAX: singlePlate ? -88 : -72,
+        sideBX: singlePlate ? -22 : -6,
+        extraPieces: [
+          { suffix: 'key1', offsetX: singlePlate ? 55 : 58, mesh: built.keyMesh },
+          { suffix: 'key2', offsetX: singlePlate ? 73 : 76, mesh: built.keyMesh },
+        ],
+      };
+    },
+  });
 }
