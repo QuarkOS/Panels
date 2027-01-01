@@ -1,16 +1,26 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CropBox,
   FilamentConfig,
   LayoutConfig,
+  MappingMode,
   PanelConfig,
   PreviewQuality,
   ProcessedPanel,
   ViewMode,
   WallOverlayMode,
 } from '../types';
-import { computeWallBounds } from '../lib/imageProcessor';
-import { computePanelSections } from '../lib/panelPlanning';
+import { getTotalDetailLayers } from '../lib/calibration';
+import { computeWallBounds, getLayerMapGradientCss } from '../lib/imageProcessor';
+import { clampPanelOffsetMm, stepPanelOffsetMm } from '../lib/canvasKeyboard';
+import {
+  computeContentAwareSeamCuts,
+  computePanelSections,
+  getNormalizedSeamPositions,
+  type NormalizedSeamPositions,
+} from '../lib/panelPlanning';
+import { getSeamTooltip } from '../lib/connectorCopy';
+import { ErrorBoundary, ErrorFallbackCard } from './ErrorBoundary';
 
 const Preview3D = lazy(() => import('./Preview3D').then((m) => ({ default: m.Preview3D })));
 const CropCanvas = lazy(() => import('./CropCanvas').then((m) => ({ default: m.CropCanvas })));
@@ -27,17 +37,25 @@ interface WallCanvasProps {
   wallOverlay: WallOverlayMode;
   previewQuality: PreviewQuality;
   usingSampleArt: boolean;
+  pendingBoxesPrompt: boolean;
   onSelectPanel: (id: number) => void;
   onUpdatePanelOffset: (id: number, yOffsetMm: number) => void;
+  onPanelDragChange?: (panelId: number | null) => void;
   onUpdateCropBox: (id: number, box: CropBox) => void;
   onMatchAllSizes: () => void;
   onSyncWallStagger: () => void;
   onResetBoxes: () => void;
+  onMappingModeChange: (mode: MappingMode) => void;
+  onApplyBoxesMode: () => void;
+  onDismissBoxesPrompt: () => void;
   onViewModeChange: (mode: ViewMode) => void;
   onWallOverlayChange: (overlay: WallOverlayMode) => void;
   onPreviewQualityChange: (q: PreviewQuality) => void;
   onImageFile: (file: File) => void;
   onConfigFile: (file: File) => void;
+  onUnsupportedFile: (file: File) => void;
+  onBeginGesture?: () => void;
+  onEndGesture?: () => void;
 }
 
 export function WallCanvas({
@@ -51,22 +69,33 @@ export function WallCanvas({
   wallOverlay,
   previewQuality,
   usingSampleArt,
+  pendingBoxesPrompt,
   onSelectPanel,
   onUpdatePanelOffset,
+  onPanelDragChange,
   onUpdateCropBox,
   onMatchAllSizes,
   onSyncWallStagger,
   onResetBoxes,
+  onMappingModeChange,
+  onApplyBoxesMode,
+  onDismissBoxesPrompt,
   onViewModeChange,
   onWallOverlayChange,
   onPreviewQualityChange,
   onImageFile,
   onConfigFile,
+  onUnsupportedFile,
+  onBeginGesture,
+  onEndGesture,
 }: WallCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRefs = useRef<Map<number, HTMLCanvasElement>>(new Map());
+  const lastDrawnRef = useRef<Map<number, { canvas: HTMLCanvasElement; data: ImageData }>>(new Map());
+  const panelRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const [viewportSize, setViewportSize] = useState({ w: 800, h: 520 });
   const [isDragOver, setIsDragOver] = useState(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   const dragState = useRef<{
     panelId: number;
@@ -102,25 +131,30 @@ export function WallCanvas({
     for (const pp of processedPanels) {
       const canvas = canvasRefs.current.get(pp.id);
       if (!canvas) continue;
-      if (canvas.width !== pp.cols || canvas.height !== pp.rows) {
-        canvas.width = pp.cols;
-        canvas.height = pp.rows;
-      }
-      const ctx = canvas.getContext('2d');
-      if (!ctx) continue;
       const imgData =
         wallOverlay === 'source'
           ? pp.sourceData
           : wallOverlay === 'layers'
             ? pp.layerMapData
             : pp.simulatedData;
+      const prev = lastDrawnRef.current.get(pp.id);
+      if (prev && prev.canvas === canvas && prev.data === imgData) {
+        continue;
+      }
+      if (canvas.width !== pp.cols || canvas.height !== pp.rows) {
+        canvas.width = pp.cols;
+        canvas.height = pp.rows;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
       ctx.putImageData(imgData, 0, 0);
+      lastDrawnRef.current.set(pp.id, { canvas, data: imgData });
     }
   }, [processedPanels, viewMode, wallOverlay]);
 
   const bounds = computeWallBounds(panels, layout);
   const padX = 56;
-  const padY = 64;
+  const padY = 80;
   const availW = Math.max(120, viewportSize.w - padX);
   const availH = Math.max(120, viewportSize.h - padY);
   const pxPerMm = Math.min(availW / Math.max(1, bounds.totalWidthMm), availH / Math.max(1, bounds.totalHeightMm));
@@ -128,9 +162,47 @@ export function WallCanvas({
   const frameW = bounds.totalWidthMm * pxPerMm;
   const frameH = bounds.totalHeightMm * pxPerMm;
   const centerLineY = (0 - bounds.minYMm) * pxPerMm;
+  const maxDetailLayers = getTotalDetailLayers(filament);
 
   const selectedProcessed =
     processedPanels.find((p) => p.id === selectedPanelId) ?? processedPanels[0];
+
+  const maxStep = getTotalDetailLayers(filament);
+  const seamOverlays = useMemo(() => {
+    const overlays: Record<number, NormalizedSeamPositions> = {};
+    for (const pp of processedPanels) {
+      const secPlan = computePanelSections(
+        pp.heightMm,
+        layout.plateWidthMm,
+        layout.plateHeightMm,
+        pp.widthMm,
+        layout.sectionsPerPanel
+      );
+      if (secPlan.segRows <= 1 && secPlan.segCols <= 1) {
+        overlays[pp.id] = { rowFractions: [], colFractions: [] };
+        continue;
+      }
+      const seamCuts = computeContentAwareSeamCuts(pp, secPlan, {
+        enabled: layout.seamContentAware !== false,
+        searchWindowMm: layout.seamSearchWindowMm ?? 10,
+        maxStep,
+        orientation: filament.orientation,
+        plateWidthMm: layout.plateWidthMm,
+        plateHeightMm: layout.plateHeightMm,
+      });
+      overlays[pp.id] = getNormalizedSeamPositions(pp, seamCuts, filament.orientation);
+    }
+    return overlays;
+  }, [
+    processedPanels,
+    layout.plateWidthMm,
+    layout.plateHeightMm,
+    layout.sectionsPerPanel,
+    layout.seamContentAware,
+    layout.seamSearchWindowMm,
+    maxStep,
+    filament.orientation,
+  ]);
 
   const handlePanelPointerDown = (
     e: React.PointerEvent,
@@ -139,6 +211,7 @@ export function WallCanvas({
   ) => {
     e.stopPropagation();
     onSelectPanel(panelId);
+    onBeginGesture?.();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragState.current = {
       panelId,
@@ -146,6 +219,7 @@ export function WallCanvas({
       startOffset: currentOffset,
       pxPerMm,
     };
+    onPanelDragChange?.(panelId);
   };
 
   const handlePanelPointerMove = (e: React.PointerEvent) => {
@@ -155,7 +229,7 @@ export function WallCanvas({
     const rawOffset = ds.startOffset + dyPx / Math.max(0.05, ds.pxPerMm);
     const step = e.shiftKey ? 1 : 5;
     const snapped = Math.round(rawOffset / step) * step;
-    onUpdatePanelOffset(ds.panelId, Math.max(-200, Math.min(200, snapped)));
+    onUpdatePanelOffset(ds.panelId, clampPanelOffsetMm(snapped));
   };
 
   const handlePanelPointerUp = (e: React.PointerEvent) => {
@@ -166,6 +240,45 @@ export function WallCanvas({
         // Ignore
       }
       dragState.current = null;
+      onPanelDragChange?.(null);
+      onEndGesture?.();
+    }
+  };
+
+  const activePanelId = bounds.panelRects.some((r) => r.id === selectedPanelId)
+    ? selectedPanelId
+    : bounds.panelRects[0]?.id;
+
+  const handlePanelKeyDown = (
+    e: React.KeyboardEvent<HTMLDivElement>,
+    panelIndex: number,
+    panelId: number,
+    currentOffset: number
+  ) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const delta = e.key === 'ArrowRight' ? 1 : -1;
+      const nextIndex = Math.max(0, Math.min(bounds.panelRects.length - 1, panelIndex + delta));
+      const nextRect = bounds.panelRects[nextIndex];
+      if (nextRect) {
+        onSelectPanel(nextRect.id);
+        panelRefs.current.get(nextRect.id)?.focus();
+        const nextSign = nextRect.yOffsetMm > 0 ? '+' : '';
+        setLiveAnnouncement(
+          `Panel ${nextIndex + 1} selected, stagger offset ${nextSign}${Math.round(nextRect.yOffsetMm)} mm`
+        );
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const direction: 1 | -1 = e.key === 'ArrowUp' ? 1 : -1;
+      const nextOffset = stepPanelOffsetMm(currentOffset, direction, e.shiftKey);
+      onSelectPanel(panelId);
+      onUpdatePanelOffset(panelId, nextOffset);
+      const nextSign = nextOffset > 0 ? '+' : '';
+      setLiveAnnouncement(`Panel ${panelIndex + 1} stagger offset ${nextSign}${nextOffset} mm`);
     }
   };
 
@@ -176,14 +289,23 @@ export function WallCanvas({
     if (!file) return;
     if (file.name.toLowerCase().endsWith('.json') || file.type === 'application/json') {
       onConfigFile(file);
-    } else if (file.type.startsWith('image/')) {
+    } else if (
+      file.type.startsWith('image/') ||
+      (file.type === '' && /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name))
+    ) {
       onImageFile(file);
+    } else {
+      onUnsupportedFile(file);
     }
   };
 
+  const isDarkStage = viewMode !== 'wall';
+
   return (
     <main
-      className={`stage ${isDragOver ? 'drag-over' : ''}`}
+      className={['stage', isDarkStage && 'stage-dark', isDragOver && 'drag-over']
+        .filter(Boolean)
+        .join(' ')}
       onDragOver={(e) => {
         e.preventDefault();
         setIsDragOver(true);
@@ -192,7 +314,11 @@ export function WallCanvas({
       onDrop={handleDrop}
     >
       <div className="stage-toolbar">
-        <div className="segmented light" role="tablist" aria-label="View mode">
+        <div
+          className={isDarkStage ? 'segmented' : 'segmented light'}
+          role="tablist"
+          aria-label="View mode"
+        >
           <button
             type="button"
             role="tab"
@@ -209,7 +335,7 @@ export function WallCanvas({
             className={`seg-btn ${viewMode === 'crop' ? 'active' : ''}`}
             onClick={() => onViewModeChange('crop')}
           >
-            Box characters
+            Crop panels
           </button>
           <button
             type="button"
@@ -232,6 +358,17 @@ export function WallCanvas({
         </div>
 
         <div className="stage-meta tabular">
+          <select
+            aria-label="Mapping mode"
+            className="stage-mapping-select"
+            value={layout.mappingMode}
+            onChange={(e) => onMappingModeChange(e.target.value as MappingMode)}
+            title="Image-to-panel mapping mode"
+          >
+            <option value="wall">Wall-locked</option>
+            <option value="boxes">Custom character boxes</option>
+            <option value="panel">Panel-locked</option>
+          </select>
           {viewMode === 'wall' && (
             <div className="segmented light" role="tablist" aria-label="Wall overlay">
               <button
@@ -270,40 +407,103 @@ export function WallCanvas({
       </div>
 
       {viewMode === 'crop' ? (
-        <Suspense fallback={<div className="stage-loading">Loading crop view…</div>}>
-          <CropCanvas
-            source={source}
-            panels={panels}
-            layout={layout}
-            selectedPanelId={selectedPanelId}
-            onSelectPanel={onSelectPanel}
-            onUpdateCropBox={onUpdateCropBox}
-            onMatchAllSizes={onMatchAllSizes}
-            onSyncWallStagger={onSyncWallStagger}
-            onResetBoxes={onResetBoxes}
-          />
-        </Suspense>
+        <ErrorBoundary
+          resetKeys={[viewMode, selectedPanelId, source]}
+          fallback={({ reset }) => (
+            <ErrorFallbackCard
+              variant="view"
+              title="Crop Panels view encountered an error"
+              description="Your artwork and panel settings are still safe. Return to the 2D wall view or retry this view."
+              primaryLabel="Return to Wall View"
+              onPrimary={() => {
+                reset();
+                onViewModeChange('wall');
+              }}
+              secondaryLabel="Retry"
+              onSecondary={reset}
+            />
+          )}
+        >
+          <Suspense fallback={<div className="stage-loading">Loading crop view…</div>}>
+            <CropCanvas
+              source={source}
+              panels={panels}
+              layout={layout}
+              selectedPanelId={selectedPanelId}
+              pendingBoxesPrompt={pendingBoxesPrompt}
+              seamOverlays={seamOverlays}
+              onSelectPanel={onSelectPanel}
+              onUpdateCropBox={onUpdateCropBox}
+              onMatchAllSizes={onMatchAllSizes}
+              onSyncWallStagger={onSyncWallStagger}
+              onResetBoxes={onResetBoxes}
+              onApplyBoxesMode={onApplyBoxesMode}
+              onDismissBoxesPrompt={onDismissBoxesPrompt}
+              onBeginGesture={onBeginGesture}
+              onEndGesture={onEndGesture}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : viewMode === 'plates' && selectedProcessed ? (
-        <Suspense fallback={<div className="stage-loading">Loading plates preview…</div>}>
-          <PlatesPreview
-            panels={panels}
-            selectedPanelId={selectedPanelId}
-            panel={selectedProcessed}
-            layout={layout}
-            filament={filament}
-            onSelectPanel={onSelectPanel}
-          />
-        </Suspense>
+        <ErrorBoundary
+          resetKeys={[viewMode, selectedPanelId, source]}
+          fallback={({ reset }) => (
+            <ErrorFallbackCard
+              variant="view"
+              title="Plates preview encountered an error"
+              description="Your artwork and panel settings are still safe. Return to the 2D wall view or retry this view."
+              primaryLabel="Return to Wall View"
+              onPrimary={() => {
+                reset();
+                onViewModeChange('wall');
+              }}
+              secondaryLabel="Retry"
+              onSecondary={reset}
+            />
+          )}
+        >
+          <Suspense fallback={<div className="stage-loading">Loading plates preview…</div>}>
+            <PlatesPreview
+              panels={panels}
+              selectedPanelId={selectedPanelId}
+              panel={selectedProcessed}
+              layout={layout}
+              filament={filament}
+              onSelectPanel={onSelectPanel}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : viewMode === '3d' && selectedProcessed ? (
-        <Suspense fallback={<div className="stage-loading">Loading 3D preview…</div>}>
-          <Preview3D
-            panel={selectedProcessed}
-            filament={filament}
-            layout={layout}
-            previewQuality={previewQuality}
-            onPreviewQualityChange={onPreviewQualityChange}
-          />
-        </Suspense>
+        <ErrorBoundary
+          resetKeys={[viewMode, selectedPanelId, source]}
+          fallback={({ reset }) => (
+            <ErrorFallbackCard
+              variant="view"
+              title="3D preview encountered an error"
+              description="Your artwork and panel settings are still safe. Return to the 2D wall view or retry rendering 3D."
+              primaryLabel="Return to Wall View"
+              onPrimary={() => {
+                reset();
+                onViewModeChange('wall');
+              }}
+              secondaryLabel="Retry"
+              onSecondary={reset}
+            />
+          )}
+        >
+          <Suspense fallback={<div className="stage-loading">Loading 3D preview…</div>}>
+            <Preview3D
+              panels={panels}
+              selectedPanelId={selectedPanelId}
+              panel={selectedProcessed}
+              filament={filament}
+              layout={layout}
+              previewQuality={previewQuality}
+              onSelectPanel={onSelectPanel}
+              onPreviewQualityChange={onPreviewQualityChange}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : (
         <div className="wall-viewport" ref={viewportRef}>
           <div
@@ -317,11 +517,13 @@ export function WallCanvas({
             />
             {bounds.panelRects.map((rect, i) => {
               const isSelected = rect.id === selectedPanelId;
+              const isTabbable = rect.id === activePanelId;
               const left = rect.x * pxPerMm;
               const top = (rect.y - bounds.minYMm) * pxPerMm;
               const w = rect.width * pxPerMm;
               const h = rect.height * pxPerMm;
-              const sign = rect.yOffsetMm > 0 ? '+' : '';
+              const roundedOffset = Math.round(rect.yOffsetMm);
+              const sign = roundedOffset > 0 ? '+' : '';
               const secPlan = computePanelSections(
                 rect.height,
                 layout.plateWidthMm,
@@ -332,6 +534,19 @@ export function WallCanvas({
               return (
                 <div
                   key={rect.id}
+                  ref={(el) => {
+                    if (el) panelRefs.current.set(rect.id, el);
+                    else panelRefs.current.delete(rect.id);
+                  }}
+                  role="slider"
+                  aria-roledescription="wall panel"
+                  aria-orientation="vertical"
+                  aria-valuemin={-200}
+                  aria-valuemax={200}
+                  aria-valuenow={roundedOffset}
+                  aria-valuetext={`${sign}${roundedOffset} mm`}
+                  aria-label={`Panel ${i + 1} of ${bounds.panelRects.length}, stagger offset ${sign}${roundedOffset} mm`}
+                  tabIndex={isTabbable ? 0 : -1}
                   className={`wall-panel ${isSelected ? 'selected' : ''}`}
                   style={{
                     left: `${left}px`,
@@ -339,36 +554,52 @@ export function WallCanvas({
                     width: `${w}px`,
                     height: `${h}px`,
                   }}
+                  onFocus={() => {
+                    if (!isSelected) onSelectPanel(rect.id);
+                  }}
+                  onKeyDown={(e) => handlePanelKeyDown(e, i, rect.id, rect.yOffsetMm)}
                   onPointerDown={(e) => handlePanelPointerDown(e, rect.id, rect.yOffsetMm)}
                   onPointerMove={handlePanelPointerMove}
                   onPointerUp={handlePanelPointerUp}
                   onPointerCancel={handlePanelPointerUp}
-                  title={`Panel ${i + 1}: drag vertically to stagger (Shift for 1 mm)`}
+                  title={`Panel ${i + 1}: drag vertically or use arrow keys to select and stagger (Shift for 1 mm)`}
                 >
-                  <canvas
-                    ref={(el) => {
-                      if (el) canvasRefs.current.set(rect.id, el);
-                      else canvasRefs.current.delete(rect.id);
-                    }}
-                  />
-                  {secPlan.segRows > 1 &&
-                    Array.from({ length: secPlan.segRows - 1 }, (_, sIdx) => (
-                      <div
-                        key={`h-${sIdx}`}
-                        className="section-seam-line"
-                        style={{ top: `${((sIdx + 1) / secPlan.segRows) * 100}%` }}
-                        title="Horizontal segment seam (back bowtie connector)"
-                      />
-                    ))}
-                  {secPlan.segCols > 1 &&
-                    Array.from({ length: secPlan.segCols - 1 }, (_, sIdx) => (
-                      <div
-                        key={`v-${sIdx}`}
-                        className="section-seam-line vertical"
-                        style={{ left: `${((sIdx + 1) / secPlan.segCols) * 100}%` }}
-                        title="Vertical segment seam (back bowtie connector)"
-                      />
-                    ))}
+                  <div className="wall-panel-surface">
+                    <canvas
+                      ref={(el) => {
+                        if (el) canvasRefs.current.set(rect.id, el);
+                        else canvasRefs.current.delete(rect.id);
+                      }}
+                    />
+                    {secPlan.segRows > 1 &&
+                      Array.from({ length: secPlan.segRows - 1 }, (_, sIdx) => {
+                        const rowFrac =
+                          seamOverlays[rect.id]?.rowFractions[sIdx] ??
+                          (sIdx + 1) / secPlan.segRows;
+                        return (
+                          <div
+                            key={`h-${sIdx}`}
+                            className="section-seam-line"
+                            style={{ top: `${rowFrac * 100}%` }}
+                            title={getSeamTooltip(layout.connectorStyle, 'horizontal')}
+                          />
+                        );
+                      })}
+                    {secPlan.segCols > 1 &&
+                      Array.from({ length: secPlan.segCols - 1 }, (_, sIdx) => {
+                        const colFrac =
+                          seamOverlays[rect.id]?.colFractions[sIdx] ??
+                          (sIdx + 1) / secPlan.segCols;
+                        return (
+                          <div
+                            key={`v-${sIdx}`}
+                            className="section-seam-line vertical"
+                            style={{ left: `${colFrac * 100}%` }}
+                            title={getSeamTooltip(layout.connectorStyle, 'vertical')}
+                          />
+                        );
+                      })}
+                  </div>
                   <div className={`panel-caption tabular ${isSelected ? 'selected' : ''}`}>
                     P{i + 1} · {sign}
                     {Math.round(rect.yOffsetMm)} mm
@@ -377,6 +608,22 @@ export function WallCanvas({
               );
             })}
           </div>
+          <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+            {liveAnnouncement}
+          </div>
+        </div>
+      )}
+
+      {viewMode === 'wall' && wallOverlay === 'layers' && (
+        <div className="layers-legend tabular" role="region" aria-label="Layers color scale">
+          <span className="layers-legend-title">Layer depth</span>
+          <span className="layers-legend-stop">0 (backing)</span>
+          <span
+            className="layers-legend-bar"
+            style={{ background: getLayerMapGradientCss() }}
+            aria-hidden="true"
+          />
+          <span className="layers-legend-stop">{maxDetailLayers} layers (peak)</span>
         </div>
       )}
 

@@ -619,6 +619,105 @@ export function computeContentAwareSeamCuts(
   };
 }
 
+export interface SegmentPhysicalDimensions {
+  sr: number;
+  sc: number;
+  cStart: number;
+  cEnd: number;
+  rStart: number;
+  rEnd: number;
+  widthMm: number;
+  heightMm: number;
+  overflowsWidth: boolean;
+  overflowsHeight: boolean;
+  overflowsPlate: boolean;
+}
+
+export interface NormalizedSeamPositions {
+  rowFractions: number[];
+  colFractions: number[];
+}
+
+/**
+ * Compute per-segment physical millimeter dimensions and build-plate overflow flags
+ * from shifted seam cuts, matching the exact formulas used during .3MF mesh export.
+ */
+export function computeSegmentDimensions(
+  processed: Pick<ProcessedPanel, 'cols' | 'rows' | 'widthMm' | 'heightMm'>,
+  seamCuts: Pick<ContentAwareSeamPlan, 'colCuts' | 'rowCuts'>,
+  plateWidthMm: number,
+  plateHeightMm: number
+): SegmentPhysicalDimensions[] {
+  const totalCellsX = Math.max(1, processed.cols - 1);
+  const totalCellsY = Math.max(1, processed.rows - 1);
+  const segCols = Math.max(1, seamCuts.colCuts.length - 1);
+  const segRows = Math.max(1, seamCuts.rowCuts.length - 1);
+  const boundW = Math.max(0, Number.isFinite(plateWidthMm) ? plateWidthMm : 0);
+  const boundH = Math.max(0, Number.isFinite(plateHeightMm) ? plateHeightMm : 0);
+  const eps = 1e-4;
+
+  const segments: SegmentPhysicalDimensions[] = [];
+  for (let sr = 0; sr < segRows; sr++) {
+    const rStart = seamCuts.rowCuts[sr] ?? 0;
+    const rEnd = seamCuts.rowCuts[sr + 1] ?? totalCellsY;
+    const sRows = Math.max(2, rEnd - rStart + 1);
+    const heightMm = ((sRows - 1) / totalCellsY) * processed.heightMm;
+    const overflowsHeight = heightMm > boundH + eps;
+
+    for (let sc = 0; sc < segCols; sc++) {
+      const cStart = seamCuts.colCuts[sc] ?? 0;
+      const cEnd = seamCuts.colCuts[sc + 1] ?? totalCellsX;
+      const sCols = Math.max(2, cEnd - cStart + 1);
+      const widthMm = ((sCols - 1) / totalCellsX) * processed.widthMm;
+      const overflowsWidth = widthMm > boundW + eps;
+
+      segments.push({
+        sr,
+        sc,
+        cStart,
+        cEnd,
+        rStart,
+        rEnd,
+        widthMm,
+        heightMm,
+        overflowsWidth,
+        overflowsHeight,
+        overflowsPlate: overflowsWidth || overflowsHeight,
+      });
+    }
+  }
+
+  return segments;
+}
+
+/**
+ * Convert internal seam cell cuts into normalized (0..1) front-view positions
+ * for WallCanvas and CropCanvas overlays.
+ */
+export function getNormalizedSeamPositions(
+  processed: Pick<ProcessedPanel, 'cols' | 'rows'>,
+  seamCuts: Pick<ContentAwareSeamPlan, 'colCuts' | 'rowCuts'>,
+  orientation: 'face-down' | 'face-up' = 'face-down'
+): NormalizedSeamPositions {
+  const totalCellsX = Math.max(1, processed.cols - 1);
+  const totalCellsY = Math.max(1, processed.rows - 1);
+
+  const rowFractions = seamCuts.rowCuts
+    .slice(1, -1)
+    .map((cut) => Math.max(0, Math.min(1, cut / totalCellsY)));
+
+  const isFaceDown = orientation === 'face-down';
+  const colFractions = seamCuts.colCuts
+    .slice(1, -1)
+    .map((cut) => {
+      const frontCut = isFaceDown ? totalCellsX - cut : cut;
+      return Math.max(0, Math.min(1, frontCut / totalCellsX));
+    })
+    .sort((a, b) => a - b);
+
+  return { rowFractions, colFractions };
+}
+
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
