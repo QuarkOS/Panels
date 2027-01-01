@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
-import { buildFastZipBlob } from '../fastZip';
+import { assembleFastZipBlob, buildFastZipBlob, prepareFastZipEntry } from '../fastZip';
 import { extractContoursAtThreshold } from '../vectorize';
-import { processPanelRgba } from '../imageProcessor';
+import { processPanelPixels, processPanelRgba } from '../imageProcessor';
+import { buildDualBackingPalette, getActiveCurve, getTotalDetailLayers } from '../calibration';
 import {
   buildMultiPlateProject3mf,
   buildPanelMultiMaterialParts,
   DEFAULT_CONNECTOR_STYLE,
+  generateMultiMaterial3mfBlob,
 } from '../mesh3mf';
 import type { FilamentConfig, LayoutConfig, ProcessedPanel, ToneConfig } from '../../types';
 
@@ -260,5 +262,100 @@ describe('Performance optimization parity & correctness', () => {
     expect(p3.fgGrid).toBeDefined();
     expect(p3.bgGrid).toBeDefined();
     expect(p3.layerGrid.length).toBe(cols * rows);
+  });
+
+  it('pipelined prepareFastZipEntry + assembleFastZipBlob matches buildFastZipBlob output', async () => {
+    const rawBin = new Uint8Array(64 * 1024);
+    for (let i = 0; i < rawBin.length; i++) rawBin[i] = (i * 19 + (i >> 5)) & 0xff;
+    const text = 'PanelForge pipelined ZIP entry check\n'.repeat(150);
+
+    const prepared = await Promise.all([
+      prepareFastZipEntry({ name: 'a.bin', data: rawBin, compress: true }),
+      prepareFastZipEntry({ name: 'b.bin', data: rawBin.subarray(0, 4096), compress: false }),
+      prepareFastZipEntry({ name: 'c.txt', data: text, compress: true }),
+    ]);
+    const blob = await assembleFastZipBlob(prepared);
+    const loaded = await JSZip.loadAsync(await blob.arrayBuffer());
+
+    expect(bytesEqual(await loaded.file('a.bin')!.async('uint8array'), rawBin)).toBe(true);
+    expect(bytesEqual(await loaded.file('b.bin')!.async('uint8array'), rawBin.subarray(0, 4096))).toBe(true);
+    expect(await loaded.file('c.txt')!.async('string')).toBe(text);
+  });
+
+  it('fast LUT processPanelPixels handles 2-color, 3-color, Bayer dither, and skipPreviewBytes accurately', () => {
+    const cols = 16;
+    const rows = 16;
+    const rgba = new Uint8ClampedArray(cols * rows * 4);
+    for (let i = 0; i < cols * rows; i++) {
+      const v = i;
+      rgba[i * 4] = v;
+      rgba[i * 4 + 1] = v;
+      rgba[i * 4 + 2] = v;
+      rgba[i * 4 + 3] = 255;
+    }
+    const tone: ToneConfig = {
+      brightness: 5,
+      contrast: 10,
+      gamma: 1.1,
+      blackCrush: 2,
+      whiteClip: 2,
+      smoothing: 0,
+      invert: false,
+    };
+
+    const fil2 = makeFilament(false);
+    const curve2 = getActiveCurve(fil2);
+    const steps2 = getTotalDetailLayers(fil2);
+    const preview2 = processPanelPixels(rgba, cols, rows, tone, 0, steps2, curve2, null, false);
+    const export2 = processPanelPixels(rgba, cols, rows, tone, 0, steps2, curve2, null, true);
+
+    expect(bytesEqual(preview2.layerGrid, export2.layerGrid)).toBe(true);
+    expect(preview2.simBytes.length).toBe(cols * rows * 4);
+    expect(export2.simBytes.length).toBe(0);
+    expect(export2.mapBytes.length).toBe(0);
+    expect(preview2.layerGrid[0]).toBe(0);
+    expect(preview2.layerGrid[cols * rows - 1]).toBe(steps2);
+
+    const fil3 = makeFilament(true);
+    const pal3 = buildDualBackingPalette(fil3);
+    const steps3 = getTotalDetailLayers(fil3);
+    const dither3 = processPanelPixels(rgba, cols, rows, tone, 0.08, steps3, curve2, pal3, false);
+    expect(dither3.fgGrid?.length).toBe(cols * rows);
+    expect(dither3.bgGrid?.length).toBe(cols * rows);
+    expect(dither3.simBytes.length).toBe(cols * rows * 4);
+  });
+
+  it('closure-free 3MF XML byte writer formats negative, zero, fractional, and large indices accurately', async () => {
+    const vertices = new Float32Array([
+      0, -0.00001, 12.5,
+      -3.25, 100.0004, 0.1234,
+      999.9999, 42, -0.08,
+    ]);
+    const triangles = new Uint32Array([0, 1, 2]);
+    const blob = await generateMultiMaterial3mfBlob(
+      [
+        {
+          name: 'xml_edge_cases',
+          parts: [{ name: 'Black', mesh: { vertices, triangles }, extruder: 1, colorHex: '#18181BFF' }],
+        },
+      ],
+      {
+        title: 'XML Edge Case Test',
+        orientation: 'face-down',
+        layerHeightMm: 0.08,
+        baseLayers: 6,
+        whiteLayers: 10,
+        useGrayFilament: false,
+        grayLayers: 0,
+        profileName: 'Test',
+      }
+    );
+
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const xml = await zip.file('3D/Objects/object_1.model')!.async('string');
+    expect(xml).toContain('<vertex x="0" y="0" z="12.5"/>');
+    expect(xml).toContain('<vertex x="-3.25" y="100.0004" z="0.1234"/>');
+    expect(xml).toContain('<vertex x="999.9999" y="42" z="-0.08"/>');
+    expect(xml).toContain('<triangle v1="0" v2="1" v3="2"/>');
   });
 });

@@ -1,4 +1,10 @@
-import { buildFastZipBlob, type FastZipEntry } from './fastZip';
+import {
+  assembleFastZipBlob,
+  buildFastZipBlob,
+  prepareFastZipEntry,
+  type FastZipEntry,
+  type PreparedFastZipEntry,
+} from './fastZip';
 import bambuProjectTemplate from './bambuProjectTemplate.json';
 import type {
   ConnectorStyle,
@@ -3500,10 +3506,119 @@ const XML_MESH_OPEN = xmlEncoder.encode(`      <mesh>\n        <vertices>\n`);
 const XML_VERTS_TO_TRIS = xmlEncoder.encode(`        </vertices>\n        <triangles>\n`);
 const XML_MESH_CLOSE = xmlEncoder.encode(`        </triangles>\n      </mesh>\n  </object>\n`);
 
+// Precomputed 2-digit ASCII lookup tables (00..99) for closure-free XML numeric formatting
+const XML_D2_HI = new Uint8Array(100);
+const XML_D2_LO = new Uint8Array(100);
+for (let i = 0; i < 100; i++) {
+  XML_D2_HI[i] = 48 + ((i / 10) | 0);
+  XML_D2_LO[i] = 48 + (i % 10);
+}
+
+function writeUintAscii(buf: Uint8Array, pos: number, val: number): number {
+  const n = val >>> 0;
+  if (n < 10) {
+    buf[pos] = 48 + n;
+    return pos + 1;
+  }
+  if (n < 100) {
+    buf[pos] = XML_D2_HI[n];
+    buf[pos + 1] = XML_D2_LO[n];
+    return pos + 2;
+  }
+  if (n < 1000) {
+    const q = (n * 0.01) | 0;
+    const r = n - q * 100;
+    buf[pos] = 48 + q;
+    buf[pos + 1] = XML_D2_HI[r];
+    buf[pos + 2] = XML_D2_LO[r];
+    return pos + 3;
+  }
+  if (n < 10000) {
+    const q = (n * 0.01) | 0;
+    const r = n - q * 100;
+    buf[pos] = XML_D2_HI[q];
+    buf[pos + 1] = XML_D2_LO[q];
+    buf[pos + 2] = XML_D2_HI[r];
+    buf[pos + 3] = XML_D2_LO[r];
+    return pos + 4;
+  }
+  if (n < 100000) {
+    const hi = (n * 0.0001) | 0;
+    const rem = n - hi * 10000;
+    const mid = (rem * 0.01) | 0;
+    const lo = rem - mid * 100;
+    buf[pos] = 48 + hi;
+    buf[pos + 1] = XML_D2_HI[mid];
+    buf[pos + 2] = XML_D2_LO[mid];
+    buf[pos + 3] = XML_D2_HI[lo];
+    buf[pos + 4] = XML_D2_LO[lo];
+    return pos + 5;
+  }
+  if (n < 1000000) {
+    const hi = (n * 0.0001) | 0;
+    const rem = n - hi * 10000;
+    const mid = (rem * 0.01) | 0;
+    const lo = rem - mid * 100;
+    buf[pos] = XML_D2_HI[hi];
+    buf[pos + 1] = XML_D2_LO[hi];
+    buf[pos + 2] = XML_D2_HI[mid];
+    buf[pos + 3] = XML_D2_LO[mid];
+    buf[pos + 4] = XML_D2_HI[lo];
+    buf[pos + 5] = XML_D2_LO[lo];
+    return pos + 6;
+  }
+  const s = n.toString();
+  for (let i = 0; i < s.length; i++) {
+    buf[pos + i] = s.charCodeAt(i);
+  }
+  return pos + s.length;
+}
+
+function writeFixed4Ascii(buf: Uint8Array, pos: number, val: number): number {
+  let scaled = Math.round(val * 10000);
+  if (scaled === 0) {
+    buf[pos] = 48;
+    return pos + 1;
+  }
+  if (scaled < 0) {
+    buf[pos++] = 45; // '-'
+    scaled = -scaled;
+  }
+  const intPart = Math.floor(scaled / 10000);
+  const fracPart = scaled - intPart * 10000;
+  pos = writeUintAscii(buf, pos, intPart);
+
+  if (fracPart !== 0) {
+    buf[pos++] = 46; // '.'
+    const hi = (fracPart * 0.01) | 0;
+    const lo = fracPart - hi * 100;
+    if (lo !== 0) {
+      buf[pos++] = XML_D2_HI[hi];
+      buf[pos++] = XML_D2_LO[hi];
+      buf[pos++] = XML_D2_HI[lo];
+      const d3 = XML_D2_LO[lo];
+      if (d3 !== 48) buf[pos++] = d3;
+    } else {
+      buf[pos++] = XML_D2_HI[hi];
+      const d1 = XML_D2_LO[hi];
+      if (d1 !== 48) buf[pos++] = d1;
+    }
+  }
+  return pos;
+}
+
+function growXmlBuffer(buf: Uint8Array, pos: number, needed: number): Uint8Array<ArrayBuffer> {
+  let cap = buf.byteLength;
+  while (cap < needed) cap *= 2;
+  const next = new Uint8Array(cap);
+  next.set(buf.subarray(0, pos));
+  return next;
+}
+
 /**
  * Direct ASCII UTF-8 byte-buffer writer for 3MF object XML models.
- * Inlines constant XML tag bytes and numeric formatting with a single bounds check
- * per vertex/triangle, avoiding JS string allocation and UTF-8 re-encoding.
+ * Keeps `pos` and `buf` uncaptured in local registers and formats coordinates/indices
+ * via 2-digit ASCII lookup tables, avoiding closure context loads and string allocation.
  */
 function buildObjectModelXmlBytes(
   parts: Array<{ partId: number; mesh: MeshData }>
@@ -3514,146 +3629,101 @@ function buildObjectModelXmlBytes(
     totalVerts += p.mesh.vertices.length / 3;
     totalTris += p.mesh.triangles.length / 3;
   }
-  // Exact-ish upper bound so we almost never reallocate:
-  // max vertex line ~64 bytes, max triangle line ~52 bytes
-  let cap = Math.max(4096, totalVerts * 68 + totalTris * 56 + parts.length * 256 + 512);
+  // Tight upper bound so we almost never reallocate while avoiding excess zero-fill
+  let cap = Math.max(4096, totalVerts * 44 + totalTris * 48 + parts.length * 256 + 1024);
   let buf = new Uint8Array(cap);
   let pos = 0;
-  const digitTmp = new Uint8Array(24);
 
-  const grow = (needed: number) => {
-    while (cap < needed) cap *= 2;
-    const next = new Uint8Array(cap);
-    next.set(buf.subarray(0, pos));
-    buf = next;
-  };
-
-  const writeBytes = (src: Uint8Array) => {
-    if (pos + src.byteLength > cap) grow(pos + src.byteLength);
-    buf.set(src, pos);
-    pos += src.byteLength;
-  };
-
-  const writeUintUnchecked = (val: number) => {
-    let n = val >>> 0;
-    if (n < 10) {
-      buf[pos++] = 48 + n;
-      return;
-    }
-    let dLen = 0;
-    while (n > 0) {
-      const q = (n / 10) | 0;
-      digitTmp[dLen++] = 48 + (n - q * 10);
-      n = q;
-    }
-    while (dLen > 0) {
-      buf[pos++] = digitTmp[--dLen];
-    }
-  };
-
-  const writeFixed4Unchecked = (val: number) => {
-    let scaled = Math.round(val * 10000);
-    if (scaled === 0) {
-      buf[pos++] = 48;
-      return;
-    }
-    if (scaled < 0) {
-      buf[pos++] = 45; // '-'
-      scaled = -scaled;
-    }
-    const intPart = Math.floor(scaled / 10000);
-    let fracPart = scaled - intPart * 10000;
-
-    if (intPart < 10) {
-      buf[pos++] = 48 + intPart;
-    } else {
-      let n = intPart;
-      let dLen = 0;
-      while (n > 0) {
-        const q = (n / 10) | 0;
-        digitTmp[dLen++] = 48 + (n - q * 10);
-        n = q;
-      }
-      while (dLen > 0) {
-        buf[pos++] = digitTmp[--dLen];
-      }
-    }
-
-    if (fracPart !== 0) {
-      buf[pos++] = 46; // '.'
-      const d0 = (fracPart / 1000) | 0;
-      fracPart -= d0 * 1000;
-      const d1 = (fracPart / 100) | 0;
-      fracPart -= d1 * 100;
-      const d2 = (fracPart / 10) | 0;
-      const d3 = fracPart - d2 * 10;
-      buf[pos++] = 48 + d0;
-      if (d1 !== 0 || d2 !== 0 || d3 !== 0) {
-        buf[pos++] = 48 + d1;
-        if (d2 !== 0 || d3 !== 0) {
-          buf[pos++] = 48 + d2;
-          if (d3 !== 0) {
-            buf[pos++] = 48 + d3;
-          }
-        }
-      }
-    }
-  };
-
-  writeBytes(XML_MODEL_HEADER);
+  if (pos + XML_MODEL_HEADER.byteLength > cap) {
+    buf = growXmlBuffer(buf, pos, pos + XML_MODEL_HEADER.byteLength);
+    cap = buf.byteLength;
+  }
+  buf.set(XML_MODEL_HEADER, pos);
+  pos += XML_MODEL_HEADER.byteLength;
 
   for (const { partId, mesh } of parts) {
-    writeBytes(
-      xmlEncoder.encode(`  <object id="${partId}" p:UUID="${makeUuid('81cb', partId)}" type="model">\n`)
+    const objOpen = xmlEncoder.encode(
+      `  <object id="${partId}" p:UUID="${makeUuid('81cb', partId)}" type="model">\n`
     );
-    writeBytes(XML_MESH_OPEN);
+    const openNeeded = pos + objOpen.byteLength + XML_MESH_OPEN.byteLength;
+    if (openNeeded > cap) {
+      buf = growXmlBuffer(buf, pos, openNeeded);
+      cap = buf.byteLength;
+    }
+    buf.set(objOpen, pos);
+    pos += objOpen.byteLength;
+    buf.set(XML_MESH_OPEN, pos);
+    pos += XML_MESH_OPEN.byteLength;
 
     const { vertices, triangles } = mesh;
     const vLen = vertices.length;
     for (let o = 0; o < vLen; o += 3) {
-      if (pos + 96 > cap) grow(pos + 96);
+      if (pos + 96 > cap) {
+        buf = growXmlBuffer(buf, pos, pos + 96);
+        cap = buf.byteLength;
+      }
       // <vertex x="
-      buf[pos++] = 60; buf[pos++] = 118; buf[pos++] = 101; buf[pos++] = 114;
-      buf[pos++] = 116; buf[pos++] = 101; buf[pos++] = 120; buf[pos++] = 32;
-      buf[pos++] = 120; buf[pos++] = 61; buf[pos++] = 34;
-      writeFixed4Unchecked(vertices[o]);
+      buf[pos] = 60; buf[pos + 1] = 118; buf[pos + 2] = 101; buf[pos + 3] = 114;
+      buf[pos + 4] = 116; buf[pos + 5] = 101; buf[pos + 6] = 120; buf[pos + 7] = 32;
+      buf[pos + 8] = 120; buf[pos + 9] = 61; buf[pos + 10] = 34;
+      pos = writeFixed4Ascii(buf, pos + 11, vertices[o]);
       // " y="
-      buf[pos++] = 34; buf[pos++] = 32; buf[pos++] = 121; buf[pos++] = 61; buf[pos++] = 34;
-      writeFixed4Unchecked(vertices[o + 1]);
+      buf[pos] = 34; buf[pos + 1] = 32; buf[pos + 2] = 121; buf[pos + 3] = 61; buf[pos + 4] = 34;
+      pos = writeFixed4Ascii(buf, pos + 5, vertices[o + 1]);
       // " z="
-      buf[pos++] = 34; buf[pos++] = 32; buf[pos++] = 122; buf[pos++] = 61; buf[pos++] = 34;
-      writeFixed4Unchecked(vertices[o + 2]);
+      buf[pos] = 34; buf[pos + 1] = 32; buf[pos + 2] = 122; buf[pos + 3] = 61; buf[pos + 4] = 34;
+      pos = writeFixed4Ascii(buf, pos + 5, vertices[o + 2]);
       // "/>\n
-      buf[pos++] = 34; buf[pos++] = 47; buf[pos++] = 62; buf[pos++] = 10;
+      buf[pos] = 34; buf[pos + 1] = 47; buf[pos + 2] = 62; buf[pos + 3] = 10;
+      pos += 4;
     }
 
-    writeBytes(XML_VERTS_TO_TRIS);
+    if (pos + XML_VERTS_TO_TRIS.byteLength > cap) {
+      buf = growXmlBuffer(buf, pos, pos + XML_VERTS_TO_TRIS.byteLength);
+      cap = buf.byteLength;
+    }
+    buf.set(XML_VERTS_TO_TRIS, pos);
+    pos += XML_VERTS_TO_TRIS.byteLength;
 
     const tLen = triangles.length;
     for (let o = 0; o < tLen; o += 3) {
-      if (pos + 80 > cap) grow(pos + 80);
+      if (pos + 80 > cap) {
+        buf = growXmlBuffer(buf, pos, pos + 80);
+        cap = buf.byteLength;
+      }
       // <triangle v1="
-      buf[pos++] = 60; buf[pos++] = 116; buf[pos++] = 114; buf[pos++] = 105;
-      buf[pos++] = 97; buf[pos++] = 110; buf[pos++] = 103; buf[pos++] = 108;
-      buf[pos++] = 101; buf[pos++] = 32; buf[pos++] = 118; buf[pos++] = 49;
-      buf[pos++] = 61; buf[pos++] = 34;
-      writeUintUnchecked(triangles[o]);
+      buf[pos] = 60; buf[pos + 1] = 116; buf[pos + 2] = 114; buf[pos + 3] = 105;
+      buf[pos + 4] = 97; buf[pos + 5] = 110; buf[pos + 6] = 103; buf[pos + 7] = 108;
+      buf[pos + 8] = 101; buf[pos + 9] = 32; buf[pos + 10] = 118; buf[pos + 11] = 49;
+      buf[pos + 12] = 61; buf[pos + 13] = 34;
+      pos = writeUintAscii(buf, pos + 14, triangles[o]);
       // " v2="
-      buf[pos++] = 34; buf[pos++] = 32; buf[pos++] = 118; buf[pos++] = 50;
-      buf[pos++] = 61; buf[pos++] = 34;
-      writeUintUnchecked(triangles[o + 1]);
+      buf[pos] = 34; buf[pos + 1] = 32; buf[pos + 2] = 118; buf[pos + 3] = 50;
+      buf[pos + 4] = 61; buf[pos + 5] = 34;
+      pos = writeUintAscii(buf, pos + 6, triangles[o + 1]);
       // " v3="
-      buf[pos++] = 34; buf[pos++] = 32; buf[pos++] = 118; buf[pos++] = 51;
-      buf[pos++] = 61; buf[pos++] = 34;
-      writeUintUnchecked(triangles[o + 2]);
+      buf[pos] = 34; buf[pos + 1] = 32; buf[pos + 2] = 118; buf[pos + 3] = 51;
+      buf[pos + 4] = 61; buf[pos + 5] = 34;
+      pos = writeUintAscii(buf, pos + 6, triangles[o + 2]);
       // "/>\n
-      buf[pos++] = 34; buf[pos++] = 47; buf[pos++] = 62; buf[pos++] = 10;
+      buf[pos] = 34; buf[pos + 1] = 47; buf[pos + 2] = 62; buf[pos + 3] = 10;
+      pos += 4;
     }
 
-    writeBytes(XML_MESH_CLOSE);
+    if (pos + XML_MESH_CLOSE.byteLength > cap) {
+      buf = growXmlBuffer(buf, pos, pos + XML_MESH_CLOSE.byteLength);
+      cap = buf.byteLength;
+    }
+    buf.set(XML_MESH_CLOSE, pos);
+    pos += XML_MESH_CLOSE.byteLength;
   }
 
-  writeBytes(XML_MODEL_FOOTER);
+  if (pos + XML_MODEL_FOOTER.byteLength > cap) {
+    buf = growXmlBuffer(buf, pos, pos + XML_MODEL_FOOTER.byteLength);
+    cap = buf.byteLength;
+  }
+  buf.set(XML_MODEL_FOOTER, pos);
+  pos += XML_MODEL_FOOTER.byteLength;
   return buf.subarray(0, pos);
 }
 
@@ -3821,7 +3891,7 @@ export async function generateMultiMaterial3mfBlob(
   metadata: PrintMetadata,
   options?: { plateWidthMm?: number; plateHeightMm?: number }
 ): Promise<Blob> {
-  const zipEntries: FastZipEntry[] = [];
+  const preparedPromises: Array<Promise<PreparedFastZipEntry>> = [];
 
   const contentTypes = `<?xml version="1.0" encoding="UTF-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -3899,10 +3969,14 @@ export async function generateMultiMaterial3mfBlob(
       );
     }
 
-    zipEntries.push({
-      name: `3D/Objects/${objFileName}`,
-      data: buildObjectModelXmlBytes(xmlParts),
-    });
+    // Start compressing this object's XML immediately in the background so it overlaps
+    // with XML serialization of subsequent objects/segments.
+    preparedPromises.push(
+      prepareFastZipEntry({
+        name: `3D/Objects/${objFileName}`,
+        data: buildObjectModelXmlBytes(xmlParts),
+      })
+    );
 
     const parentId = nextId++;
     objResourceLines.push(
@@ -4028,7 +4102,7 @@ ${configObjects.join('\n')}${plateXmlChunks.length > 0 ? '\n' + plateXmlChunks.j
     filamentSeqObj.plate_1 = { nozzle_sequence: [], optimal_assignment: [], sequence: [] };
   }
 
-  zipEntries.push(
+  const metadataEntries: FastZipEntry[] = [
     { name: '[Content_Types].xml', data: contentTypes },
     { name: '_rels/.rels', data: rels },
     { name: '3D/3dmodel.model', data: modelXml },
@@ -4036,8 +4110,8 @@ ${configObjects.join('\n')}${plateXmlChunks.length > 0 ? '\n' + plateXmlChunks.j
     { name: 'Metadata/model_settings.config', data: modelSettingsConfig },
     { name: 'Metadata/slice_info.config', data: sliceInfoConfig },
     { name: 'Metadata/project_settings.config', data: projectSettingsConfig },
-    { name: 'Metadata/filament_sequence.json', data: JSON.stringify(filamentSeqObj) }
-  );
+    { name: 'Metadata/filament_sequence.json', data: JSON.stringify(filamentSeqObj) },
+  ];
 
   if (metadata.variableLayerHeights && panelRangeObjectIds.length > 0) {
     const schedule = getLayerHeightSchedule({
@@ -4053,11 +4127,16 @@ ${configObjects.join('\n')}${plateXmlChunks.length > 0 ? '\n' + plateXmlChunks.j
         return ` <object id="${seqId}">\n${rangeBlocks.join('\n')}\n </object>`;
       });
       const layerRangesXml = `<?xml version="1.0" encoding="utf-8"?>\n<objects>\n${objBlocks.join('\n')}\n</objects>\n`;
-      zipEntries.push({ name: 'Metadata/layer_config_ranges.xml', data: layerRangesXml });
+      metadataEntries.push({ name: 'Metadata/layer_config_ranges.xml', data: layerRangesXml });
     }
   }
 
-  return buildFastZipBlob(zipEntries);
+  for (const entry of metadataEntries) {
+    preparedPromises.push(prepareFastZipEntry(entry));
+  }
+
+  const prepared = await Promise.all(preparedPromises);
+  return assembleFastZipBlob(prepared);
 }
 
 /** Merge copies of `baseMesh` placed at XY offsets into a single MeshData. */
