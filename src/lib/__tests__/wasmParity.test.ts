@@ -280,7 +280,10 @@ describe('Blood WASM kernel parity', () => {
 
     const wasmTris = wasmBuilt.parts.reduce((s, p) => s + p.mesh.triangles.length / 3, 0);
     const tsTris = tsBuilt.parts.reduce((s, p) => s + p.mesh.triangles.length / 3, 0);
-    expect(wasmTris).toBeLessThan(tsTris * 0.2);
+    // Both Blood WASM and the updated TS fallback perform seam-aware 2D greedy merging
+    // (unmerged 40x20x3-color voxel columns would exceed 19,000 triangles).
+    expect(wasmTris).toBeLessThan(2000);
+    expect(wasmTris).toBeLessThan(tsTris * 1.25);
 
     // Also verify buildVoxelColumnMesh parity directly
     const lo = new Uint8Array(16).fill(0);

@@ -162,6 +162,22 @@ export function computeDefaultCropBoxes(
   }));
 }
 
+let sharedOffscreenCanvas: HTMLCanvasElement | null = null;
+let sharedOffscreenCtx: CanvasRenderingContext2D | null = null;
+
+function getSharedOffscreenContext(cols: number, rows: number): CanvasRenderingContext2D {
+  if (!sharedOffscreenCanvas) {
+    sharedOffscreenCanvas = document.createElement('canvas');
+    sharedOffscreenCtx = sharedOffscreenCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (!sharedOffscreenCtx) {
+    throw new Error('Could not acquire 2D canvas context');
+  }
+  if (sharedOffscreenCanvas.width !== cols) sharedOffscreenCanvas.width = cols;
+  if (sharedOffscreenCanvas.height !== rows) sharedOffscreenCanvas.height = rows;
+  return sharedOffscreenCtx;
+}
+
 /** Apply tone controls (brightness, contrast, gamma, black crush, white clip, invert). */
 function applyTone(rawLum: number, tone: ToneConfig): number {
   let v = rawLum;
@@ -380,12 +396,89 @@ export function processPanelPixels(
   };
 }
 
+function makeEmptyImageData(): ImageData {
+  if (typeof ImageData !== 'undefined') {
+    return new ImageData(1, 1);
+  }
+  return { width: 1, height: 1, data: new Uint8ClampedArray(4), colorSpace: 'srgb' } as ImageData;
+}
+
 /**
- * Process a single panel into a discrete layer grid and 3 preview ImageDatas.
- * When `forExport` is true, uses exact mesh resolution (`panelWidth / resolutionMm`).
- * For interactive previews, caps grid resolution so dragging/sliders stay 60fps.
+ * Pure RGBA-to-ProcessedPanel core (DOM-free, usable in Web Workers and main thread).
  */
-export function processPanel(
+export function processPanelRgba(
+  srcBytes: Uint8ClampedArray,
+  cols: number,
+  rows: number,
+  exactCols: number,
+  exactRows: number,
+  panelId: number,
+  widthMm: number,
+  heightMm: number,
+  yOffsetMm: number,
+  filament: FilamentConfig,
+  tone: ToneConfig,
+  options: { forExport?: boolean; sourceData?: ImageData } = {}
+): ProcessedPanel {
+  const curve = getActiveCurve(filament);
+  const activeKeys = getActiveRampKeys(filament);
+  const useMultiPalette = activeKeys.length > 1 || activeKeys[0] !== 'white-on-black';
+  const palette = useMultiPalette ? buildDualBackingPalette(filament) : null;
+  const totalSteps = getTotalDetailLayers(filament);
+  const ditherStrength = filament.dithering === 'bayer' ? 1 / Math.max(4, totalSteps * 1.1) : 0;
+
+  const {
+    layerGrid,
+    floatLayerGrid,
+    backingGrid,
+    fgGrid,
+    bgGrid,
+    simBytes,
+    mapBytes,
+  } = processPanelPixels(srcBytes, cols, rows, tone, ditherStrength, totalSteps, curve, palette);
+
+  const buildPreview = !options.forExport;
+  const simulatedData = buildPreview ? new ImageData(simBytes, cols, rows) : makeEmptyImageData();
+  const layerMapData = buildPreview ? new ImageData(mapBytes, cols, rows) : makeEmptyImageData();
+
+  const schedule = getLayerHeightSchedule(filament);
+  const baseZMm = schedule.backingZMm;
+  const maxZMm = schedule.totalZMm;
+
+  const perimeter = 2 * (exactCols - 1) + 2 * (exactRows - 1);
+  const triangleCount = 2 * (exactCols - 1) * (exactRows - 1) + 2 * perimeter + perimeter;
+
+  const sourceData =
+    options.sourceData ??
+    (buildPreview ? new ImageData(new Uint8ClampedArray(srcBytes), cols, rows) : makeEmptyImageData());
+
+  return {
+    id: panelId,
+    widthMm,
+    heightMm,
+    yOffsetMm,
+    cols,
+    rows,
+    layerGrid,
+    floatLayerGrid,
+    ...(backingGrid ? { backingGrid } : {}),
+    ...(fgGrid ? { fgGrid } : {}),
+    ...(bgGrid ? { bgGrid } : {}),
+    simulatedData,
+    sourceData,
+    layerMapData,
+    maxZMm,
+    baseZMm,
+    triangleCount,
+  };
+}
+
+/**
+ * Sample a cropped panel's RGBA bytes from the source image/canvas.
+ * Used both by `processPanel` and by the main thread when handing off raw RGBA
+ * buffers to Web Workers for parallel export.
+ */
+export function samplePanelSourceRgba(
   source: HTMLImageElement | HTMLCanvasElement,
   panel: PanelConfig,
   allPanels: PanelConfig[],
@@ -393,7 +486,15 @@ export function processPanel(
   filament: FilamentConfig,
   tone: ToneConfig,
   options: { forExport?: boolean; maxPreviewDim?: number } = {}
-): ProcessedPanel {
+): {
+  sourceData: ImageData;
+  cols: number;
+  rows: number;
+  exactCols: number;
+  exactRows: number;
+  widthMm: number;
+  heightMm: number;
+} {
   const { w: srcW, h: srcH } = getSourceDimensions(source);
   const bounds = computeWallBounds(allPanels, layout);
   const rect = bounds.panelRects.find((r) => r.id === panel.id) ?? bounds.panelRects[0];
@@ -415,16 +516,8 @@ export function processPanel(
     }
   }
 
-  // Draw cropped portion of source image into an offscreen canvas of size (cols x rows)
-  const canvas = document.createElement('canvas');
-  canvas.width = cols;
-  canvas.height = rows;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) {
-    throw new Error('Could not acquire 2D canvas context');
-  }
-
-  // Fill black background outside image bounds
+  const ctx = getSharedOffscreenContext(cols, rows);
+  ctx.filter = 'none';
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, cols, rows);
 
@@ -455,7 +548,6 @@ export function processPanel(
     const box = panel.cropBox;
     drawSourceRegion(box.x * srcW, box.y * srcH, box.w * srcW, box.h * srcH);
   } else if (layout.mappingMode === 'wall') {
-    // Cover the entire staggered wall bounding box with the artwork
     const wallW = bounds.totalWidthMm;
     const wallH = bounds.totalHeightMm;
     const imgAspect = srcW / Math.max(1, srcH);
@@ -479,7 +571,6 @@ export function processPanel(
     const imgLeftWall = centerWallX - drawW / 2;
     const imgTopWall = centerWallY - drawH / 2;
 
-    // Map wall mm to source px
     const sx = ((rect.x - imgLeftWall) / drawW) * srcW;
     const sy = ((rect.y - imgTopWall) / drawH) * srcH;
     const sw = (rect.width / drawW) * srcW;
@@ -487,7 +578,6 @@ export function processPanel(
 
     drawSourceRegion(sx, sy, sw, sh);
   } else {
-    // Panel-locked: fit entire image inside each panel independently
     const imgAspect = srcW / Math.max(1, srcH);
     const panelAspect = widthMm / Math.max(1, heightMm);
     let drawW: number;
@@ -505,55 +595,40 @@ export function processPanel(
   }
 
   ctx.filter = 'none';
-
   const sourceData = ctx.getImageData(0, 0, cols, rows);
-  const srcBytes = sourceData.data;
-
-  const curve = getActiveCurve(filament);
-  const activeKeys = getActiveRampKeys(filament);
-  const useMultiPalette = activeKeys.length > 1 || activeKeys[0] !== 'white-on-black';
-  const palette = useMultiPalette ? buildDualBackingPalette(filament) : null;
-  const totalSteps = getTotalDetailLayers(filament);
-  const ditherStrength = filament.dithering === 'bayer' ? 1 / Math.max(4, totalSteps * 1.1) : 0;
-
-  const {
-    layerGrid,
-    floatLayerGrid,
-    backingGrid,
-    fgGrid,
-    bgGrid,
-    simBytes,
-    mapBytes,
-  } = processPanelPixels(srcBytes, cols, rows, tone, ditherStrength, totalSteps, curve, palette);
-
-  const simulatedData = new ImageData(simBytes, cols, rows);
-  const layerMapData = new ImageData(mapBytes, cols, rows);
-
-  const schedule = getLayerHeightSchedule(filament);
-  const baseZMm = schedule.backingZMm;
-  const maxZMm = schedule.totalZMm;
-
-  // Estimate final export triangle count (top grid + sides + bottom fan)
-  const perimeter = 2 * (exactCols - 1) + 2 * (exactRows - 1);
-  const triangleCount = 2 * (exactCols - 1) * (exactRows - 1) + 2 * perimeter + perimeter;
-
-  return {
-    id: panel.id,
-    widthMm,
-    heightMm,
-    yOffsetMm: panel.yOffsetMm,
-    cols,
-    rows,
-    layerGrid,
-    floatLayerGrid,
-    ...(backingGrid ? { backingGrid } : {}),
-    ...(fgGrid ? { fgGrid } : {}),
-    ...(bgGrid ? { bgGrid } : {}),
-    simulatedData,
-    sourceData,
-    layerMapData,
-    maxZMm,
-    baseZMm,
-    triangleCount,
-  };
+  return { sourceData, cols, rows, exactCols, exactRows, widthMm, heightMm };
 }
+
+/**
+ * Process a single panel into a discrete layer grid and 3 preview ImageDatas.
+ * When `forExport` is true, uses exact mesh resolution (`panelWidth / resolutionMm`)
+ * and skips generating preview ImageDatas.
+ */
+export function processPanel(
+  source: HTMLImageElement | HTMLCanvasElement,
+  panel: PanelConfig,
+  allPanels: PanelConfig[],
+  layout: LayoutConfig,
+  filament: FilamentConfig,
+  tone: ToneConfig,
+  options: { forExport?: boolean; maxPreviewDim?: number } = {}
+): ProcessedPanel {
+  const sampled = samplePanelSourceRgba(source, panel, allPanels, layout, filament, tone, options);
+  return processPanelRgba(
+    sampled.sourceData.data,
+    sampled.cols,
+    sampled.rows,
+    sampled.exactCols,
+    sampled.exactRows,
+    panel.id,
+    sampled.widthMm,
+    sampled.heightMm,
+    panel.yOffsetMm,
+    filament,
+    tone,
+    { forExport: options.forExport, sourceData: sampled.sourceData }
+  );
+}
+
+// Keep applyTone referenced for any future callers
+void applyTone;

@@ -7,7 +7,7 @@ import {
   computePanelSections,
   getConnectorPocketDepthLayers,
   isConnectorEnabled,
-} from '../lib/mesh3mf';
+} from '../lib/panelPlanning';
 
 interface Preview3DProps {
   panel: ProcessedPanel;
@@ -15,6 +15,21 @@ interface Preview3DProps {
   layout: LayoutConfig;
   previewQuality: PreviewQuality;
   onPreviewQualityChange: (q: PreviewQuality) => void;
+}
+
+function disposeObject3D(obj: THREE.Object3D): void {
+  obj.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.geometry.dispose();
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const mat of mats) {
+        if ('map' in mat && mat.map instanceof THREE.Texture) {
+          mat.map.dispose();
+        }
+        mat.dispose();
+      }
+    }
+  });
 }
 
 export function Preview3D({
@@ -38,6 +53,18 @@ export function Preview3D({
     lastY: 0,
   });
 
+  const sceneCtxRef = useRef<{
+    renderer: THREE.WebGLRenderer;
+    scene: THREE.Scene;
+    camera: THREE.PerspectiveCamera;
+    grid: THREE.GridHelper;
+    contentGroup: THREE.Group | null;
+    texCanvas: HTMLCanvasElement;
+    scheduleRender: () => void;
+    renderNow: () => void;
+  } | null>(null);
+
+  // Mount-only WebGL context, scene, lights, camera, resize & pointer listeners
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -70,145 +97,8 @@ export function Preview3D({
     rim.position.set(-200, -140, 140);
     scene.add(rim);
 
-    const isFaceDown = filament.orientation === 'face-down';
-    const curve = getActiveCurve(filament);
-    const baseZ = filament.baseLayers * filament.layerHeightMm;
-    const lh = filament.layerHeightMm;
-    const totalZ = panel.maxZMm;
-    const slabThickness = Math.max(0.6, (isFaceDown ? totalZ : baseZ) * exaggeration);
-
-    const plan = computePanelSections(
-      panel.heightMm,
-      layout.plateWidthMm,
-      layout.plateHeightMm,
-      panel.widthMm,
-      layout.sectionsPerPanel
-    );
-
-    const group = new THREE.Group();
-
-    if (showBack && isFaceDown) {
-      // Show back face (+Z in print space) with solid black backing & recessed bowtie pockets
-      const backGeom = new THREE.BoxGeometry(panel.widthMm, slabThickness, panel.heightMm);
-      const backMat = new THREE.MeshStandardMaterial({
-        color: 0x1a1d24,
-        roughness: 0.62,
-        metalness: 0.1,
-      });
-      group.add(new THREE.Mesh(backGeom, backMat));
-
-      if (plan.sectionCount > 1) {
-        const pocketDepth = Math.max(
-          0.5,
-          getConnectorPocketDepthLayers(filament, layout.connectorPocketDepthMm) *
-            (filament.variableLayerHeights ? filament.backingLayerHeightMm : lh) *
-            exaggeration
-        );
-        const seamMat = new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.4 });
-        const pocketMat = new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.9 });
-
-        for (let s = 1; s < plan.sectionCount; s++) {
-          const seamZ = -panel.heightMm / 2 + (s / plan.sectionCount) * panel.heightMm;
-          // Crisp seam indicator line
-          const seamGeom = new THREE.BoxGeometry(panel.widthMm + 0.6, 0.35, 0.6);
-          const seamMesh = new THREE.Mesh(seamGeom, seamMat);
-          seamMesh.position.set(0, slabThickness / 2 + 0.18, seamZ);
-          group.add(seamMesh);
-
-          if (isConnectorEnabled(layout.connectorStyle)) {
-            for (const fx of [0.25, 0.75]) {
-              const px = -panel.widthMm / 2 + panel.widthMm * fx;
-              const pocketGeom = new THREE.BoxGeometry(8.4, pocketDepth, 18);
-              const pocketMesh = new THREE.Mesh(pocketGeom, pocketMat);
-              pocketMesh.position.set(px, slabThickness / 2 - pocketDepth / 2 + 0.12, seamZ);
-              group.add(pocketMesh);
-            }
-          }
-        }
-      }
-    } else if (isFaceDown) {
-      // Smooth flat PEI front face with calibrated grayscale texture
-      const texCanvas = document.createElement('canvas');
-      texCanvas.width = panel.cols;
-      texCanvas.height = panel.rows;
-      const tctx = texCanvas.getContext('2d');
-      if (tctx) {
-        tctx.putImageData(panel.simulatedData, 0, 0);
-      }
-      const tex = new THREE.CanvasTexture(texCanvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.generateMipmaps = true;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-      tex.needsUpdate = true;
-
-      const slabGeom = new THREE.BoxGeometry(panel.widthMm, slabThickness, panel.heightMm);
-      const sideMat = new THREE.MeshStandardMaterial({ color: 0x16191f, roughness: 0.65 });
-      const frontMat = new THREE.MeshStandardMaterial({
-        map: tex,
-        roughness: 0.28, // Smooth PEI finish!
-        metalness: 0.04,
-      });
-      const backMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.7 });
-      group.add(new THREE.Mesh(slabGeom, [sideMat, sideMat, frontMat, backMat, sideMat, sideMat]));
-
-      // Subtle seam indicator on front if sectioned
-      if (plan.sectionCount > 1) {
-        const seamMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.6 });
-        for (let s = 1; s < plan.sectionCount; s++) {
-          const seamZ = -panel.heightMm / 2 + (s / plan.sectionCount) * panel.heightMm;
-          const seamGeom = new THREE.BoxGeometry(panel.widthMm + 0.4, 0.25, 0.5);
-          const seamMesh = new THREE.Mesh(seamGeom, seamMat);
-          seamMesh.position.set(0, slabThickness / 2 + 0.1, seamZ);
-          group.add(seamMesh);
-        }
-      }
-    } else {
-      // Face-up relief mesh
-      const segX = Math.max(1, panel.cols - 1);
-      const segY = Math.max(1, panel.rows - 1);
-      const geom = new THREE.PlaneGeometry(panel.widthMm, panel.heightMm, segX, segY);
-      const pos = geom.attributes.position as THREE.BufferAttribute;
-      const colors = new Float32Array(pos.count * 3);
-
-      for (let r = 0; r < panel.rows; r++) {
-        for (let c = 0; c < panel.cols; c++) {
-          const idx = r * panel.cols + c;
-          const step = panel.layerGrid[idx] ?? 0;
-          pos.setZ(idx, (baseZ + step * lh) * exaggeration);
-          const lum = curve[step] ?? 0;
-          const cOff = idx * 3;
-          colors[cOff] = lum;
-          colors[cOff + 1] = lum;
-          colors[cOff + 2] = Math.min(1, lum * 0.99);
-        }
-      }
-
-      geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      geom.computeVertexNormals();
-      const mesh = new THREE.Mesh(
-        geom,
-        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.05 })
-      );
-      mesh.rotation.x = -Math.PI / 2;
-      group.add(mesh);
-
-      const backMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(panel.widthMm, slabThickness, panel.heightMm),
-        new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.72 })
-      );
-      backMesh.position.y = -slabThickness / 2;
-      group.add(backMesh);
-    }
-
-    scene.add(group);
-
     const grid = new THREE.GridHelper(600, 24, 0x2a2f38, 0x1e222a);
-    grid.position.y = -slabThickness / 2 - 2;
     scene.add(grid);
-
-    orbitRef.current.radius = Math.max(panel.widthMm, panel.heightMm) * 1.48;
 
     const updateCamera = () => {
       const { theta, phi, radius } = orbitRef.current;
@@ -219,16 +109,28 @@ export function Preview3D({
       );
       camera.lookAt(0, 0, 0);
     };
-    updateCamera();
-    renderer.render(scene, camera);
+
+    const renderNow = () => {
+      updateCamera();
+      renderer.render(scene, camera);
+    };
 
     let rafId = 0;
     const scheduleRender = () => {
       cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        updateCamera();
-        renderer.render(scene, camera);
-      });
+      rafId = requestAnimationFrame(renderNow);
+    };
+
+    const texCanvas = document.createElement('canvas');
+    sceneCtxRef.current = {
+      renderer,
+      scene,
+      camera,
+      grid,
+      contentGroup: null,
+      texCanvas,
+      scheduleRender,
+      renderNow,
     };
 
     const dom = renderer.domElement;
@@ -288,8 +190,163 @@ export function Preview3D({
       dom.removeEventListener('pointerup', onPointerUp);
       dom.removeEventListener('pointercancel', onPointerUp);
       dom.removeEventListener('wheel', onWheel);
+      if (sceneCtxRef.current?.contentGroup) {
+        scene.remove(sceneCtxRef.current.contentGroup);
+        disposeObject3D(sceneCtxRef.current.contentGroup);
+      }
+      grid.geometry.dispose();
+      const gridMats = Array.isArray(grid.material) ? grid.material : [grid.material];
+      gridMats.forEach((m) => m.dispose());
+      sceneCtxRef.current = null;
       renderer.dispose();
     };
+  }, []);
+
+  // Update only panel geometry/materials when panel or settings change
+  useEffect(() => {
+    const ctx = sceneCtxRef.current;
+    if (!ctx) return;
+
+    if (ctx.contentGroup) {
+      ctx.scene.remove(ctx.contentGroup);
+      disposeObject3D(ctx.contentGroup);
+      ctx.contentGroup = null;
+    }
+
+    const isFaceDown = filament.orientation === 'face-down';
+    const curve = getActiveCurve(filament);
+    const baseZ = filament.baseLayers * filament.layerHeightMm;
+    const lh = filament.layerHeightMm;
+    const totalZ = panel.maxZMm;
+    const slabThickness = Math.max(0.6, (isFaceDown ? totalZ : baseZ) * exaggeration);
+
+    const plan = computePanelSections(
+      panel.heightMm,
+      layout.plateWidthMm,
+      layout.plateHeightMm,
+      panel.widthMm,
+      layout.sectionsPerPanel
+    );
+
+    const group = new THREE.Group();
+
+    if (showBack && isFaceDown) {
+      const backGeom = new THREE.BoxGeometry(panel.widthMm, slabThickness, panel.heightMm);
+      const backMat = new THREE.MeshStandardMaterial({
+        color: 0x1a1d24,
+        roughness: 0.62,
+        metalness: 0.1,
+      });
+      group.add(new THREE.Mesh(backGeom, backMat));
+
+      if (plan.sectionCount > 1) {
+        const pocketDepth = Math.max(
+          0.5,
+          getConnectorPocketDepthLayers(filament, layout.connectorPocketDepthMm) *
+            (filament.variableLayerHeights ? filament.backingLayerHeightMm : lh) *
+            exaggeration
+        );
+        const seamMat = new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.4 });
+        const pocketMat = new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.9 });
+
+        for (let s = 1; s < plan.sectionCount; s++) {
+          const seamZ = -panel.heightMm / 2 + (s / plan.sectionCount) * panel.heightMm;
+          const seamGeom = new THREE.BoxGeometry(panel.widthMm + 0.6, 0.35, 0.6);
+          const seamMesh = new THREE.Mesh(seamGeom, seamMat);
+          seamMesh.position.set(0, slabThickness / 2 + 0.18, seamZ);
+          group.add(seamMesh);
+
+          if (isConnectorEnabled(layout.connectorStyle)) {
+            for (const fx of [0.25, 0.75]) {
+              const px = -panel.widthMm / 2 + panel.widthMm * fx;
+              const pocketGeom = new THREE.BoxGeometry(8.4, pocketDepth, 18);
+              const pocketMesh = new THREE.Mesh(pocketGeom, pocketMat);
+              pocketMesh.position.set(px, slabThickness / 2 - pocketDepth / 2 + 0.12, seamZ);
+              group.add(pocketMesh);
+            }
+          }
+        }
+      }
+    } else if (isFaceDown) {
+      const texCanvas = ctx.texCanvas;
+      if (texCanvas.width !== panel.cols || texCanvas.height !== panel.rows) {
+        texCanvas.width = panel.cols;
+        texCanvas.height = panel.rows;
+      }
+      const tctx = texCanvas.getContext('2d');
+      if (tctx) {
+        tctx.putImageData(panel.simulatedData, 0, 0);
+      }
+      const tex = new THREE.CanvasTexture(texCanvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = ctx.renderer.capabilities.getMaxAnisotropy();
+      tex.needsUpdate = true;
+
+      const slabGeom = new THREE.BoxGeometry(panel.widthMm, slabThickness, panel.heightMm);
+      const sideMat = new THREE.MeshStandardMaterial({ color: 0x16191f, roughness: 0.65 });
+      const frontMat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.28,
+        metalness: 0.04,
+      });
+      const backMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.7 });
+      group.add(new THREE.Mesh(slabGeom, [sideMat, sideMat, frontMat, backMat, sideMat, sideMat]));
+
+      if (plan.sectionCount > 1) {
+        const seamMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.6 });
+        for (let s = 1; s < plan.sectionCount; s++) {
+          const seamZ = -panel.heightMm / 2 + (s / plan.sectionCount) * panel.heightMm;
+          const seamGeom = new THREE.BoxGeometry(panel.widthMm + 0.4, 0.25, 0.5);
+          const seamMesh = new THREE.Mesh(seamGeom, seamMat);
+          seamMesh.position.set(0, slabThickness / 2 + 0.1, seamZ);
+          group.add(seamMesh);
+        }
+      }
+    } else {
+      const segX = Math.max(1, panel.cols - 1);
+      const segY = Math.max(1, panel.rows - 1);
+      const geom = new THREE.PlaneGeometry(panel.widthMm, panel.heightMm, segX, segY);
+      const pos = geom.attributes.position as THREE.BufferAttribute;
+      const colors = new Float32Array(pos.count * 3);
+
+      for (let r = 0; r < panel.rows; r++) {
+        for (let c = 0; c < panel.cols; c++) {
+          const idx = r * panel.cols + c;
+          const step = panel.layerGrid[idx] ?? 0;
+          pos.setZ(idx, (baseZ + step * lh) * exaggeration);
+          const lum = curve[step] ?? 0;
+          const cOff = idx * 3;
+          colors[cOff] = lum;
+          colors[cOff + 1] = lum;
+          colors[cOff + 2] = Math.min(1, lum * 0.99);
+        }
+      }
+
+      geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geom.computeVertexNormals();
+      const mesh = new THREE.Mesh(
+        geom,
+        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.05 })
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      group.add(mesh);
+
+      const backMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(panel.widthMm, slabThickness, panel.heightMm),
+        new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.72 })
+      );
+      backMesh.position.y = -slabThickness / 2;
+      group.add(backMesh);
+    }
+
+    ctx.scene.add(group);
+    ctx.contentGroup = group;
+    ctx.grid.position.y = -slabThickness / 2 - 2;
+    orbitRef.current.radius = Math.max(panel.widthMm, panel.heightMm) * 1.48;
+    ctx.renderNow();
   }, [panel, filament, layout, showBack, exaggeration]);
 
   return (

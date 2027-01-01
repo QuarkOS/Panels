@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FilamentConfig, LayoutConfig, PanelConfig, ProcessedPanel } from '../types';
 import { getTotalDetailLayers } from '../lib/calibration';
 import {
@@ -8,7 +8,7 @@ import {
   getPocketPositionsAlongSeam,
   isConnectorEnabled,
   isTabConnectorStyle,
-} from '../lib/mesh3mf';
+} from '../lib/panelPlanning';
 
 interface PlatesPreviewProps {
   panels: PanelConfig[];
@@ -20,7 +20,7 @@ interface PlatesPreviewProps {
 }
 
 interface PlateSegmentCanvasProps {
-  sourceData: ImageData;
+  sourceCanvas: HTMLCanvasElement;
   cStart: number;
   cEnd: number;
   rStart: number;
@@ -29,7 +29,7 @@ interface PlateSegmentCanvasProps {
 }
 
 function PlateSegmentCanvas({
-  sourceData,
+  sourceCanvas,
   cStart,
   cEnd,
   rStart,
@@ -43,26 +43,21 @@ function PlateSegmentCanvas({
     if (!canvas) return;
     const sw = Math.max(1, cEnd - cStart);
     const sh = Math.max(1, rEnd - rStart);
-    canvas.width = sw;
-    canvas.height = sh;
+    if (canvas.width !== sw || canvas.height !== sh) {
+      canvas.width = sw;
+      canvas.height = sh;
+    }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-
-    const off = document.createElement('canvas');
-    off.width = sourceData.width;
-    off.height = sourceData.height;
-    const octx = off.getContext('2d');
-    if (!octx) return;
-    octx.putImageData(sourceData, 0, 0);
 
     ctx.save();
     if (mirrorX) {
       ctx.translate(sw, 0);
       ctx.scale(-1, 1);
     }
-    ctx.drawImage(off, cStart, rStart, sw, sh, 0, 0, sw, sh);
+    ctx.drawImage(sourceCanvas, cStart, rStart, sw, sh, 0, 0, sw, sh);
     ctx.restore();
-  }, [sourceData, cStart, cEnd, rStart, rEnd, mirrorX]);
+  }, [sourceCanvas, cStart, cEnd, rStart, rEnd, mirrorX]);
 
   return <canvas ref={ref} className="plate-segment-canvas" />;
 }
@@ -78,6 +73,17 @@ export function PlatesPreview({
   const isFaceDown = filament.orientation === 'face-down';
   const [mirrorView, setMirrorView] = useState(false);
   const showMirrored = isFaceDown && mirrorView;
+
+  const panelSourceCanvas = useMemo(() => {
+    const off = document.createElement('canvas');
+    off.width = panel.simulatedData.width;
+    off.height = panel.simulatedData.height;
+    const octx = off.getContext('2d');
+    if (octx) {
+      octx.putImageData(panel.simulatedData, 0, 0);
+    }
+    return off;
+  }, [panel.simulatedData]);
 
   const panelIdx = Math.max(0, panels.findIndex((p) => p.id === selectedPanelId));
   const plan = computePanelSections(
@@ -105,6 +111,8 @@ export function PlatesPreview({
     cEnd: number;
     rStart: number;
     rEnd: number;
+    segWidthMm: number;
+    segHeightMm: number;
     hasTop: boolean;
     hasBot: boolean;
     hasLeft: boolean;
@@ -120,12 +128,17 @@ export function PlatesPreview({
     plateHeightMm: layout.plateHeightMm,
   });
 
+  const totalCellsX = Math.max(1, panel.cols - 1);
+  const totalCellsY = Math.max(1, panel.rows - 1);
+
   for (let sr = 0; sr < plan.segRows; sr++) {
     for (let sc = 0; sc < plan.segCols; sc++) {
       const cStart = seamCuts.colCuts[sc];
       const cEnd = seamCuts.colCuts[sc + 1] + 1;
       const rStart = seamCuts.rowCuts[sr];
       const rEnd = seamCuts.rowCuts[sr + 1] + 1;
+      const segWidthMm = ((seamCuts.colCuts[sc + 1] - seamCuts.colCuts[sc]) / totalCellsX) * panel.widthMm;
+      const segHeightMm = ((seamCuts.rowCuts[sr + 1] - seamCuts.rowCuts[sr]) / totalCellsY) * panel.heightMm;
       const label =
         plan.segCols > 1
           ? `R${sr + 1}C${sc + 1}`
@@ -142,6 +155,8 @@ export function PlatesPreview({
         cEnd,
         rStart,
         rEnd,
+        segWidthMm,
+        segHeightMm,
         hasTop: plan.segRows > 1 && sr > 0,
         hasBot: plan.segRows > 1 && sr < plan.segRows - 1,
         hasLeft: plan.segCols > 1 && sc > 0,
@@ -210,13 +225,13 @@ export function PlatesPreview({
       <div className="plates-scroll">
         <div className="plates-grid">
           {segments.map((seg) => {
-            const wPct = Math.min(100, (plan.sectionWidthMm / Math.max(1, layout.plateWidthMm)) * 100);
-            const hPct = Math.min(100, (plan.sectionHeightMm / Math.max(1, layout.plateHeightMm)) * 100);
-            const hPositions = getPocketPositionsAlongSeam(plan.sectionWidthMm).map(
-              (pos) => (pos / Math.max(1, plan.sectionWidthMm)) * 100
+            const wPct = Math.min(100, (seg.segWidthMm / Math.max(1, layout.plateWidthMm)) * 100);
+            const hPct = Math.min(100, (seg.segHeightMm / Math.max(1, layout.plateHeightMm)) * 100);
+            const hPositions = getPocketPositionsAlongSeam(seg.segWidthMm).map(
+              (pos) => (pos / Math.max(1, seg.segWidthMm)) * 100
             );
-            const vPositions = getPocketPositionsAlongSeam(plan.sectionHeightMm).map(
-              (pos) => (pos / Math.max(1, plan.sectionHeightMm)) * 100
+            const vPositions = getPocketPositionsAlongSeam(seg.segHeightMm).map(
+              (pos) => (pos / Math.max(1, seg.segHeightMm)) * 100
             );
 
             // Mirror seam side indicators when viewing from the print bed
@@ -235,7 +250,7 @@ export function PlatesPreview({
                     style={{ width: `${wPct}%`, height: `${hPct}%` }}
                   >
                     <PlateSegmentCanvas
-                      sourceData={panel.simulatedData}
+                      sourceCanvas={panelSourceCanvas}
                       cStart={seg.cStart}
                       cEnd={seg.cEnd}
                       rStart={seg.rStart}
@@ -274,8 +289,8 @@ export function PlatesPreview({
                   </div>
                 </div>
                 <div className="plate-caption tabular">
-                  Plate {seg.plateNum} · {seg.label} · {Math.round(plan.sectionWidthMm)}×
-                  {Math.round(plan.sectionHeightMm)} mm
+                  Plate {seg.plateNum} · {seg.label} · {Math.round(seg.segWidthMm)}×
+                  {Math.round(seg.segHeightMm)} mm
                 </div>
               </div>
             );

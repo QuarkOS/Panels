@@ -68,18 +68,18 @@ export function smoothClosedPolygon(
 ): Point2D[] {
   if (iterations <= 0 || pts.length < 3) return pts;
   const eps = 1e-3;
-  const isPinned = (p: Point2D) =>
-    p.x <= eps || p.x >= widthMm - eps || p.y <= eps || p.y >= heightMm - eps;
+  const maxX = widthMm - eps;
+  const maxY = heightMm - eps;
 
   let current = pts;
   for (let it = 0; it < iterations; it++) {
-    const next: Point2D[] = [];
     const n = current.length;
+    const next: Point2D[] = [];
     for (let i = 0; i < n; i++) {
       const a = current[i];
-      const b = current[(i + 1) % n];
-      const aPin = isPinned(a);
-      const bPin = isPinned(b);
+      const b = current[i + 1 < n ? i + 1 : 0];
+      const aPin = a.x <= eps || a.x >= maxX || a.y <= eps || a.y >= maxY;
+      const bPin = b.x <= eps || b.x >= maxX || b.y <= eps || b.y >= maxY;
       if (aPin && bPin) {
         next.push(a);
       } else if (aPin) {
@@ -97,55 +97,116 @@ export function smoothClosedPolygon(
   return current;
 }
 
-function perpDistance(pt: Point2D, a: Point2D, b: Point2D): number {
+function perpDistanceSq(pt: Point2D, a: Point2D, b: Point2D): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const lenSq = dx * dx + dy * dy;
-  if (lenSq < 1e-12) return Math.hypot(pt.x - a.x, pt.y - a.y);
-  const t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / lenSq));
-  return Math.hypot(pt.x - (a.x + t * dx), pt.y - (a.y + t * dy));
+  if (lenSq < 1e-12) {
+    const ex = pt.x - a.x;
+    const ey = pt.y - a.y;
+    return ex * ex + ey * ey;
+  }
+  let t = ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const ex = pt.x - (a.x + t * dx);
+  const ey = pt.y - (a.y + t * dy);
+  return ex * ex + ey * ey;
 }
 
-function rdpOpen(pts: Point2D[], tol: number): Point2D[] {
-  if (pts.length <= 2) return pts;
-  let maxDist = 0;
-  let splitIdx = 0;
-  const a = pts[0];
-  const b = pts[pts.length - 1];
-  for (let i = 1; i < pts.length - 1; i++) {
-    const d = perpDistance(pts[i], a, b);
-    if (d > maxDist) {
-      maxDist = d;
-      splitIdx = i;
+function rdpRange(
+  pts: Point2D[],
+  startIdx: number,
+  endIdx: number,
+  tolSq: number,
+  keep: Uint8Array
+): void {
+  const stack: number[] = [startIdx, endIdx];
+  while (stack.length > 0) {
+    const hi = stack.pop()!;
+    const lo = stack.pop()!;
+    if (hi - lo <= 1) continue;
+    const a = pts[lo];
+    const b = pts[hi];
+    let maxDistSq = 0;
+    let splitIdx = lo;
+    for (let i = lo + 1; i < hi; i++) {
+      const dSq = perpDistanceSq(pts[i], a, b);
+      if (dSq > maxDistSq) {
+        maxDistSq = dSq;
+        splitIdx = i;
+      }
+    }
+    if (maxDistSq > tolSq) {
+      keep[splitIdx] = 1;
+      stack.push(lo, splitIdx, splitIdx, hi);
     }
   }
-  if (maxDist > tol) {
-    const left = rdpOpen(pts.slice(0, splitIdx + 1), tol);
-    const right = rdpOpen(pts.slice(splitIdx), tol);
-    return [...left.slice(0, -1), ...right];
-  }
-  return [a, b];
 }
 
 /** Ramer-Douglas-Peucker simplification for closed polylines. */
 export function simplifyClosedPolygon(pts: Point2D[], tol: number): Point2D[] {
-  if (tol <= 0 || pts.length <= 6) return pts;
+  const n = pts.length;
+  if (tol <= 0 || n <= 6) return pts;
+  const tolSq = tol * tol;
+
   // Split at the two farthest-apart points to avoid seam artifacts
+  const p0 = pts[0];
   let idxB = 1;
-  let maxD = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const d = Math.hypot(pts[i].x - pts[0].x, pts[i].y - pts[0].y);
-    if (d > maxD) {
-      maxD = d;
+  let maxDSq = 0;
+  for (let i = 1; i < n; i++) {
+    const dx = pts[i].x - p0.x;
+    const dy = pts[i].y - p0.y;
+    const dSq = dx * dx + dy * dy;
+    if (dSq > maxDSq) {
+      maxDSq = dSq;
       idxB = i;
     }
   }
-  const chain1 = pts.slice(0, idxB + 1);
-  const chain2 = [...pts.slice(idxB), pts[0]];
-  const s1 = rdpOpen(chain1, tol);
-  const s2 = rdpOpen(chain2, tol);
-  const out = [...s1.slice(0, -1), ...s2.slice(0, -1)];
+
+  const keep = new Uint8Array(n);
+  keep[0] = 1;
+  keep[idxB] = 1;
+
+  rdpRange(pts, 0, idxB, tolSq, keep);
+
+  // Second chain: [idxB .. n-1, 0]
+  const c2Len = n - idxB + 1;
+  const stack: number[] = [0, c2Len - 1];
+  while (stack.length > 0) {
+    const hi = stack.pop()!;
+    const lo = stack.pop()!;
+    if (hi - lo <= 1) continue;
+    const a = lo === c2Len - 1 ? p0 : pts[idxB + lo];
+    const b = hi === c2Len - 1 ? p0 : pts[idxB + hi];
+    let maxDistSq = 0;
+    let split = lo;
+    for (let i = lo + 1; i < hi; i++) {
+      const pt = pts[idxB + i];
+      const dSq = perpDistanceSq(pt, a, b);
+      if (dSq > maxDistSq) {
+        maxDistSq = dSq;
+        split = i;
+      }
+    }
+    if (maxDistSq > tolSq) {
+      keep[idxB + split] = 1;
+      stack.push(lo, split, split, hi);
+    }
+  }
+
+  const out: Point2D[] = [];
+  for (let i = 0; i < n; i++) {
+    if (keep[i]) out.push(pts[i]);
+  }
   return out.length >= 3 ? out : pts;
+}
+
+const KEY_OFFSET = 1_000_000;
+const KEY_MULT = 67_108_864; // 2^26 (safe exact integer keys up to 2^53)
+
+function encodePtKey(x: number, y: number): number {
+  return (Math.round(x * 10000) + KEY_OFFSET) * KEY_MULT + (Math.round(y * 10000) + KEY_OFFSET);
 }
 
 /**
@@ -244,39 +305,71 @@ export function extractContoursAtThreshold(
   const pRows = rows + 2;
   const padded = new Float32Array(pCols * pRows);
   for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      padded[(r + 1) * pCols + (c + 1)] = field[r * cols + c];
+    padded.set(field.subarray(r * cols, (r + 1) * cols), (r + 1) * pCols + 1);
+  }
+
+  const pxTable = new Float64Array(pCols);
+  for (let pc = 0; pc < pCols; pc++) {
+    pxTable[pc] = customX
+      ? customX[Math.max(0, Math.min(cols - 1, pc - 1))]
+      : Math.max(0, Math.min(widthMm, (pc - 1) * cellW));
+  }
+  const pyTable = new Float64Array(pRows);
+  for (let pr = 0; pr < pRows; pr++) {
+    pyTable[pr] = customY
+      ? customY[Math.max(0, Math.min(rows - 1, pr - 1))]
+      : Math.max(0, Math.min(heightMm, (rows - pr) * cellH));
+  }
+
+  // Flat typed-array segment storage (growable)
+  let segCap = 1024;
+  let segCount = 0;
+  let segAx = new Float64Array(segCap);
+  let segAy = new Float64Array(segCap);
+  let segBx = new Float64Array(segCap);
+  let segBy = new Float64Array(segCap);
+
+  const pushSeg = (ax: number, ay: number, bx: number, by: number) => {
+    if (segCount === segCap) {
+      segCap *= 2;
+      const nAx = new Float64Array(segCap);
+      const nAy = new Float64Array(segCap);
+      const nBx = new Float64Array(segCap);
+      const nBy = new Float64Array(segCap);
+      nAx.set(segAx);
+      nAy.set(segAy);
+      nBx.set(segBx);
+      nBy.set(segBy);
+      segAx = nAx;
+      segAy = nAy;
+      segBx = nBx;
+      segBy = nBy;
     }
-  }
-  const clampX = (pc: number) =>
-    customX ? customX[Math.max(0, Math.min(cols - 1, pc - 1))] : Math.max(0, Math.min(widthMm, (pc - 1) * cellW));
-  const clampY = (pr: number) =>
-    customY ? customY[Math.max(0, Math.min(rows - 1, pr - 1))] : Math.max(0, Math.min(heightMm, (rows - pr) * cellH));
+    segAx[segCount] = ax;
+    segAy[segCount] = ay;
+    segBx[segCount] = bx;
+    segBy[segCount] = by;
+    segCount++;
+  };
 
-  // Marching squares directed edge segments (right-hand rule: inside >= threshold is on LEFT)
-  interface Seg {
-    a: Point2D;
-    b: Point2D;
-  }
-  const segs: Seg[] = [];
-
-  const interp = (p1: Point2D, v1: number, p2: Point2D, v2: number): Point2D => {
+  const interpT = (v1: number, v2: number): number => {
     const dv = v2 - v1;
-    const t = Math.abs(dv) < 1e-7 ? 0.5 : Math.max(0, Math.min(1, (threshold - v1) / dv));
-    return { x: p1.x + (p2.x - p1.x) * t, y: p1.y + (p2.y - p1.y) * t };
+    if (dv > -1e-7 && dv < 1e-7) return 0.5;
+    const t = (threshold - v1) / dv;
+    return t < 0 ? 0 : t > 1 ? 1 : t;
   };
 
   for (let pr = 0; pr < pRows - 1; pr++) {
-    const yTop = clampY(pr);
-    const yBot = clampY(pr + 1);
+    const yTop = pyTable[pr];
+    const yBot = pyTable[pr + 1];
+    const dy = yTop - yBot;
+    const row0 = pr * pCols;
+    const row1 = row0 + pCols;
     for (let pc = 0; pc < pCols - 1; pc++) {
-      const xL = clampX(pc);
-      const xR = clampX(pc + 1);
-
-      const vTL = padded[pr * pCols + pc];
-      const vTR = padded[pr * pCols + pc + 1];
-      const vBR = padded[(pr + 1) * pCols + pc + 1];
-      const vBL = padded[(pr + 1) * pCols + pc];
+      const vTL = padded[row0 + pc];
+      const vTR = padded[row0 + pc + 1];
+      const vBR = padded[row1 + pc + 1];
+      const vBL = padded[row1 + pc];
 
       const mask =
         (vBL >= threshold ? 1 : 0) |
@@ -286,146 +379,405 @@ export function extractContoursAtThreshold(
 
       if (mask === 0 || mask === 15) continue;
 
-      const pBL = { x: xL, y: yBot };
-      const pBR = { x: xR, y: yBot };
-      const pTR = { x: xR, y: yTop };
-      const pTL = { x: xL, y: yTop };
+      const xL = pxTable[pc];
+      const xR = pxTable[pc + 1];
+      const dx = xR - xL;
 
-      // Edge midpoints interpolated at threshold
-      const eB = interp(pBL, vBL, pBR, vBR); // bottom edge
-      const eR = interp(pBR, vBR, pTR, vTR); // right edge
-      const eT = interp(pTL, vTL, pTR, vTR); // top edge
-      const eL = interp(pBL, vBL, pTL, vTL); // left edge
-
-      // Emit directed segments with >= threshold on the LEFT (CCW around white regions)
       switch (mask) {
-        case 1:  segs.push({ a: eL, b: eB }); break;
-        case 2:  segs.push({ a: eB, b: eR }); break;
-        case 3:  segs.push({ a: eL, b: eR }); break;
-        case 4:  segs.push({ a: eR, b: eT }); break;
+        case 1:
+          pushSeg(xL, yBot + dy * interpT(vBL, vTL), xL + dx * interpT(vBL, vBR), yBot);
+          break;
+        case 2:
+          pushSeg(xL + dx * interpT(vBL, vBR), yBot, xR, yBot + dy * interpT(vBR, vTR));
+          break;
+        case 3:
+          pushSeg(xL, yBot + dy * interpT(vBL, vTL), xR, yBot + dy * interpT(vBR, vTR));
+          break;
+        case 4:
+          pushSeg(xR, yBot + dy * interpT(vBR, vTR), xL + dx * interpT(vTL, vTR), yTop);
+          break;
         case 5: {
-          const avg = 0.25 * (vTL + vTR + vBR + vBL);
-          if (avg >= threshold) {
-            segs.push({ a: eL, b: eT }, { a: eR, b: eB });
+          const eLy = yBot + dy * interpT(vBL, vTL);
+          const eBx = xL + dx * interpT(vBL, vBR);
+          const eRy = yBot + dy * interpT(vBR, vTR);
+          const eTx = xL + dx * interpT(vTL, vTR);
+          if (0.25 * (vTL + vTR + vBR + vBL) >= threshold) {
+            pushSeg(xL, eLy, eTx, yTop);
+            pushSeg(xR, eRy, eBx, yBot);
           } else {
-            segs.push({ a: eL, b: eB }, { a: eR, b: eT });
+            pushSeg(xL, eLy, eBx, yBot);
+            pushSeg(xR, eRy, eTx, yTop);
           }
           break;
         }
-        case 6:  segs.push({ a: eB, b: eT }); break;
-        case 7:  segs.push({ a: eL, b: eT }); break;
-        case 8:  segs.push({ a: eT, b: eL }); break;
-        case 9:  segs.push({ a: eT, b: eB }); break;
+        case 6:
+          pushSeg(xL + dx * interpT(vBL, vBR), yBot, xL + dx * interpT(vTL, vTR), yTop);
+          break;
+        case 7:
+          pushSeg(xL, yBot + dy * interpT(vBL, vTL), xL + dx * interpT(vTL, vTR), yTop);
+          break;
+        case 8:
+          pushSeg(xL + dx * interpT(vTL, vTR), yTop, xL, yBot + dy * interpT(vBL, vTL));
+          break;
+        case 9:
+          pushSeg(xL + dx * interpT(vTL, vTR), yTop, xL + dx * interpT(vBL, vBR), yBot);
+          break;
         case 10: {
-          const avg = 0.25 * (vTL + vTR + vBR + vBL);
-          if (avg >= threshold) {
-            segs.push({ a: eB, b: eL }, { a: eT, b: eR });
+          const eLy = yBot + dy * interpT(vBL, vTL);
+          const eBx = xL + dx * interpT(vBL, vBR);
+          const eRy = yBot + dy * interpT(vBR, vTR);
+          const eTx = xL + dx * interpT(vTL, vTR);
+          if (0.25 * (vTL + vTR + vBR + vBL) >= threshold) {
+            pushSeg(eBx, yBot, xL, eLy);
+            pushSeg(eTx, yTop, xR, eRy);
           } else {
-            segs.push({ a: eB, b: eR }, { a: eT, b: eL });
+            pushSeg(eBx, yBot, xR, eRy);
+            pushSeg(eTx, yTop, xL, eLy);
           }
           break;
         }
-        case 11: segs.push({ a: eT, b: eR }); break;
-        case 12: segs.push({ a: eR, b: eL }); break;
-        case 13: segs.push({ a: eR, b: eB }); break;
-        case 14: segs.push({ a: eB, b: eL }); break;
+        case 11:
+          pushSeg(xL + dx * interpT(vTL, vTR), yTop, xR, yBot + dy * interpT(vBR, vTR));
+          break;
+        case 12:
+          pushSeg(xR, yBot + dy * interpT(vBR, vTR), xL, yBot + dy * interpT(vBL, vTL));
+          break;
+        case 13:
+          pushSeg(xR, yBot + dy * interpT(vBR, vTR), xL + dx * interpT(vBL, vBR), yBot);
+          break;
+        case 14:
+          pushSeg(xL + dx * interpT(vBL, vBR), yBot, xL, yBot + dy * interpT(vBL, vTL));
+          break;
       }
     }
   }
 
-  // Chain segments into closed loops by snapped endpoint key (1e-4 mm = 0.1 micron)
-  const ptKey = (p: Point2D) => `${Math.round(p.x * 10000)},${Math.round(p.y * 10000)}`;
-  const adj = new Map<string, number[]>();
-  for (let i = 0; i < segs.length; i++) {
-    const k = ptKey(segs[i].a);
-    const list = adj.get(k);
-    if (list) list.push(i);
-    else adj.set(k, [i]);
+  // Chain segments into closed loops using numeric keys + Int32Array linked-list adjacency
+  const adjHead = new Map<number, number>();
+  const adjNext = new Int32Array(segCount).fill(-1);
+  for (let i = 0; i < segCount; i++) {
+    const k = encodePtKey(segAx[i], segAy[i]);
+    const prev = adjHead.get(k);
+    if (prev !== undefined) adjNext[i] = prev;
+    adjHead.set(k, i);
   }
 
-  const used = new Uint8Array(segs.length);
-  const rawLoops: Point2D[][] = [];
+  const used = new Uint8Array(segCount);
 
-  for (let i = 0; i < segs.length; i++) {
+  // Reusable flat-array Chaikin + RDP pipeline: zero intermediate Point2D allocations!
+  const minArea = Math.max(0.02, 0.25 * cellW * cellH);
+  const eps = 1e-3;
+  const pinMaxX = widthMm - eps;
+  const pinMaxY = heightMm - eps;
+  const tolSq = simplifyTol * simplifyTol;
+
+  interface LoopInfo {
+    pts: Point2D[];
+    absArea: number;
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+  }
+  const loopInfos: LoopInfo[] = [];
+
+  let scratchCap = 256;
+  let curX = new Float64Array(scratchCap);
+  let curY = new Float64Array(scratchCap);
+  let nxtX = new Float64Array(scratchCap * 2);
+  let nxtY = new Float64Array(scratchCap * 2);
+  let keepMask = new Uint8Array(scratchCap * 4);
+  const rdpStack: number[] = [];
+
+  const ensureCur = (n: number) => {
+    if (n <= curX.length) return;
+    let c = curX.length;
+    while (c < n) c *= 2;
+    const tx = new Float64Array(c);
+    const ty = new Float64Array(c);
+    tx.set(curX);
+    ty.set(curY);
+    curX = tx;
+    curY = ty;
+  };
+  const ensureNxt = (n: number) => {
+    if (n <= nxtX.length) return;
+    let c = nxtX.length;
+    while (c < n) c *= 2;
+    nxtX = new Float64Array(c);
+    nxtY = new Float64Array(c);
+  };
+
+  for (let i = 0; i < segCount; i++) {
     if (used[i]) continue;
-    const loop: Point2D[] = [];
-    let curIdx: number | undefined = i;
+    let n = 0;
+    let curIdx = i;
     let safety = 0;
-    while (curIdx !== undefined && !used[curIdx] && safety++ < segs.length + 2) {
+    while (curIdx !== -1 && !used[curIdx] && safety++ < segCount + 2) {
       used[curIdx] = 1;
-      const seg = segs[curIdx];
-      loop.push(seg.a);
-      const nextList = adj.get(ptKey(seg.b));
-      curIdx = undefined;
-      if (nextList) {
-        for (const ni of nextList) {
-          if (!used[ni]) {
-            curIdx = ni;
-            break;
-          }
+      ensureCur(n + 1);
+      curX[n] = segAx[curIdx];
+      curY[n] = segAy[curIdx];
+      n++;
+      let cand = adjHead.get(encodePtKey(segBx[curIdx], segBy[curIdx]));
+      curIdx = -1;
+      while (cand !== undefined && cand !== -1) {
+        if (!used[cand]) {
+          curIdx = cand;
+          break;
+        }
+        cand = adjNext[cand];
+      }
+    }
+    if (n < 3) continue;
+
+    // Flat-array Chaikin smoothing
+    for (let it = 0; it < smoothIterations; it++) {
+      ensureNxt(n * 2);
+      let outLen = 0;
+      for (let k = 0; k < n; k++) {
+        const ax = curX[k];
+        const ay = curY[k];
+        const nk = k + 1 < n ? k + 1 : 0;
+        const bx = curX[nk];
+        const by = curY[nk];
+        const aPin = ax <= eps || ax >= pinMaxX || ay <= eps || ay >= pinMaxY;
+        const bPin = bx <= eps || bx >= pinMaxX || by <= eps || by >= pinMaxY;
+        if (aPin && bPin) {
+          nxtX[outLen] = ax;
+          nxtY[outLen++] = ay;
+        } else if (aPin) {
+          nxtX[outLen] = ax;
+          nxtY[outLen++] = ay;
+          nxtX[outLen] = 0.25 * ax + 0.75 * bx;
+          nxtY[outLen++] = 0.25 * ay + 0.75 * by;
+        } else if (bPin) {
+          nxtX[outLen] = 0.75 * ax + 0.25 * bx;
+          nxtY[outLen++] = 0.75 * ay + 0.25 * by;
+        } else {
+          nxtX[outLen] = 0.75 * ax + 0.25 * bx;
+          nxtY[outLen++] = 0.75 * ay + 0.25 * by;
+          nxtX[outLen] = 0.25 * ax + 0.75 * bx;
+          nxtY[outLen++] = 0.25 * ay + 0.75 * by;
         }
       }
+      const swapX = curX; curX = nxtX; nxtX = swapX;
+      const swapY = curY; curY = nxtY; nxtY = swapY;
+      n = outLen;
     }
-    if (loop.length >= 3) {
-      rawLoops.push(loop);
-    }
-  }
 
-  // Smooth (Chaikin), simplify (RDP), and discard tiny sub-pixel specks
-  const minArea = Math.max(0.02, 0.25 * cellW * cellH);
-  const loops: Point2D[][] = [];
-  for (const raw of rawLoops) {
-    const smoothed = smoothClosedPolygon(raw, smoothIterations, widthMm, heightMm);
-    const simplified = simplifyClosedPolygon(smoothed, simplifyTol);
-    const area = Math.abs(signedPolygonArea(simplified));
-    if (simplified.length >= 3 && area >= minArea) {
-      loops.push(ensureWinding(simplified, true));
+    // Flat-array RDP simplification
+    if (simplifyTol > 0 && n > 6) {
+      if (keepMask.length < n) keepMask = new Uint8Array(n * 2);
+      keepMask.fill(0, 0, n);
+      const x0 = curX[0];
+      const y0 = curY[0];
+      let idxB = 1;
+      let maxDSq = 0;
+      for (let k = 1; k < n; k++) {
+        const dx = curX[k] - x0;
+        const dy = curY[k] - y0;
+        const dSq = dx * dx + dy * dy;
+        if (dSq > maxDSq) {
+          maxDSq = dSq;
+          idxB = k;
+        }
+      }
+      keepMask[0] = 1;
+      keepMask[idxB] = 1;
+
+      // Chain 1: [0..idxB]
+      rdpStack.length = 0;
+      rdpStack.push(0, idxB);
+      while (rdpStack.length > 0) {
+        const hi = rdpStack.pop()!;
+        const lo = rdpStack.pop()!;
+        if (hi - lo <= 1) continue;
+        const ax = curX[lo], ay = curY[lo];
+        const dx = curX[hi] - ax, dy = curY[hi] - ay;
+        const lenSq = dx * dx + dy * dy;
+        let maxDistSq = 0;
+        let splitIdx = lo;
+        for (let k = lo + 1; k < hi; k++) {
+          const px = curX[k], py = curY[k];
+          let dSq: number;
+          if (lenSq < 1e-12) {
+            const ex = px - ax, ey = py - ay;
+            dSq = ex * ex + ey * ey;
+          } else {
+            let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+            if (t < 0) t = 0; else if (t > 1) t = 1;
+            const ex = px - (ax + t * dx), ey = py - (ay + t * dy);
+            dSq = ex * ex + ey * ey;
+          }
+          if (dSq > maxDistSq) { maxDistSq = dSq; splitIdx = k; }
+        }
+        if (maxDistSq > tolSq) {
+          keepMask[splitIdx] = 1;
+          rdpStack.push(lo, splitIdx, splitIdx, hi);
+        }
+      }
+
+      // Chain 2: [idxB..n-1, 0]
+      const c2Len = n - idxB + 1;
+      rdpStack.push(0, c2Len - 1);
+      while (rdpStack.length > 0) {
+        const hi = rdpStack.pop()!;
+        const lo = rdpStack.pop()!;
+        if (hi - lo <= 1) continue;
+        const ax = lo === c2Len - 1 ? x0 : curX[idxB + lo];
+        const ay = lo === c2Len - 1 ? y0 : curY[idxB + lo];
+        const bx = hi === c2Len - 1 ? x0 : curX[idxB + hi];
+        const by = hi === c2Len - 1 ? y0 : curY[idxB + hi];
+        const dx = bx - ax, dy = by - ay;
+        const lenSq = dx * dx + dy * dy;
+        let maxDistSq = 0;
+        let split = lo;
+        for (let k = lo + 1; k < hi; k++) {
+          const px = curX[idxB + k], py = curY[idxB + k];
+          let dSq: number;
+          if (lenSq < 1e-12) {
+            const ex = px - ax, ey = py - ay;
+            dSq = ex * ex + ey * ey;
+          } else {
+            let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+            if (t < 0) t = 0; else if (t > 1) t = 1;
+            const ex = px - (ax + t * dx), ey = py - (ay + t * dy);
+            dSq = ex * ex + ey * ey;
+          }
+          if (dSq > maxDistSq) { maxDistSq = dSq; split = k; }
+        }
+        if (maxDistSq > tolSq) {
+          keepMask[idxB + split] = 1;
+          rdpStack.push(lo, split, split, hi);
+        }
+      }
+
+      let kept = 0;
+      for (let k = 0; k < n; k++) {
+        if (keepMask[k]) {
+          curX[kept] = curX[k];
+          curY[kept] = curY[k];
+          kept++;
+        }
+      }
+      if (kept >= 3) n = kept;
     }
+
+    if (n < 3) continue;
+
+    // Compute signed area and bbox directly from flat arrays
+    let areaSum = 0;
+    let minX = curX[0], maxX = curX[0], minY = curY[0], maxY = curY[0];
+    for (let k = 0; k < n; k++) {
+      const ax = curX[k], ay = curY[k];
+      const nk = k + 1 < n ? k + 1 : 0;
+      areaSum += ax * curY[nk] - curX[nk] * ay;
+      if (ax < minX) minX = ax; else if (ax > maxX) maxX = ax;
+      if (ay < minY) minY = ay; else if (ay > maxY) maxY = ay;
+    }
+    const signedArea = areaSum * 0.5;
+    const absArea = signedArea < 0 ? -signedArea : signedArea;
+    if (absArea < minArea) continue;
+
+    // Materialize Point2D[] ONCE in CCW order for the simplified loop
+    const pts = new Array<Point2D>(n);
+    if (signedArea >= 0) {
+      for (let k = 0; k < n; k++) pts[k] = { x: curX[k], y: curY[k] };
+    } else {
+      for (let k = 0; k < n; k++) pts[k] = { x: curX[n - 1 - k], y: curY[n - 1 - k] };
+    }
+    loopInfos.push({ pts, absArea, minX, minY, maxX, maxY });
   }
 
   // Sort loops by descending area so parents always precede children
-  loops.sort((a, b) => Math.abs(signedPolygonArea(b)) - Math.abs(signedPolygonArea(a)));
+  loopInfos.sort((a, b) => b.absArea - a.absArea);
 
-  const parentIdx = new Int32Array(loops.length).fill(-1);
-  const depth = new Int32Array(loops.length).fill(0);
+  const nLoops = loopInfos.length;
+  const loops: Point2D[][] = new Array(nLoops);
+  for (let i = 0; i < nLoops; i++) loops[i] = loopInfos[i].pts;
 
-  for (let i = 0; i < loops.length; i++) {
-    const samplePt = loops[i][0];
-    let bestParent = -1;
-    let bestArea = Infinity;
-    for (let j = 0; j < i; j++) {
-      const aJ = Math.abs(signedPolygonArea(loops[j]));
-      if (aJ < bestArea && pointInPolygon(samplePt, loops[j])) {
-        bestArea = aJ;
-        bestParent = j;
+  const parentIdx = new Int32Array(nLoops).fill(-1);
+  const depth = new Int32Array(nLoops).fill(0);
+
+  if (nLoops <= 48) {
+    // Small-N fast path: reverse scan j = i-1..0 with bbox pre-filter and immediate break
+    for (let i = 0; i < nLoops; i++) {
+      const samplePt = loopInfos[i].pts[0];
+      const sx = samplePt.x;
+      const sy = samplePt.y;
+      for (let j = i - 1; j >= 0; j--) {
+        const cand = loopInfos[j];
+        if (sx < cand.minX || sx > cand.maxX || sy < cand.minY || sy > cand.maxY) continue;
+        if (pointInPolygon(samplePt, cand.pts)) {
+          parentIdx[i] = j;
+          depth[i] = depth[j] + 1;
+          break;
+        }
       }
     }
-    if (bestParent !== -1) {
-      parentIdx[i] = bestParent;
-      depth[i] = depth[bestParent] + 1;
+  } else {
+    // Spatial grid acceleration for high-loop-count layers:
+    // Loops are inserted in descending area order, so scanning a grid cell's list
+    // in reverse guarantees the first containing loop is the smallest enclosing parent.
+    const gridDim = Math.max(8, Math.min(64, Math.ceil(Math.sqrt(nLoops))));
+    const invCellW = widthMm > 1e-6 ? gridDim / widthMm : 1;
+    const invCellH = heightMm > 1e-6 ? gridDim / heightMm : 1;
+    const gridCells: number[][] = Array.from({ length: gridDim * gridDim }, () => []);
+
+    for (let i = 0; i < nLoops; i++) {
+      const info = loopInfos[i];
+      const samplePt = info.pts[0];
+      const sx = samplePt.x;
+      const sy = samplePt.y;
+      const gx = Math.max(0, Math.min(gridDim - 1, Math.floor(sx * invCellW)));
+      const gy = Math.max(0, Math.min(gridDim - 1, Math.floor(sy * invCellH)));
+      const bucket = gridCells[gy * gridDim + gx];
+
+      for (let b = bucket.length - 1; b >= 0; b--) {
+        const j = bucket[b];
+        const cand = loopInfos[j];
+        if (sx < cand.minX || sx > cand.maxX || sy < cand.minY || sy > cand.maxY) continue;
+        if (pointInPolygon(samplePt, cand.pts)) {
+          parentIdx[i] = j;
+          depth[i] = depth[j] + 1;
+          break;
+        }
+      }
+
+      // Insert loop i into all grid cells overlapped by its bbox
+      const gx0 = Math.max(0, Math.min(gridDim - 1, Math.floor(info.minX * invCellW)));
+      const gx1 = Math.max(0, Math.min(gridDim - 1, Math.floor(info.maxX * invCellW)));
+      const gy0 = Math.max(0, Math.min(gridDim - 1, Math.floor(info.minY * invCellH)));
+      const gy1 = Math.max(0, Math.min(gridDim - 1, Math.floor(info.maxY * invCellH)));
+      for (let cy = gy0; cy <= gy1; cy++) {
+        const rowOff = cy * gridDim;
+        for (let cx = gx0; cx <= gx1; cx++) {
+          gridCells[rowOff + cx].push(i);
+        }
+      }
     }
   }
 
-  const children: number[][] = Array.from({ length: loops.length }, () => []);
-  for (let i = 0; i < loops.length; i++) {
+  const children: number[][] = Array.from({ length: nLoops }, () => []);
+  for (let i = 0; i < nLoops; i++) {
     if (parentIdx[i] !== -1) children[parentIdx[i]].push(i);
   }
 
   const whitePolys: PolyWithHoles[] = [];
   const blackPolys: PolyWithHoles[] = [];
 
-  // Depth 0, 2, 4... are White outer loops with immediate odd-depth children as holes
-  for (let i = 0; i < loops.length; i++) {
+  // Depth 0, 2, 4... are White outer loops (already CCW) with immediate odd-depth children as CW holes
+  for (let i = 0; i < nLoops; i++) {
     if (depth[i] % 2 === 0) {
       whitePolys.push({
-        outer: ensureWinding(loops[i], true),
-        holes: children[i].map((ci) => ensureWinding(loops[ci], false)),
+        outer: loops[i],
+        holes: children[i].map((ci) => [...loops[ci]].reverse()),
       });
     } else {
-      // Odd-depth loops are Black islands inside White holes
       blackPolys.push({
-        outer: ensureWinding(loops[i], true),
-        holes: children[i].map((ci) => ensureWinding(loops[ci], false)),
+        outer: loops[i],
+        holes: children[i].map((ci) => [...loops[ci]].reverse()),
       });
     }
   }
@@ -438,9 +790,9 @@ export function extractContoursAtThreshold(
     { x: 0, y: heightMm },
   ];
   const topLevelHoles: Point2D[][] = [];
-  for (let i = 0; i < loops.length; i++) {
+  for (let i = 0; i < nLoops; i++) {
     if (depth[i] === 0) {
-      topLevelHoles.push(ensureWinding(loops[i], false));
+      topLevelHoles.push([...loops[i]].reverse());
     }
   }
   blackPolys.unshift({ outer: panelRect, holes: topLevelHoles });
