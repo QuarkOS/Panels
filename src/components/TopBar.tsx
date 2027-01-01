@@ -40,7 +40,7 @@ export function TopBar({
           type="button"
           className="btn"
           onClick={onSaveConfig}
-          title="Save image, custom character boxes, and all settings as a .json config"
+          title="Save image, custom panel boxes, and all settings as a .json config"
         >
           <Save size={14} />
           <span>Save config</span>

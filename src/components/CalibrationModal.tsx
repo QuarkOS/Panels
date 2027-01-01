@@ -26,6 +26,7 @@ import {
   downloadBlob,
   generateMultiMaterial3mfBlob,
 } from '../lib/mesh3mf';
+import { HelpTip } from './HelpTip';
 
 interface CalibrationModalProps {
   filament: FilamentConfig;
@@ -543,7 +544,7 @@ export function CalibrationModal({
       useGrayFilament: false,
       profileName: `TD ${filament.whiteTDMm.toFixed(1)} mm`,
     });
-    setStatusMsg('Reset all ramps to default Beer-Lambert curves.');
+    setStatusMsg('Reset all ramps to default brightness curves.');
   };
 
   const fgMeta = COLOR_META[foreground];
@@ -791,7 +792,13 @@ export function CalibrationModal({
             {photoImg && useA4Ref && (
               <div className="field" style={{ marginBottom: 10 }}>
                 <div className="field-row">
-                  <span className="field-label">A4 reference distance</span>
+                  <span className="field-label label-with-help">
+                    <span>White paper sample offset</span>
+                    <HelpTip
+                      label="White paper sample offset"
+                      text="Controls how far outside the printed swatch the sampler reads the white paper background to balance photo brightness."
+                    />
+                  </span>
                   <span className="field-value tabular">{Math.round(a4OffsetFrac * 100)}%</span>
                 </div>
                 <input
@@ -802,6 +809,9 @@ export function CalibrationModal({
                   value={a4OffsetFrac}
                   onChange={(e) => setA4OffsetFrac(Number(e.target.value))}
                 />
+                <div style={{ marginTop: 3, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  Distance outside the swatch where white background paper is sampled for lighting balance.
+                </div>
               </div>
             )}
 

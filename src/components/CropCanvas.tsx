@@ -186,7 +186,7 @@ export function CropCanvas({
                 onPointerMove={onPointerMove}
                 onPointerUp={endDrag}
                 onPointerCancel={endDrag}
-                title={`Panel ${i + 1}: drag to reposition over character`}
+                title={`Panel ${i + 1}: drag to reposition over subject`}
               >
                 {plan.segRows > 1 &&
                   Array.from({ length: plan.segRows - 1 }, (_, s) => (
@@ -257,7 +257,7 @@ export function CropCanvas({
 
       <div className="crop-action-bar">
         <span className="crop-hint">
-          Drag each box over a character. Drag corners to resize (aspect ratio locked).
+          Drag each box to frame a subject. Drag corners to resize (aspect ratio locked).
         </span>
         <div className="crop-actions">
           <button type="button" className="btn" onClick={onMatchAllSizes}>

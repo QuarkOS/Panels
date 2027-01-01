@@ -17,6 +17,7 @@ import {
   parseProjectConfig,
 } from './lib/projectConfig';
 import { getTotalDetailLayers, loadCalibrationProfile } from './lib/calibration';
+import { formatConnectorCount } from './lib/connectorCopy';
 import {
   adjustCropBoxAspect,
   computeDefaultCropBoxes,
@@ -545,7 +546,7 @@ export function App() {
     setExportMessage(
       panels.length === 1
         ? 'Building multi-plate .3MF...'
-        : `Building ${panels.length} character .3MF files...`
+        : `Building ${panels.length} panel .3MF files...`
     );
     try {
       await new Promise((r) => setTimeout(r, 20));
@@ -562,7 +563,7 @@ export function App() {
       } else {
         const panelProjects = panels.map((_, i) => buildPanelProject(i));
         const zipBlob = await exportPerPanelMultiPlateZip(panelProjects, panels, layout, filament);
-        downloadBlob(zipBlob, `panelforge_${panels.length}_characters.zip`);
+        downloadBlob(zipBlob, `panelforge_${panels.length}_panels_plates.zip`);
         setExportMessage(`Exported ${panels.length}× multi-plate .3MF files (.zip)`);
       }
     } catch (err) {
@@ -581,7 +582,7 @@ export function App() {
       const blob = await generateAllPanelsZip(fileGroups, panels, layout, filament, totalKeys);
       downloadBlob(blob, `panelforge_${panels.length}_panels_${filament.orientation}.zip`);
       setExportMessage(
-        `Exported ${fileGroups.length} file${fileGroups.length === 1 ? '' : 's'}${totalKeys > 0 ? ` + ${totalKeys} keys` : ''}`
+        `Exported ${fileGroups.length} file${fileGroups.length === 1 ? '' : 's'}${totalKeys > 0 ? ` + ${formatConnectorCount(layout.connectorStyle, totalKeys)}` : ''}`
       );
     } catch (err) {
       setExportMessage(`Export failed: ${(err as Error).message}`);
@@ -728,7 +729,7 @@ export function App() {
           onToneChange={(patch) => setTone((prev) => ({ ...prev, ...patch }))}
           onResetTone={() => setTone(DEFAULT_TONE)}
           onOpenCalibration={() => setCalibrationOpen(true)}
-          onOpenBoxCharacters={() => handleViewModeChange('crop')}
+          onOpenCropPanels={() => handleViewModeChange('crop')}
           onExportMultiPlate3mf={exportMultiPlate3mf}
           onExportSelectedPanel={exportSelectedPanel}
           onExportSelectedSvg={exportSelectedSvg}
