@@ -181,3 +181,13 @@ export interface CalibrationProfile {
   calibrationMode: CalibrationMode;
   updatedAt: number;
 }
+
+export interface ExportProgress {
+  panelIndex: number;
+  totalPanels: number;
+  sectionIndex: number;
+  totalSections: number;
+  stage: string;
+  percent: number;
+}
+

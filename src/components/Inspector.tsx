@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, Download, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, RotateCcw, X } from 'lucide-react';
 import type {
   ConnectorStyle,
+  ExportProgress,
   FilamentConfig,
   InspectorTab,
   LayoutConfig,
@@ -47,6 +48,7 @@ interface InspectorProps {
   filament: FilamentConfig;
   tone: ToneConfig;
   isExporting: boolean;
+  exportProgress: ExportProgress | null;
   exportMessage: string | null;
   onLayoutChange: (patch: Partial<LayoutConfig>) => void;
   onPanelCountChange: (count: number) => void;
@@ -62,6 +64,7 @@ interface InspectorProps {
   onExportSelectedSvg: () => void;
   onExportAllZip: () => void;
   onExportConnectorCoupon: () => void;
+  onCancelExport: () => void;
 }
 
 const PLATE_PRESETS = [
@@ -79,6 +82,7 @@ export function Inspector({
   filament,
   tone,
   isExporting,
+  exportProgress,
   exportMessage,
   onLayoutChange,
   onPanelCountChange,
@@ -94,6 +98,7 @@ export function Inspector({
   onExportSelectedSvg,
   onExportAllZip,
   onExportConnectorCoupon,
+  onCancelExport,
 }: InspectorProps) {
   const [toneOpen, setToneOpen] = useState(false);
 
@@ -1304,21 +1309,65 @@ export function Inspector({
 
       {/* Always-visible pinned export footer */}
       <div className="inspector-export-footer">
-        <button
-          type="button"
-          className="btn btn-primary btn-full"
-          onClick={onExportMultiPlate3mf}
-          disabled={isExporting}
-        >
-          <Download size={14} />
-          <span>
-            {isExporting
-              ? 'Generating .3MF...'
-              : panels.length === 1
+        {isExporting ? (
+          <div className="export-progress-card" role="status" aria-live="polite">
+            <div className="export-progress-card-head">
+              <span className="export-progress-stage" title={exportProgress?.stage ?? 'Starting export...'}>
+                {exportProgress?.stage ?? 'Starting export...'}
+              </span>
+              <span className="export-progress-pct tabular">
+                {Math.max(0, Math.min(100, Math.round(exportProgress?.percent ?? 0)))}%
+              </span>
+            </div>
+            <div
+              className="export-progress-track"
+              role="progressbar"
+              aria-valuenow={Math.max(0, Math.min(100, Math.round(exportProgress?.percent ?? 0)))}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label={exportProgress?.stage ?? 'Export progress'}
+            >
+              <div
+                className="export-progress-fill"
+                style={{
+                  width: `${Math.max(0, Math.min(100, Math.round(exportProgress?.percent ?? 0)))}%`,
+                }}
+              />
+            </div>
+            <div className="export-progress-card-foot">
+              <span className="export-progress-detail tabular">
+                {exportProgress && exportProgress.totalPanels > 0
+                  ? `Panel ${exportProgress.panelIndex}/${exportProgress.totalPanels}${
+                      exportProgress.totalSections > 0 && exportProgress.sectionIndex > 0
+                        ? ` · Section ${exportProgress.sectionIndex}/${exportProgress.totalSections}`
+                        : ''
+                    }`
+                  : 'Running in background worker'}
+              </span>
+              <button
+                type="button"
+                className="btn btn-cancel btn-xs"
+                onClick={onCancelExport}
+              >
+                <X size={13} />
+                <span>Cancel</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-primary btn-full"
+            onClick={onExportMultiPlate3mf}
+          >
+            <Download size={14} />
+            <span>
+              {panels.length === 1
                 ? `Export .3MF (${firstPlates} plates)`
                 : `Export ${panels.length}× .3MF (1 per panel)`}
-          </span>
-        </button>
+            </span>
+          </button>
+        )}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginTop: 8 }}>
           <button type="button" className="btn" onClick={onExportSelectedPanel} disabled={isExporting} style={{ padding: '0 6px' }}>
             P{selectedIndex + 1} .3mf
@@ -1330,7 +1379,9 @@ export function Inspector({
             Flat .zip
           </button>
         </div>
-        {exportMessage && <div className="status-ok" style={{ marginTop: 6 }}>{exportMessage}</div>}
+        {!isExporting && exportMessage && (
+          <div className="status-ok" style={{ marginTop: 6 }}>{exportMessage}</div>
+        )}
       </div>
     </aside>
   );
