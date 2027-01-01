@@ -18,9 +18,11 @@ import {
   buildTabHookWedgeMesh,
   buildVoxelColumnMesh,
   computeContentAwareSeamCuts,
+  computeSegmentDimensions,
   COUPON_VARIANTS,
   computeConnectorCompliance,
   computePanelSections,
+  getNormalizedSeamPositions,
   computeTabDovetailMetrics,
   computeTabHookMetrics,
   CONNECTOR_COUPON_TOLERANCE_SWEEP_MM,
@@ -3268,5 +3270,213 @@ describe('Separate double-ended tab connectors (tab-hook & tab-dovetail)', () =>
     const [minZ, maxZ] = getMinMax(section, 2);
     expect(minZ).toBeCloseTo(0, 3);
     expect(maxZ).toBeGreaterThan(4.0);
+  });
+});
+
+describe('computeSegmentDimensions & seam overlay alignment', () => {
+  const testFilament: FilamentConfig = {
+    orientation: 'face-down',
+    layerHeightMm: 0.08,
+    initialLayerHeightMm: 0.08,
+    variableLayerHeights: false,
+    earlyLayerHeightMm: 0.06,
+    backingLayerHeightMm: 0.2,
+    baseLayers: 6,
+    whiteLayers: 10,
+    whiteTDMm: 4.5,
+    useGrayFilament: false,
+    grayLayers: 0,
+    grayTDMm: 2.5,
+    calibrationMode: 'td',
+    measuredSteps: [],
+    measuredGraySteps: [],
+    resolutionMm: 1.0,
+    curveSmoothing: 2,
+    dithering: 'none',
+    profileName: 'Test',
+  };
+
+  function makeSyntheticPanel(
+    widthMm: number,
+    heightMm: number,
+    cols: number,
+    rows: number,
+    valueAt: (r: number, c: number) => number
+  ): ProcessedPanel {
+    const floatLayerGrid = new Float32Array(cols * rows);
+    const layerGrid = new Uint8Array(cols * rows);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const v = valueAt(r, c);
+        floatLayerGrid[r * cols + c] = v;
+        layerGrid[r * cols + c] = Math.round(v);
+      }
+    }
+    return {
+      id: 1,
+      widthMm,
+      heightMm,
+      yOffsetMm: 0,
+      cols,
+      rows,
+      layerGrid,
+      floatLayerGrid,
+      simulatedData: { width: cols, height: rows, data: new Uint8ClampedArray(cols * rows * 4) } as ImageData,
+      sourceData: { width: cols, height: rows, data: new Uint8ClampedArray(cols * rows * 4) } as ImageData,
+      layerMapData: { width: cols, height: rows, data: new Uint8ClampedArray(cols * rows * 4) } as ImageData,
+      maxZMm: 1.28,
+      baseZMm: 0.48,
+      triangleCount: 0,
+    };
+  }
+
+  it('computes shifted millimeter dimensions matching .3MF export and pocket tick spacing', () => {
+    // 180x360 mm panel split 1x2; dark horizontal band shifted above the midpoint (row 34 vs nominal 36)
+    const cols = 37;
+    const rows = 73;
+    const panel = makeSyntheticPanel(180, 360, cols, rows, (r) => {
+      if (r >= 34 && r <= 35) return 0.2;
+      return 8.5;
+    });
+
+    const plan = computePanelSections(panel.heightMm, 256, 256, panel.widthMm, 0);
+    expect(plan.segCols).toBe(1);
+    expect(plan.segRows).toBe(2);
+
+    const seamCuts = computeContentAwareSeamCuts(panel, plan, {
+      enabled: true,
+      searchWindowMm: 10,
+      maxStep: 10,
+      orientation: 'face-down',
+      plateWidthMm: 256,
+      plateHeightMm: 256,
+    });
+
+    const dims = computeSegmentDimensions(panel, seamCuts, 256, 256);
+    expect(dims).toHaveLength(2);
+    expect(dims[0].heightMm).not.toBeCloseTo(dims[1].heightMm, 1);
+    expect(dims[0].heightMm + dims[1].heightMm).toBeCloseTo(panel.heightMm, 4);
+    expect(dims[0].overflowsPlate).toBe(false);
+    expect(dims[1].overflowsPlate).toBe(false);
+
+    // Verify exact match against .3MF mesh export section dimensions
+    for (const seg of dims) {
+      const built = buildPanelMultiMaterialParts(panel, testFilament, {
+        segCol: seg.sc,
+        segRow: seg.sr,
+        segCols: plan.segCols,
+        segRows: plan.segRows,
+        seamRowCuts: seamCuts.rowCuts,
+        seamColCuts: seamCuts.colCuts,
+        connectorStyle: 'back-keys',
+      });
+      expect(seg.widthMm).toBeCloseTo(built.sectionWidthMm, 5);
+      expect(seg.heightMm).toBeCloseTo(built.sectionHeightMm, 5);
+    }
+
+    // Verify pocket tick spacing along a shifted vertical seam reflects actual segment heights
+    const widePanel = makeSyntheticPanel(360, 350, 73, 71, (r) => {
+      if (r >= 33 && r <= 34) return 0.1;
+      return 9.0;
+    });
+    const widePlan = computePanelSections(widePanel.heightMm, 256, 256, widePanel.widthMm, 0);
+    const wideCuts = computeContentAwareSeamCuts(widePanel, widePlan, {
+      enabled: true,
+      searchWindowMm: 10,
+      maxStep: 10,
+      orientation: 'face-down',
+      plateWidthMm: 256,
+      plateHeightMm: 256,
+    });
+    const wideDims = computeSegmentDimensions(widePanel, wideCuts, 256, 256);
+    const topSeg = wideDims.find((d) => d.sr === 0 && d.sc === 0)!;
+    const botSeg = wideDims.find((d) => d.sr === 1 && d.sc === 0)!;
+    const topPockets = getPocketPositionsAlongSeam(topSeg.heightMm);
+    const botPockets = getPocketPositionsAlongSeam(botSeg.heightMm);
+    expect(topSeg.heightMm).toBeLessThan(175);
+    expect(botSeg.heightMm).toBeGreaterThan(175);
+    expect(topPockets[topPockets.length - 1]).toBeLessThan(botPockets[botPockets.length - 1]);
+  });
+
+  it('flags build plate overflows for manual sectionsPerPanel overrides and small build plates', () => {
+    const panel = makeSyntheticPanel(200, 360, 41, 73, () => 5);
+
+    // Manual override: sectionsPerPanel = 1 forces a 200x360 mm segment onto a 256x256 mm plate
+    const manualPlan = computePanelSections(panel.heightMm, 256, 256, panel.widthMm, 1);
+    expect(manualPlan.segCols).toBe(1);
+    expect(manualPlan.segRows).toBe(1);
+    const manualCuts = computeContentAwareSeamCuts(panel, manualPlan, {
+      enabled: true,
+      searchWindowMm: 10,
+      maxStep: 10,
+      plateWidthMm: 256,
+      plateHeightMm: 256,
+    });
+    const manualDims = computeSegmentDimensions(panel, manualCuts, 256, 256);
+    expect(manualDims).toHaveLength(1);
+    expect(manualDims[0].widthMm).toBeCloseTo(200, 4);
+    expect(manualDims[0].heightMm).toBeCloseTo(360, 4);
+    expect(manualDims[0].overflowsWidth).toBe(false);
+    expect(manualDims[0].overflowsHeight).toBe(true);
+    expect(manualDims[0].overflowsPlate).toBe(true);
+
+    // Small build plate (150x150 mm) where single segment exceeds both axes
+    const smallPlateDims = computeSegmentDimensions(panel, manualCuts, 150, 150);
+    expect(smallPlateDims[0].overflowsWidth).toBe(true);
+    expect(smallPlateDims[0].overflowsHeight).toBe(true);
+    expect(smallPlateDims[0].overflowsPlate).toBe(true);
+
+    // Guard against zero or tiny plate dimensions
+    const zeroPlateDims = computeSegmentDimensions(panel, manualCuts, 0, 0);
+    expect(zeroPlateDims[0].overflowsWidth).toBe(true);
+    expect(zeroPlateDims[0].overflowsHeight).toBe(true);
+    expect(zeroPlateDims[0].overflowsPlate).toBe(true);
+    expect(Number.isFinite(zeroPlateDims[0].widthMm)).toBe(true);
+    expect(Number.isFinite(zeroPlateDims[0].heightMm)).toBe(true);
+  });
+
+  it('handles single-segment panels and aligns normalized front-view seam overlays', () => {
+    // Single-segment panel has no internal cuts
+    const singlePanel = makeSyntheticPanel(160, 200, 33, 41, () => 4);
+    const singlePlan = computePanelSections(singlePanel.heightMm, 256, 256, singlePanel.widthMm, 0);
+    expect(singlePlan.segCols).toBe(1);
+    expect(singlePlan.segRows).toBe(1);
+    const singleCuts = computeContentAwareSeamCuts(singlePanel, singlePlan, {
+      enabled: true,
+      searchWindowMm: 10,
+      maxStep: 10,
+      plateWidthMm: 256,
+      plateHeightMm: 256,
+    });
+    expect(getNormalizedSeamPositions(singlePanel, singleCuts, 'face-down')).toEqual({
+      rowFractions: [],
+      colFractions: [],
+    });
+
+    // Multi-segment panel with a dark vertical valley at front-view column 30 (out of 100 cells -> 0.30)
+    // and dark horizontal valley at row 42 (out of 100 cells -> 0.42)
+    const panel2d = makeSyntheticPanel(400, 400, 101, 101, (r, c) => {
+      if (r === 48 || c === 48) return 0.1;
+      return 9.0;
+    });
+    const cutsFaceDown = computeContentAwareSeamCuts(
+      panel2d,
+      { segCols: 2, segRows: 2 },
+      { enabled: true, searchWindowMm: 10, maxStep: 10, orientation: 'face-down' }
+    );
+    const overlayFaceDown = getNormalizedSeamPositions(panel2d, cutsFaceDown, 'face-down');
+    expect(overlayFaceDown.rowFractions).toHaveLength(1);
+    expect(overlayFaceDown.colFractions).toHaveLength(1);
+    expect(overlayFaceDown.rowFractions[0]).toBeCloseTo(0.48, 2);
+    expect(overlayFaceDown.colFractions[0]).toBeCloseTo(0.48, 2);
+
+    const cutsFaceUp = computeContentAwareSeamCuts(
+      panel2d,
+      { segCols: 2, segRows: 2 },
+      { enabled: true, searchWindowMm: 10, maxStep: 10, orientation: 'face-up' }
+    );
+    const overlayFaceUp = getNormalizedSeamPositions(panel2d, cutsFaceUp, 'face-up');
+    expect(overlayFaceUp.rowFractions[0]).toBeCloseTo(0.48, 2);
+    expect(overlayFaceUp.colFractions[0]).toBeCloseTo(0.48, 2);
   });
 });
