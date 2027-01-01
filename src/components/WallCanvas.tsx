@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type {
   CropBox,
   FilamentConfig,
@@ -10,10 +10,11 @@ import type {
   WallOverlayMode,
 } from '../types';
 import { computeWallBounds } from '../lib/imageProcessor';
-import { computePanelSections } from '../lib/mesh3mf';
-import { Preview3D } from './Preview3D';
-import { CropCanvas } from './CropCanvas';
-import { PlatesPreview } from './PlatesPreview';
+import { computePanelSections } from '../lib/panelPlanning';
+
+const Preview3D = lazy(() => import('./Preview3D').then((m) => ({ default: m.Preview3D })));
+const CropCanvas = lazy(() => import('./CropCanvas').then((m) => ({ default: m.CropCanvas })));
+const PlatesPreview = lazy(() => import('./PlatesPreview').then((m) => ({ default: m.PlatesPreview })));
 
 interface WallCanvasProps {
   source: HTMLImageElement | HTMLCanvasElement;
@@ -269,34 +270,40 @@ export function WallCanvas({
       </div>
 
       {viewMode === 'crop' ? (
-        <CropCanvas
-          source={source}
-          panels={panels}
-          layout={layout}
-          selectedPanelId={selectedPanelId}
-          onSelectPanel={onSelectPanel}
-          onUpdateCropBox={onUpdateCropBox}
-          onMatchAllSizes={onMatchAllSizes}
-          onSyncWallStagger={onSyncWallStagger}
-          onResetBoxes={onResetBoxes}
-        />
+        <Suspense fallback={<div className="stage-loading">Loading crop view…</div>}>
+          <CropCanvas
+            source={source}
+            panels={panels}
+            layout={layout}
+            selectedPanelId={selectedPanelId}
+            onSelectPanel={onSelectPanel}
+            onUpdateCropBox={onUpdateCropBox}
+            onMatchAllSizes={onMatchAllSizes}
+            onSyncWallStagger={onSyncWallStagger}
+            onResetBoxes={onResetBoxes}
+          />
+        </Suspense>
       ) : viewMode === 'plates' && selectedProcessed ? (
-        <PlatesPreview
-          panels={panels}
-          selectedPanelId={selectedPanelId}
-          panel={selectedProcessed}
-          layout={layout}
-          filament={filament}
-          onSelectPanel={onSelectPanel}
-        />
+        <Suspense fallback={<div className="stage-loading">Loading plates preview…</div>}>
+          <PlatesPreview
+            panels={panels}
+            selectedPanelId={selectedPanelId}
+            panel={selectedProcessed}
+            layout={layout}
+            filament={filament}
+            onSelectPanel={onSelectPanel}
+          />
+        </Suspense>
       ) : viewMode === '3d' && selectedProcessed ? (
-        <Preview3D
-          panel={selectedProcessed}
-          filament={filament}
-          layout={layout}
-          previewQuality={previewQuality}
-          onPreviewQualityChange={onPreviewQualityChange}
-        />
+        <Suspense fallback={<div className="stage-loading">Loading 3D preview…</div>}>
+          <Preview3D
+            panel={selectedProcessed}
+            filament={filament}
+            layout={layout}
+            previewQuality={previewQuality}
+            onPreviewQualityChange={onPreviewQualityChange}
+          />
+        </Suspense>
       ) : (
         <div className="wall-viewport" ref={viewportRef}>
           <div

@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { buildFastZipBlob, type FastZipEntry } from './fastZip';
 import bambuProjectTemplate from './bambuProjectTemplate.json';
 import type {
   ConnectorStyle,
@@ -104,7 +104,9 @@ export const DEFAULT_CONNECTOR_DRAW_MM = 0.15;
 export const DEFAULT_CONNECTOR_POCKET_DEPTH_MM = 2.2;
 export const DEFAULT_CONNECTOR_PROUD_MM = 0.6;
 export const DEFAULT_CONNECTOR_RIB_HEIGHT_MM = 2.8;
-export const DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM = 0.15;
+export const DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM = 0;
+export const SEAM_REAR_RELIEF_MM = 0.1;
+export const TAB_SLOT_LEAD_IN_MM = 0.3;
 export const CONNECTOR_MIN_BLACK_FLOOR_MM = 0.6;
 export const CONNECTOR_POCKET_LEN_MM = 12.0;
 export const CONNECTOR_KEY_HALF_LEN_MM = 11.5;
@@ -882,66 +884,104 @@ export function computeContentAwareSeamCuts(
 
   const evalRow = (r: number) => {
     let lumSum = 0;
-    let detailSum = 0;
+    let alongSum = 0;
+    let crossSum = 0;
     for (let c = 0; c < processed.cols; c++) {
       const l = lumAt(r, c);
       lumSum += l;
-      const gx = Math.abs(lumAt(r, c + 1) - lumAt(r, c - 1));
-      const gy = Math.abs(l - lumAt(r - 1, c)) + Math.abs(lumAt(r + 1, c) - l);
-      detailSum += (gx + gy) / 3;
+      const gx = Math.abs(lumAt(r, c + 1) - lumAt(r, c - 1)) * 0.5;
+      const gy = Math.abs(lumAt(r + 1, c) - lumAt(r - 1, c));
+      alongSum += gx;
+      crossSum += gy;
     }
+    const meanLum = lumSum / processed.cols;
+    const alongDetail = alongSum / processed.cols;
+    const crossEdge = crossSum / processed.cols;
     return {
-      meanLum: lumSum / processed.cols,
-      detailEnergy: detailSum / processed.cols,
+      meanLum,
+      detailEnergy: alongDetail,
+      crossEdge,
     };
   };
 
   const evalCol = (localC: number) => {
     const srcC = isFaceDown ? processed.cols - 1 - localC : localC;
     let lumSum = 0;
-    let detailSum = 0;
+    let alongSum = 0;
+    let crossSum = 0;
     for (let r = 0; r < processed.rows; r++) {
       const l = lumAt(r, srcC);
       lumSum += l;
-      const gy = Math.abs(lumAt(r + 1, srcC) - lumAt(r - 1, srcC));
-      const gx = Math.abs(l - lumAt(r, srcC - 1)) + Math.abs(lumAt(r, srcC + 1) - l);
-      detailSum += (gx + gy) / 3;
+      const gy = Math.abs(lumAt(r + 1, srcC) - lumAt(r - 1, srcC)) * 0.5;
+      const gx = Math.abs(lumAt(r, srcC + 1) - lumAt(r, srcC - 1));
+      alongSum += gy;
+      crossSum += gx;
     }
+    const meanLum = lumSum / processed.rows;
+    const alongDetail = alongSum / processed.rows;
+    const crossEdge = crossSum / processed.rows;
     return {
-      meanLum: lumSum / processed.rows,
-      detailEnergy: detailSum / processed.rows,
+      meanLum,
+      detailEnergy: alongDetail,
+      crossEdge,
     };
   };
+
+  const scoreLine = (m: { meanLum: number; detailEnergy: number; crossEdge: number }) =>
+    0.68 * m.meanLum + 0.22 * m.detailEnergy + 0.18 * (1 - Math.min(1, m.crossEdge));
 
   const rowCuts: number[] = [0];
   const colCuts: number[] = [0];
   const seams: SeamVisibilityMetric[] = [];
-  const maxPlateSpan =
-    options?.plateWidthMm && options?.plateHeightMm
-      ? Math.max(options.plateWidthMm, options.plateHeightMm) - 16
-      : Infinity;
+  let maxPlateSpanX = Infinity;
+  let maxPlateSpanY = Infinity;
+  if (options?.plateWidthMm && options?.plateHeightMm) {
+    const usableW = Math.max(40, options.plateWidthMm - 16);
+    const usableH = Math.max(40, options.plateHeightMm - 16);
+    const fitsNormal =
+      processed.widthMm / segCols <= usableW + 1e-6 &&
+      processed.heightMm / segRows <= usableH + 1e-6;
+    const fitsRotated =
+      processed.widthMm / segCols <= usableH + 1e-6 &&
+      processed.heightMm / segRows <= usableW + 1e-6;
+    if (fitsNormal && !fitsRotated) {
+      maxPlateSpanX = usableW;
+      maxPlateSpanY = usableH;
+    } else if (fitsRotated && !fitsNormal) {
+      maxPlateSpanX = usableH;
+      maxPlateSpanY = usableW;
+    } else {
+      const maxSpan = Math.max(usableW, usableH);
+      maxPlateSpanX = maxSpan;
+      maxPlateSpanY = maxSpan;
+    }
+  }
 
   const cellMmY = processed.heightMm / totalCellsY;
   const minSegCellsY = Math.max(
     1,
     Math.ceil(Math.min(40, (processed.heightMm / segRows) * 0.6) / cellMmY)
   );
-  const maxSegCellsY = Number.isFinite(maxPlateSpan)
-    ? Math.max(minSegCellsY, Math.floor(maxPlateSpan / cellMmY))
+  const maxSegCellsY = Number.isFinite(maxPlateSpanY)
+    ? Math.max(minSegCellsY, Math.floor(maxPlateSpanY / cellMmY))
     : totalCellsY;
   const winCellsY = Math.round(windowMm / cellMmY);
 
   for (let i = 1; i < segRows; i++) {
     const nom = Math.floor((i * totalCellsY) / segRows);
     const prev = rowCuts[rowCuts.length - 1];
-    const minCut = Math.max(prev + minSegCellsY, nom - winCellsY);
+    const minCut = Math.max(
+      prev + minSegCellsY,
+      totalCellsY - (segRows - i) * maxSegCellsY,
+      nom - winCellsY
+    );
     const maxCut = Math.min(
       totalCellsY - (segRows - i) * minSegCellsY,
       prev + maxSegCellsY,
       nom + winCellsY
     );
     const nomMetrics = evalRow(nom);
-    const nomScore = 0.7 * nomMetrics.meanLum + 0.3 * nomMetrics.detailEnergy;
+    const nomScore = scoreLine(nomMetrics);
 
     let chosen = nom;
     let chosenMetrics = nomMetrics;
@@ -952,14 +992,14 @@ export function computeContentAwareSeamCuts(
       for (let cand = minCut; cand <= maxCut; cand++) {
         const m = evalRow(cand);
         const centerPenalty = 0.002 * (Math.abs(cand - nom) / Math.max(1, winCellsY));
-        const score = 0.7 * m.meanLum + 0.3 * m.detailEnergy + centerPenalty;
+        const score = scoreLine(m) + centerPenalty;
         if (score < chosenScore) {
           chosenScore = score;
           chosen = cand;
           chosenMetrics = m;
         }
       }
-      chosenScore = 0.7 * chosenMetrics.meanLum + 0.3 * chosenMetrics.detailEnergy;
+      chosenScore = scoreLine(chosenMetrics);
     }
 
     rowCuts.push(chosen);
@@ -991,22 +1031,26 @@ export function computeContentAwareSeamCuts(
     1,
     Math.ceil(Math.min(40, (processed.widthMm / segCols) * 0.6) / cellMmX)
   );
-  const maxSegCellsX = Number.isFinite(maxPlateSpan)
-    ? Math.max(minSegCellsX, Math.floor(maxPlateSpan / cellMmX))
+  const maxSegCellsX = Number.isFinite(maxPlateSpanX)
+    ? Math.max(minSegCellsX, Math.floor(maxPlateSpanX / cellMmX))
     : totalCellsX;
   const winCellsX = Math.round(windowMm / cellMmX);
 
   for (let j = 1; j < segCols; j++) {
     const nom = Math.floor((j * totalCellsX) / segCols);
     const prev = colCuts[colCuts.length - 1];
-    const minCut = Math.max(prev + minSegCellsX, nom - winCellsX);
+    const minCut = Math.max(
+      prev + minSegCellsX,
+      totalCellsX - (segCols - j) * maxSegCellsX,
+      nom - winCellsX
+    );
     const maxCut = Math.min(
       totalCellsX - (segCols - j) * minSegCellsX,
       prev + maxSegCellsX,
       nom + winCellsX
     );
     const nomMetrics = evalCol(nom);
-    const nomScore = 0.7 * nomMetrics.meanLum + 0.3 * nomMetrics.detailEnergy;
+    const nomScore = scoreLine(nomMetrics);
 
     let chosen = nom;
     let chosenMetrics = nomMetrics;
@@ -1017,14 +1061,14 @@ export function computeContentAwareSeamCuts(
       for (let cand = minCut; cand <= maxCut; cand++) {
         const m = evalCol(cand);
         const centerPenalty = 0.002 * (Math.abs(cand - nom) / Math.max(1, winCellsX));
-        const score = 0.7 * m.meanLum + 0.3 * m.detailEnergy + centerPenalty;
+        const score = scoreLine(m) + centerPenalty;
         if (score < chosenScore) {
           chosenScore = score;
           chosen = cand;
           chosenMetrics = m;
         }
       }
-      chosenScore = 0.7 * chosenMetrics.meanLum + 0.3 * chosenMetrics.detailEnergy;
+      chosenScore = scoreLine(chosenMetrics);
     }
 
     colCuts.push(chosen);
@@ -1171,27 +1215,43 @@ export function buildVoxelColumnMesh(
 
   const cellW = widthMm / cols;
   const cellH = heightMm / rows;
-  const visited = new Uint8Array(cols * rows);
-  const vertCoords: number[] = [];
-  const triIndices: number[] = [];
+  const visited = new Uint8Array(cellCount);
+
+  let vCap = 4096 * 3;
+  let tCap = 6144 * 3;
+  let verts = new Float32Array(vCap);
+  let tris = new Uint32Array(tCap);
+  let vLen = 0;
+  let tLen = 0;
+
+  const ensureCapacity = (addV: number, addT: number) => {
+    if (vLen + addV > vCap) {
+      while (vCap < vLen + addV) vCap *= 2;
+      const next = new Float32Array(vCap);
+      next.set(verts.subarray(0, vLen));
+      verts = next;
+    }
+    if (tLen + addT > tCap) {
+      while (tCap < tLen + addT) tCap *= 2;
+      const next = new Uint32Array(tCap);
+      next.set(tris.subarray(0, tLen));
+      tris = next;
+    }
+  };
 
   const zAt = (layerIdx: number): number =>
     zLevels && layerIdx < zLevels.length ? zLevels[layerIdx] : layerIdx * layerHeightMm;
 
-  const pushTri = (a: number, b: number, c: number) => {
-    triIndices.push(a, b, c);
-  };
-
   for (let r = 0; r < rows; r++) {
+    const rowOff = r * cols;
     for (let c = 0; c < cols; c++) {
-      const idx = r * cols + c;
+      const idx = rowOff + c;
       if (visited[idx]) continue;
 
       const lo = loLayers[idx];
       const hi = hiLayers[idx];
       if (hi <= lo) continue;
 
-      // Grow maximal rectangle width along row r
       let w = 1;
       while (c + w < cols) {
         const nIdx = idx + w;
@@ -1199,7 +1259,6 @@ export function buildVoxelColumnMesh(
         w++;
       }
 
-      // Grow maximal rectangle height across rows r + h
       let h = 1;
       while (r + h < rows) {
         const rowBase = (r + h) * cols + c;
@@ -1216,10 +1275,7 @@ export function buildVoxelColumnMesh(
       }
 
       for (let dr = 0; dr < h; dr++) {
-        const rowBase = (r + dr) * cols + c;
-        for (let dc = 0; dc < w; dc++) {
-          visited[rowBase + dc] = 1;
-        }
+        visited.fill(1, (r + dr) * cols + c, (r + dr) * cols + c + w);
       }
 
       const x0 = c * cellW;
@@ -1229,51 +1285,37 @@ export function buildVoxelColumnMesh(
       const z0 = zAt(lo);
       const z1 = zAt(hi);
 
-      const base = vertCoords.length / 3;
-      const v000 = base;
-      const v100 = base + 1;
-      const v110 = base + 2;
-      const v010 = base + 3;
-      const v001 = base + 4;
-      const v101 = base + 5;
-      const v111 = base + 6;
-      const v011 = base + 7;
+      ensureCapacity(24, 36);
+      const base = vLen / 3;
+      verts[vLen++] = x0; verts[vLen++] = y0; verts[vLen++] = z0;
+      verts[vLen++] = x1; verts[vLen++] = y0; verts[vLen++] = z0;
+      verts[vLen++] = x1; verts[vLen++] = y1; verts[vLen++] = z0;
+      verts[vLen++] = x0; verts[vLen++] = y1; verts[vLen++] = z0;
+      verts[vLen++] = x0; verts[vLen++] = y0; verts[vLen++] = z1;
+      verts[vLen++] = x1; verts[vLen++] = y0; verts[vLen++] = z1;
+      verts[vLen++] = x1; verts[vLen++] = y1; verts[vLen++] = z1;
+      verts[vLen++] = x0; verts[vLen++] = y1; verts[vLen++] = z1;
 
-      vertCoords.push(
-        x0, y0, z0,
-        x1, y0, z0,
-        x1, y1, z0,
-        x0, y1, z0,
-        x0, y0, z1,
-        x1, y0, z1,
-        x1, y1, z1,
-        x0, y1, z1
-      );
-
-      // Top (+Z)
-      pushTri(v001, v101, v111);
-      pushTri(v001, v111, v011);
-      // Bottom (-Z)
-      pushTri(v000, v010, v110);
-      pushTri(v000, v110, v100);
-      // Left (-X)
-      pushTri(v010, v000, v001);
-      pushTri(v010, v001, v011);
-      // Right (+X)
-      pushTri(v100, v110, v111);
-      pushTri(v100, v111, v101);
-      // North (+Y)
-      pushTri(v110, v010, v011);
-      pushTri(v110, v011, v111);
-      // South (-Y)
-      pushTri(v000, v100, v101);
-      pushTri(v000, v101, v001);
+      const v000 = base, v100 = base + 1, v110 = base + 2, v010 = base + 3;
+      const v001 = base + 4, v101 = base + 5, v111 = base + 6, v011 = base + 7;
+      tris[tLen++] = v001; tris[tLen++] = v101; tris[tLen++] = v111;
+      tris[tLen++] = v001; tris[tLen++] = v111; tris[tLen++] = v011;
+      tris[tLen++] = v000; tris[tLen++] = v010; tris[tLen++] = v110;
+      tris[tLen++] = v000; tris[tLen++] = v110; tris[tLen++] = v100;
+      tris[tLen++] = v010; tris[tLen++] = v000; tris[tLen++] = v001;
+      tris[tLen++] = v010; tris[tLen++] = v001; tris[tLen++] = v011;
+      tris[tLen++] = v100; tris[tLen++] = v110; tris[tLen++] = v111;
+      tris[tLen++] = v100; tris[tLen++] = v111; tris[tLen++] = v101;
+      tris[tLen++] = v110; tris[tLen++] = v010; tris[tLen++] = v011;
+      tris[tLen++] = v110; tris[tLen++] = v011; tris[tLen++] = v111;
+      tris[tLen++] = v000; tris[tLen++] = v100; tris[tLen++] = v101;
+      tris[tLen++] = v000; tris[tLen++] = v101; tris[tLen++] = v001;
     }
   }
 
   return {
-    vertices: new Float32Array(vertCoords),
-    triangles: new Uint32Array(triIndices),
+    vertices: verts.subarray(0, vLen),
+    triangles: tris.subarray(0, tLen),
   };
 }
 
@@ -1405,7 +1447,9 @@ interface SlabSeamFrame {
   zMaleEnd: number;
   zFemaleStart: number;
   zFemaleEnd: number;
-  zLugEnd: number;
+  zLugPeak: number;
+  rearRelief: number;
+  zRearReliefStart: number;
   lapLugUAtZ: (z: number, isLug: boolean) => number;
   hasSeamOnSide: (side: SlabSide) => boolean;
   edgeLapU: (side: SlabSide, z: number) => number;
@@ -1452,10 +1496,19 @@ function buildSlabSeamFrame(
   const zMaleEnd = Math.min(slabTopZ, zMaleStart + lapDepth);
   const zFemaleStart = slabBottomZ;
   const zFemaleEnd = Math.min(slabTopZ, slabBottomZ + lapDepth + lapClearance);
-  const vLugExtra = enableShiplap ? Math.min(0.32, Math.max(0, slabTopZ - zMaleEnd)) : 0;
-  const zLugEnd = Math.min(slabTopZ, zMaleEnd + vLugExtra);
+  const vLugHalf = enableShiplap ? Math.min(0.2, Math.max(0, (slabTopZ - zMaleEnd) * 0.5)) : 0;
+  const zLugPeak = Math.min(slabTopZ, zMaleEnd + vLugHalf);
+  const rearRelief =
+    !enableShiplap && slabThickness >= 0.4
+      ? Math.min(SEAM_REAR_RELIEF_MM, slabThickness * 0.15)
+      : 0;
+  const zRearReliefStart = round4(slabTopZ - rearRelief);
+  const rearReliefAtZ = (z: number): number => {
+    if (rearRelief <= 1e-6 || z <= zRearReliefStart + 1e-6) return 0;
+    return Math.min(rearRelief, z - zRearReliefStart);
+  };
   const lapUAtZ = (z: number, isMale: boolean): number => {
-    if (!enableShiplap || lapDepth <= 1e-5) return 0;
+    if (!enableShiplap || lapDepth <= 1e-5) return rearReliefAtZ(z);
     if (isMale) {
       if (z <= zMaleStart + 1e-6) return 0;
       if (z >= zMaleEnd - 1e-6) return -lapDepth;
@@ -1466,17 +1519,12 @@ function buildSlabSeamFrame(
     return (lapDepth + lapClearance) * ((z - zFemaleStart) / Math.max(1e-6, zFemaleEnd - zFemaleStart));
   };
   const lapLugUAtZ = (z: number, isLug: boolean): number => {
-    if (!enableShiplap || lapDepth <= 1e-5) return vRegUAtZ(z, isLug);
-    if (isLug) {
-      const maxMale = lapDepth + vLugExtra;
-      if (z <= zMaleStart + 1e-6) return 0;
-      if (z >= zLugEnd - 1e-6) return -maxMale;
-      return -maxMale * ((z - zMaleStart) / Math.max(1e-6, zLugEnd - zMaleStart));
-    }
-    const maxFemale = lapDepth + lapClearance + vLugExtra;
-    if (z <= zFemaleStart + 1e-6) return 0;
-    if (z >= zLugEnd - 1e-6) return maxFemale;
-    return maxFemale * ((z - zFemaleStart) / Math.max(1e-6, zLugEnd - zFemaleStart));
+    if (!enableShiplap || lapDepth <= 1e-5) return rearReliefAtZ(z) + vRegUAtZ(z, isLug);
+    const base = lapUAtZ(z, isLug);
+    if (vLugHalf <= 1e-5 || z <= zMaleEnd + 1e-6 || z >= slabTopZ - 1e-6) return base;
+    const tri = 1 - Math.abs(z - zLugPeak) / Math.max(1e-6, vLugHalf);
+    const extra = Math.max(0, tri) * vLugHalf;
+    return isLug ? base - extra : base + extra;
   };
   const hasSeamOnSide = (side: SlabSide): boolean =>
     (side === 'bot' && opts.hasBot) ||
@@ -1484,7 +1532,7 @@ function buildSlabSeamFrame(
     (side === 'left' && opts.hasLeft) ||
     (side === 'right' && opts.hasRight);
   const edgeLapU = (side: SlabSide, z: number): number => {
-    if (!enableShiplap || !hasSeamOnSide(side)) return 0;
+    if (!hasSeamOnSide(side)) return 0;
     return lapUAtZ(z, side === 'bot' || side === 'right');
   };
   const cornerAtZ = (ei: number, z: number): Point2D => {
@@ -1510,7 +1558,9 @@ function buildSlabSeamFrame(
     zMaleEnd,
     zFemaleStart,
     zFemaleEnd,
-    zLugEnd,
+    zLugPeak,
+    rearRelief,
+    zRearReliefStart,
     lapLugUAtZ,
     hasSeamOnSide,
     edgeLapU,
@@ -1594,11 +1644,11 @@ function appendNonConnectorFeaturePts(
 ) {
   if (feat.kind === 'lug' || feat.kind === 'socket') {
     const isLug = feat.kind === 'lug';
-    const wBase = isLug ? 2.6 : 2.75;
+    const wBase = isLug ? 2.6 : 2.78;
     const wTip = frame.enableShiplap
       ? isLug
         ? 2.15
-        : 2.25
+        : 2.33
       : Math.max(0.8, wBase - (isLug ? frame.pLug : frame.pSocket));
     const uTip = frame.lapLugUAtZ(z, isLug);
     pts.push(
@@ -1631,8 +1681,10 @@ function collectSortedSlabZs(
       frame.zMaleEnd,
       frame.zFemaleStart,
       frame.zFemaleEnd,
-      frame.zLugEnd
+      frame.zLugPeak
     );
+  } else if (frame.rearRelief > 1e-5 && frame.zRearReliefStart > slabBottomZ + 1e-4) {
+    rawSlabZs.push(frame.zRearReliefStart);
   }
   if (pocketFloorZ > slabBottomZ + 1e-5 && pocketFloorZ < slabTopZ - 1e-5) {
     rawSlabZs.push(pocketFloorZ);
@@ -2199,6 +2251,10 @@ class MeshAccumulator {
     const zLipBot = round4(
       pocketFloorZ + Math.min(rawCavityH, Math.max(0.2, pocketDepthMm - 0.4))
     );
+    const leadInH = round4(
+      Math.min(TAB_SLOT_LEAD_IN_MM, Math.max(0, (effectiveBossTopZ - zLipBot) * 0.4))
+    );
+    const zLeadStart = round4(effectiveBossTopZ - leadInH);
     const clr = Math.max(0.05, Math.min(0.45, slotWallClearanceMm));
 
     type EdgeFeature = SlabEdgeFeature<'slot'>;
@@ -2291,16 +2347,21 @@ class MeshAccumulator {
       dir: number,
       feat: EdgeFeature,
       zone: 'lower' | 'upper',
-      uEdge: number
+      uEdge: number,
+      leadIn = 0
     ): Point2D[] => {
       const d = slotDimsFor(feat);
-      const m0 = toXY(side, feat.pos - dir * d.wThroat, uEdge);
-      const m1 = toXY(side, feat.pos + dir * d.wThroat, uEdge);
+      const maxWFlare = Math.max(0, d.bossHalfW - 0.5 - (tabStyle === 'tab-hook' ? d.wThroat : d.wHead));
+      const maxUFlare = Math.max(0, d.bossDepthU - 0.5 - d.uEnd);
+      const fl = zone === 'upper' ? Math.max(0, Math.min(leadIn, maxWFlare, maxUFlare)) : 0;
+      const wThroat = d.wThroat + fl;
+      const m0 = toXY(side, feat.pos - dir * wThroat, uEdge);
+      const m1 = toXY(side, feat.pos + dir * wThroat, uEdge);
       if (tabStyle === 'tab-hook') {
-        const t0 = toXY(side, feat.pos - dir * d.wThroat, d.uThroat);
-        const t1 = toXY(side, feat.pos + dir * d.wThroat, d.uThroat);
-        const c0 = toXY(side, feat.pos - dir * d.wThroat, d.uEnd);
-        const c1 = toXY(side, feat.pos + dir * d.wThroat, d.uEnd);
+        const t0 = toXY(side, feat.pos - dir * wThroat, d.uThroat);
+        const t1 = toXY(side, feat.pos + dir * wThroat, d.uThroat);
+        const c0 = toXY(side, feat.pos - dir * wThroat, d.uEnd + fl);
+        const c1 = toXY(side, feat.pos + dir * wThroat, d.uEnd + fl);
         if (zone === 'upper') {
           return [m0, t0, c0, c1, t1, m1];
         }
@@ -2310,12 +2371,14 @@ class MeshAccumulator {
         const r1 = toXY(side, feat.pos + dir * d.wRecess, d.uThroat);
         return [m0, t0, r0, e0, c0, c1, e1, r1, t1, m1];
       }
-      const n0 = toXY(side, feat.pos - dir * d.wThroat, d.uNeck);
-      const n1 = toXY(side, feat.pos + dir * d.wThroat, d.uNeck);
-      const h0 = toXY(side, feat.pos - dir * d.wHead, d.uEnd);
-      const h1 = toXY(side, feat.pos + dir * d.wHead, d.uEnd);
-      const b0 = toXY(side, feat.pos - dir * d.wBay, d.uEnd);
-      const b1 = toXY(side, feat.pos + dir * d.wBay, d.uEnd);
+      const wHead = d.wHead + fl;
+      const wBay = Math.min(wHead - 0.2, d.wBay + fl);
+      const n0 = toXY(side, feat.pos - dir * wThroat, d.uNeck);
+      const n1 = toXY(side, feat.pos + dir * wThroat, d.uNeck);
+      const h0 = toXY(side, feat.pos - dir * wHead, d.uEnd + fl);
+      const h1 = toXY(side, feat.pos + dir * wHead, d.uEnd + fl);
+      const b0 = toXY(side, feat.pos - dir * wBay, d.uEnd + fl);
+      const b1 = toXY(side, feat.pos + dir * wBay, d.uEnd + fl);
       if (zone === 'upper') {
         return [m0, n0, h0, b0, b1, h1, n1, m1];
       }
@@ -2324,8 +2387,14 @@ class MeshAccumulator {
       return [m0, n0, h0, b0, k0, k1, b1, h1, n1, m1];
     };
 
+    const leadInAtZ = (z: number): number => {
+      if (leadInH <= 1e-4 || z <= zLeadStart + 1e-5) return 0;
+      return Math.min(leadInH, z - zLeadStart);
+    };
+
     const buildLoop = (zone: 'none' | 'lower' | 'upper', z: number): Point2D[] => {
       const pts: Point2D[] = [];
+      const fl = !hasBoss && zone === 'upper' ? leadInAtZ(z) : 0;
       for (let ei = 0; ei < 4; ei++) {
         const side = SLAB_EDGES[ei];
         const dir = side === 'bot' || side === 'right' ? 1 : -1;
@@ -2341,7 +2410,7 @@ class MeshAccumulator {
                 toXY(side, feat.pos + dir * d.wThroat, uEdge)
               );
             } else {
-              pts.push(...slotInnerPts(side, dir, feat, zone, uEdge));
+              pts.push(...slotInnerPts(side, dir, feat, zone, uEdge, fl));
             }
             if (hasBoss) pts.push(toXY(side, feat.pos + dir * d.bossHalfW, uEdge));
           } else {
@@ -2400,11 +2469,12 @@ class MeshAccumulator {
 
     const buildBossULoop = (
       ref: { side: SlabSide; dir: number; feat: EdgeFeature },
-      zone: 'lower' | 'upper'
+      zone: 'lower' | 'upper',
+      leadIn = 0
     ): Point2D[] => {
       const d = slotDimsFor(ref.feat);
       const uFront = edgeLapU(ref.side, slabTopZ);
-      const inner = slotInnerPts(ref.side, ref.dir, ref.feat, zone, uFront);
+      const inner = slotInnerPts(ref.side, ref.dir, ref.feat, zone, uFront, leadIn);
       return [
         toXY(ref.side, ref.feat.pos - ref.dir * d.bossHalfW, uFront),
         ...inner,
@@ -2440,6 +2510,9 @@ class MeshAccumulator {
 
     const extraSlabZs: number[] = [];
     if (zLipBot > slabBottomZ + 1e-5 && zLipBot < slabTopZ - 1e-5) extraSlabZs.push(zLipBot);
+    if (!hasBoss && leadInH > 1e-4 && zLeadStart > zLipBot + 1e-4 && zLeadStart < slabTopZ - 1e-4) {
+      extraSlabZs.push(zLeadStart);
+    }
     const slabZs = collectSortedSlabZs(slabBottomZ, slabTopZ, pocketFloorZ, frame, extraSlabZs);
 
     const emitSlabBands = (zMin: number, zMax: number, zone: 'none' | 'lower' | 'upper') => {
@@ -2452,6 +2525,24 @@ class MeshAccumulator {
       );
     };
 
+    const emitUpperBossWithLeadIn = (
+      ref: { side: SlabSide; dir: number; feat: EdgeFeature },
+      zStart: number,
+      zEnd: number
+    ) => {
+      if (leadInH > 1e-4 && zLeadStart > zStart + 1e-4 && zLeadStart < zEnd - 1e-4) {
+        this.emitLoopBand(buildBossULoop(ref, 'upper', 0), zStart, buildBossULoop(ref, 'upper', 0), zLeadStart);
+        this.emitLoopBand(buildBossULoop(ref, 'upper', 0), zLeadStart, buildBossULoop(ref, 'upper', leadInH), zEnd);
+      } else {
+        this.emitLoopBand(buildBossULoop(ref, 'upper', 0), zStart, buildBossULoop(ref, 'upper', 0), zEnd);
+      }
+    };
+
+    const bossTopLeadIn = (zMin: number): number =>
+      leadInH > 1e-4 && zLeadStart > Math.max(zMin, zLipBot) + 1e-4 && zLeadStart < effectiveBossTopZ - 1e-4
+        ? leadInH
+        : 0;
+
     const emitBossBands = (
       ref: { side: SlabSide; dir: number; feat: EdgeFeature },
       zMin: number,
@@ -2460,9 +2551,9 @@ class MeshAccumulator {
       if (zLipBot > zMin + 1e-5 && zLipBot < zMax - 1e-5) {
         this.emitLoopBand(buildBossULoop(ref, 'lower'), zMin, buildBossULoop(ref, 'lower'), zLipBot);
         emitCeilingCaps(ref);
-        this.emitLoopBand(buildBossULoop(ref, 'upper'), zLipBot, buildBossULoop(ref, 'upper'), zMax);
+        emitUpperBossWithLeadIn(ref, zLipBot, zMax);
       } else if (zLipBot <= zMin + 1e-5) {
-        this.emitLoopBand(buildBossULoop(ref, 'upper'), zMin, buildBossULoop(ref, 'upper'), zMax);
+        emitUpperBossWithLeadIn(ref, zMin, zMax);
       } else {
         this.emitLoopBand(buildBossULoop(ref, 'lower'), zMin, buildBossULoop(ref, 'lower'), zMax);
       }
@@ -2499,7 +2590,7 @@ class MeshAccumulator {
       this.emitLoopCap(buildSlabTopCapLoop(slabTopZ), slabTopZ, true);
       for (const ref of slotRefs) {
         emitBossBands(ref, slabTopZ, effectiveBossTopZ);
-        this.emitLoopCap(buildBossULoop(ref, 'upper'), effectiveBossTopZ, true);
+        this.emitLoopCap(buildBossULoop(ref, 'upper', bossTopLeadIn(slabTopZ)), effectiveBossTopZ, true);
       }
     } else {
       this.emitLoopCap(buildLoop('none', slabBottomZ), slabBottomZ, false);
@@ -2512,7 +2603,7 @@ class MeshAccumulator {
         }
         this.emitLoopCap(buildSlotFloorLoop(ref), pocketFloorZ, true);
         emitBossBands(ref, pocketFloorZ, effectiveBossTopZ);
-        this.emitLoopCap(buildBossULoop(ref, 'upper'), effectiveBossTopZ, true);
+        this.emitLoopCap(buildBossULoop(ref, 'upper', bossTopLeadIn(pocketFloorZ)), effectiveBossTopZ, true);
       }
     }
 
@@ -2697,10 +2788,13 @@ function buildSeamChamferedVoxelColumnMesh(
   const cellH = heightMm / rows;
   const zAt = (layerIdx: number): number =>
     layerIdx < zLevels.length ? zLevels[layerIdx] : layerIdx * layerHeightMm;
-  const insetAt = (z: number): number => (efMm > 1e-6 && efZ > 1e-6 && z < efZ - 1e-6 ? efMm * (1 - z / efZ) : 0);
+  const hasChamfer =
+    efMm > 1e-6 && efZ > 1e-6 && (seams.top || seams.bot || seams.left || seams.right);
+  const insetAt = (z: number): number =>
+    hasChamfer && z < efZ - 1e-6 ? efMm * (1 - z / efZ) : 0;
 
   let efLayer = 0;
-  if (efMm > 1e-6 && efZ > 1e-6) {
+  if (hasChamfer) {
     for (let i = 0; i < zLevels.length; i++) {
       if (zLevels[i] >= efZ - 1e-5) {
         efLayer = i;
@@ -2709,66 +2803,240 @@ function buildSeamChamferedVoxelColumnMesh(
     }
   }
 
-  const vertCoords: number[] = [];
-  const triIndices: number[] = [];
+  // Precompute column X and row Y edges into flat typed arrays
+  const xPos = new Float64Array(cols + 1);
+  for (let c = 0; c <= cols; c++) {
+    xPos[c] = xEdges ? xEdges[c] : c * cellW;
+  }
+  const yPos = new Float64Array(rows + 1);
+  for (let r = 0; r <= rows; r++) {
+    yPos[r] = yEdges ? yEdges[r] : (rows - r) * cellH;
+  }
+
+  // Inline seam-inset helper (piecewise linear independently in X and Y)
+  const mapX = (x: number, inset: number, band: number): number => {
+    if (inset <= 1e-6) return x;
+    let out = x;
+    if (seams.left && out < band) {
+      out = inset + (out / band) * (band - inset);
+    }
+    if (seams.right && out > widthMm - band) {
+      out = widthMm - band + ((out - (widthMm - band)) / band) * (band - inset);
+    }
+    return out;
+  };
+  const mapY = (y: number, inset: number, band: number): number => {
+    if (inset <= 1e-6) return y;
+    let out = y;
+    if (seams.bot && out < band) {
+      out = inset + (out / band) * (band - inset);
+    }
+    if (seams.top && out > heightMm - band) {
+      out = heightMm - band + ((out - (heightMm - band)) / band) * (band - inset);
+    }
+    return out;
+  };
+
+  let vCap = 4096 * 3;
+  let tCap = 6144 * 3;
+  let verts = new Float32Array(vCap);
+  let tris = new Uint32Array(tCap);
+  let vLen = 0;
+  let tLen = 0;
+
+  const ensureCapacity = (addV: number, addT: number) => {
+    if (vLen + addV > vCap) {
+      while (vCap < vLen + addV) vCap *= 2;
+      const next = new Float32Array(vCap);
+      next.set(verts.subarray(0, vLen));
+      verts = next;
+    }
+    if (tLen + addT > tCap) {
+      while (tCap < tLen + addT) tCap *= 2;
+      const next = new Uint32Array(tCap);
+      next.set(tris.subarray(0, tLen));
+      tris = next;
+    }
+  };
 
   const emitPrism = (x0: number, y0: number, x1: number, y1: number, z0: number, z1: number) => {
     const i0 = insetAt(z0);
     const i1 = insetAt(z1);
-    const b00 = applySeamInsetToPoint({ x: x0, y: y0 }, widthMm, heightMm, i0, seams);
-    const b10 = applySeamInsetToPoint({ x: x1, y: y0 }, widthMm, heightMm, i0, seams);
-    const b11 = applySeamInsetToPoint({ x: x1, y: y1 }, widthMm, heightMm, i0, seams);
-    const b01 = applySeamInsetToPoint({ x: x0, y: y1 }, widthMm, heightMm, i0, seams);
-    const t00 = applySeamInsetToPoint({ x: x0, y: y0 }, widthMm, heightMm, i1, seams);
-    const t10 = applySeamInsetToPoint({ x: x1, y: y0 }, widthMm, heightMm, i1, seams);
-    const t11 = applySeamInsetToPoint({ x: x1, y: y1 }, widthMm, heightMm, i1, seams);
-    const t01 = applySeamInsetToPoint({ x: x0, y: y1 }, widthMm, heightMm, i1, seams);
+    const band0 = i0 > 1e-6 ? Math.min(Math.min(widthMm, heightMm) * 0.25, Math.max(0.8, i0 * 3)) : 0;
+    const band1 = i1 > 1e-6 ? Math.min(Math.min(widthMm, heightMm) * 0.25, Math.max(0.8, i1 * 3)) : 0;
 
-    const base = vertCoords.length / 3;
-    vertCoords.push(
-      b00.x, b00.y, z0,
-      b10.x, b10.y, z0,
-      b11.x, b11.y, z0,
-      b01.x, b01.y, z0,
-      t00.x, t00.y, z1,
-      t10.x, t10.y, z1,
-      t11.x, t11.y, z1,
-      t01.x, t01.y, z1
-    );
+    const bx0 = mapX(x0, i0, band0);
+    const bx1 = mapX(x1, i0, band0);
+    const by0 = mapY(y0, i0, band0);
+    const by1 = mapY(y1, i0, band0);
+
+    const tx0 = mapX(x0, i1, band1);
+    const tx1 = mapX(x1, i1, band1);
+    const ty0 = mapY(y0, i1, band1);
+    const ty1 = mapY(y1, i1, band1);
+
+    ensureCapacity(24, 36);
+    const base = vLen / 3;
+    verts[vLen++] = bx0; verts[vLen++] = by0; verts[vLen++] = z0;
+    verts[vLen++] = bx1; verts[vLen++] = by0; verts[vLen++] = z0;
+    verts[vLen++] = bx1; verts[vLen++] = by1; verts[vLen++] = z0;
+    verts[vLen++] = bx0; verts[vLen++] = by1; verts[vLen++] = z0;
+    verts[vLen++] = tx0; verts[vLen++] = ty0; verts[vLen++] = z1;
+    verts[vLen++] = tx1; verts[vLen++] = ty0; verts[vLen++] = z1;
+    verts[vLen++] = tx1; verts[vLen++] = ty1; verts[vLen++] = z1;
+    verts[vLen++] = tx0; verts[vLen++] = ty1; verts[vLen++] = z1;
+
     const v000 = base, v100 = base + 1, v110 = base + 2, v010 = base + 3;
     const v001 = base + 4, v101 = base + 5, v111 = base + 6, v011 = base + 7;
-    triIndices.push(
-      v001, v101, v111, v001, v111, v011,
-      v000, v010, v110, v000, v110, v100,
-      v010, v000, v001, v010, v001, v011,
-      v100, v110, v111, v100, v111, v101,
-      v110, v010, v011, v110, v011, v111,
-      v000, v100, v101, v000, v101, v001
-    );
+    tris[tLen++] = v001; tris[tLen++] = v101; tris[tLen++] = v111;
+    tris[tLen++] = v001; tris[tLen++] = v111; tris[tLen++] = v011;
+    tris[tLen++] = v000; tris[tLen++] = v010; tris[tLen++] = v110;
+    tris[tLen++] = v000; tris[tLen++] = v110; tris[tLen++] = v100;
+    tris[tLen++] = v010; tris[tLen++] = v000; tris[tLen++] = v001;
+    tris[tLen++] = v010; tris[tLen++] = v001; tris[tLen++] = v011;
+    tris[tLen++] = v100; tris[tLen++] = v110; tris[tLen++] = v111;
+    tris[tLen++] = v100; tris[tLen++] = v111; tris[tLen++] = v101;
+    tris[tLen++] = v110; tris[tLen++] = v010; tris[tLen++] = v011;
+    tris[tLen++] = v110; tris[tLen++] = v011; tris[tLen++] = v111;
+    tris[tLen++] = v000; tris[tLen++] = v100; tris[tLen++] = v101;
+    tris[tLen++] = v000; tris[tLen++] = v101; tris[tLen++] = v001;
   };
 
-  for (let r = 0; r < rows; r++) {
-    const y1 = yEdges ? yEdges[r] : (rows - r) * cellH;
-    const y0 = yEdges ? yEdges[r + 1] : (rows - (r + 1)) * cellH;
-    for (let c = 0; c < cols; c++) {
-      const idx = r * cols + c;
-      const lo = loLayers[idx];
-      const hi = hiLayers[idx];
-      if (hi <= lo) continue;
-      const x0 = xEdges ? xEdges[c] : c * cellW;
-      const x1 = xEdges ? xEdges[c + 1] : (c + 1) * cellW;
-      if (efLayer > lo && efLayer < hi) {
-        emitPrism(x0, y0, x1, y1, zAt(lo), zAt(efLayer));
-        emitPrism(x0, y0, x1, y1, zAt(efLayer), zAt(hi));
-      } else {
-        emitPrism(x0, y0, x1, y1, zAt(lo), zAt(hi));
+  // Greedy-merge a (loArr, hiArr) grid into maximal rectangles, optionally respecting
+  // colZone/rowZone boundaries so no merged prism crosses a piecewise-linear chamfer kink.
+  const visited = new Uint8Array(cellCount);
+  const greedyMergePass = (
+    loArr: Uint8Array,
+    hiArr: Uint8Array,
+    colZone: Int32Array | null,
+    rowZone: Int32Array | null
+  ) => {
+    visited.fill(0);
+    for (let r = 0; r < rows; r++) {
+      const rowOff = r * cols;
+      const rz = rowZone ? rowZone[r] : 0;
+      for (let c = 0; c < cols; c++) {
+        const idx = rowOff + c;
+        if (visited[idx]) continue;
+        const lo = loArr[idx];
+        const hi = hiArr[idx];
+        if (hi <= lo) continue;
+
+        const cz = colZone ? colZone[c] : 0;
+        let w = 1;
+        // Negative zone marks a cell straddling a band boundary; do not merge across it
+        if (cz >= 0) {
+          while (c + w < cols) {
+            const nIdx = idx + w;
+            if (
+              visited[nIdx] ||
+              loArr[nIdx] !== lo ||
+              hiArr[nIdx] !== hi ||
+              (colZone && colZone[c + w] !== cz)
+            ) {
+              break;
+            }
+            w++;
+          }
+        }
+
+        let h = 1;
+        if (rz >= 0) {
+          while (r + h < rows) {
+            if (rowZone && rowZone[r + h] !== rz) break;
+            const rowBase = (r + h) * cols + c;
+            let match = true;
+            for (let dc = 0; dc < w; dc++) {
+              const nIdx = rowBase + dc;
+              if (visited[nIdx] || loArr[nIdx] !== lo || hiArr[nIdx] !== hi) {
+                match = false;
+                break;
+              }
+            }
+            if (!match) break;
+            h++;
+          }
+        }
+
+        for (let dr = 0; dr < h; dr++) {
+          visited.fill(1, (r + dr) * cols + c, (r + dr) * cols + c + w);
+        }
+
+        emitPrism(xPos[c], yPos[r + h], xPos[c + w], yPos[r], zAt(lo), zAt(hi));
       }
+    }
+  };
+
+  if (!hasChamfer || efLayer <= 0) {
+    // No active chamfer — single full-panel greedy merge pass!
+    greedyMergePass(loLayers, hiLayers, null, null);
+  } else {
+    // Split into chamfered slice [lo, min(hi, efLayer)] and unchamfered slice [max(lo, efLayer), hi].
+    // The unchamfered slice (above efZ) has inset=0 everywhere and greedy-merges across the full panel.
+    // The chamfered slice greedy-merges within piecewise-linear seam-band zones so the tilted
+    // seam chamfer surface is 100% geometrically identical to per-cell prisms.
+    const chamLo = new Uint8Array(cellCount);
+    const chamHi = new Uint8Array(cellCount);
+    const upperLo = new Uint8Array(cellCount);
+    const upperHi = new Uint8Array(cellCount);
+    let hasChamCells = false;
+    let hasUpperCells = false;
+
+    for (let i = 0; i < cellCount; i++) {
+      const lo = loLayers[i];
+      const hi = hiLayers[i];
+      if (hi <= lo) continue;
+      if (lo < efLayer) {
+        chamLo[i] = lo;
+        chamHi[i] = hi < efLayer ? hi : efLayer;
+        hasChamCells = true;
+      }
+      if (hi > efLayer) {
+        upperLo[i] = lo > efLayer ? lo : efLayer;
+        upperHi[i] = hi;
+        hasUpperCells = true;
+      }
+    }
+
+    if (hasChamCells) {
+      // Conservative outer band width covering all z in [0, efZ)
+      const maxBand = Math.min(Math.min(widthMm, heightMm) * 0.25, Math.max(0.8, efMm * 3));
+      const colZone = new Int32Array(cols);
+      for (let c = 0; c < cols; c++) {
+        const cx0 = xPos[c];
+        const cx1 = xPos[c + 1];
+        const inLeft = seams.left && cx0 < maxBand - 1e-6;
+        const inRight = seams.right && cx1 > widthMm - maxBand + 1e-6;
+        if (inLeft || inRight) {
+          // Keep narrow seam-band cells unmerged along the seam-normal axis to preserve exact chamfer slope
+          colZone[c] = -(c + 1);
+        } else {
+          colZone[c] = 1;
+        }
+      }
+      const rowZone = new Int32Array(rows);
+      for (let r = 0; r < rows; r++) {
+        const cy1 = yPos[r];
+        const cy0 = yPos[r + 1];
+        const inBot = seams.bot && cy0 < maxBand - 1e-6;
+        const inTop = seams.top && cy1 > heightMm - maxBand + 1e-6;
+        if (inBot || inTop) {
+          rowZone[r] = -(r + 1);
+        } else {
+          rowZone[r] = 1;
+        }
+      }
+      greedyMergePass(chamLo, chamHi, colZone, rowZone);
+    }
+
+    if (hasUpperCells) {
+      greedyMergePass(upperLo, upperHi, null, null);
     }
   }
 
   return {
-    vertices: new Float32Array(vertCoords),
-    triangles: new Uint32Array(triIndices),
+    vertices: verts.subarray(0, vLen),
+    triangles: tris.subarray(0, tLen),
   };
 }
 
@@ -3809,28 +4077,170 @@ function fmt(n: number): string {
   return Number(n.toFixed(4)).toString();
 }
 
-function meshToXml(mesh: MeshData): string {
-  const { vertices, triangles } = mesh;
-  const vCount = vertices.length / 3;
-  const tCount = triangles.length / 3;
-  const vLines = new Array<string>(vCount);
-  for (let v = 0; v < vCount; v++) {
-    const o = v * 3;
-    vLines[v] = `<vertex x="${fmt(vertices[o])}" y="${fmt(vertices[o + 1])}" z="${fmt(vertices[o + 2])}"/>`;
+const xmlEncoder = new TextEncoder();
+const XML_MODEL_HEADER = xmlEncoder.encode(
+  `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p">\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <resources>\n`
+);
+const XML_MODEL_FOOTER = xmlEncoder.encode(` </resources>\n <build/>\n</model>`);
+const XML_MESH_OPEN = xmlEncoder.encode(`      <mesh>\n        <vertices>\n`);
+const XML_VERTS_TO_TRIS = xmlEncoder.encode(`        </vertices>\n        <triangles>\n`);
+const XML_MESH_CLOSE = xmlEncoder.encode(`        </triangles>\n      </mesh>\n  </object>\n`);
+
+/**
+ * Direct ASCII UTF-8 byte-buffer writer for 3MF object XML models.
+ * Inlines constant XML tag bytes and numeric formatting with a single bounds check
+ * per vertex/triangle, avoiding JS string allocation and UTF-8 re-encoding.
+ */
+function buildObjectModelXmlBytes(
+  parts: Array<{ partId: number; mesh: MeshData }>
+): Uint8Array {
+  let totalVerts = 0;
+  let totalTris = 0;
+  for (const p of parts) {
+    totalVerts += p.mesh.vertices.length / 3;
+    totalTris += p.mesh.triangles.length / 3;
   }
-  const tLines = new Array<string>(tCount);
-  for (let t = 0; t < tCount; t++) {
-    const o = t * 3;
-    tLines[t] = `<triangle v1="${triangles[o]}" v2="${triangles[o + 1]}" v3="${triangles[o + 2]}"/>`;
+  // Exact-ish upper bound so we almost never reallocate:
+  // max vertex line ~64 bytes, max triangle line ~52 bytes
+  let cap = Math.max(4096, totalVerts * 68 + totalTris * 56 + parts.length * 256 + 512);
+  let buf = new Uint8Array(cap);
+  let pos = 0;
+  const digitTmp = new Uint8Array(24);
+
+  const grow = (needed: number) => {
+    while (cap < needed) cap *= 2;
+    const next = new Uint8Array(cap);
+    next.set(buf.subarray(0, pos));
+    buf = next;
+  };
+
+  const writeBytes = (src: Uint8Array) => {
+    if (pos + src.byteLength > cap) grow(pos + src.byteLength);
+    buf.set(src, pos);
+    pos += src.byteLength;
+  };
+
+  const writeUintUnchecked = (val: number) => {
+    let n = val >>> 0;
+    if (n < 10) {
+      buf[pos++] = 48 + n;
+      return;
+    }
+    let dLen = 0;
+    while (n > 0) {
+      const q = (n / 10) | 0;
+      digitTmp[dLen++] = 48 + (n - q * 10);
+      n = q;
+    }
+    while (dLen > 0) {
+      buf[pos++] = digitTmp[--dLen];
+    }
+  };
+
+  const writeFixed4Unchecked = (val: number) => {
+    let scaled = Math.round(val * 10000);
+    if (scaled === 0) {
+      buf[pos++] = 48;
+      return;
+    }
+    if (scaled < 0) {
+      buf[pos++] = 45; // '-'
+      scaled = -scaled;
+    }
+    const intPart = Math.floor(scaled / 10000);
+    let fracPart = scaled - intPart * 10000;
+
+    if (intPart < 10) {
+      buf[pos++] = 48 + intPart;
+    } else {
+      let n = intPart;
+      let dLen = 0;
+      while (n > 0) {
+        const q = (n / 10) | 0;
+        digitTmp[dLen++] = 48 + (n - q * 10);
+        n = q;
+      }
+      while (dLen > 0) {
+        buf[pos++] = digitTmp[--dLen];
+      }
+    }
+
+    if (fracPart !== 0) {
+      buf[pos++] = 46; // '.'
+      const d0 = (fracPart / 1000) | 0;
+      fracPart -= d0 * 1000;
+      const d1 = (fracPart / 100) | 0;
+      fracPart -= d1 * 100;
+      const d2 = (fracPart / 10) | 0;
+      const d3 = fracPart - d2 * 10;
+      buf[pos++] = 48 + d0;
+      if (d1 !== 0 || d2 !== 0 || d3 !== 0) {
+        buf[pos++] = 48 + d1;
+        if (d2 !== 0 || d3 !== 0) {
+          buf[pos++] = 48 + d2;
+          if (d3 !== 0) {
+            buf[pos++] = 48 + d3;
+          }
+        }
+      }
+    }
+  };
+
+  writeBytes(XML_MODEL_HEADER);
+
+  for (const { partId, mesh } of parts) {
+    writeBytes(
+      xmlEncoder.encode(`  <object id="${partId}" p:UUID="${makeUuid('81cb', partId)}" type="model">\n`)
+    );
+    writeBytes(XML_MESH_OPEN);
+
+    const { vertices, triangles } = mesh;
+    const vLen = vertices.length;
+    for (let o = 0; o < vLen; o += 3) {
+      if (pos + 96 > cap) grow(pos + 96);
+      // <vertex x="
+      buf[pos++] = 60; buf[pos++] = 118; buf[pos++] = 101; buf[pos++] = 114;
+      buf[pos++] = 116; buf[pos++] = 101; buf[pos++] = 120; buf[pos++] = 32;
+      buf[pos++] = 120; buf[pos++] = 61; buf[pos++] = 34;
+      writeFixed4Unchecked(vertices[o]);
+      // " y="
+      buf[pos++] = 34; buf[pos++] = 32; buf[pos++] = 121; buf[pos++] = 61; buf[pos++] = 34;
+      writeFixed4Unchecked(vertices[o + 1]);
+      // " z="
+      buf[pos++] = 34; buf[pos++] = 32; buf[pos++] = 122; buf[pos++] = 61; buf[pos++] = 34;
+      writeFixed4Unchecked(vertices[o + 2]);
+      // "/>\n
+      buf[pos++] = 34; buf[pos++] = 47; buf[pos++] = 62; buf[pos++] = 10;
+    }
+
+    writeBytes(XML_VERTS_TO_TRIS);
+
+    const tLen = triangles.length;
+    for (let o = 0; o < tLen; o += 3) {
+      if (pos + 80 > cap) grow(pos + 80);
+      // <triangle v1="
+      buf[pos++] = 60; buf[pos++] = 116; buf[pos++] = 114; buf[pos++] = 105;
+      buf[pos++] = 97; buf[pos++] = 110; buf[pos++] = 103; buf[pos++] = 108;
+      buf[pos++] = 101; buf[pos++] = 32; buf[pos++] = 118; buf[pos++] = 49;
+      buf[pos++] = 61; buf[pos++] = 34;
+      writeUintUnchecked(triangles[o]);
+      // " v2="
+      buf[pos++] = 34; buf[pos++] = 32; buf[pos++] = 118; buf[pos++] = 50;
+      buf[pos++] = 61; buf[pos++] = 34;
+      writeUintUnchecked(triangles[o + 1]);
+      // " v3="
+      buf[pos++] = 34; buf[pos++] = 32; buf[pos++] = 118; buf[pos++] = 51;
+      buf[pos++] = 61; buf[pos++] = 34;
+      writeUintUnchecked(triangles[o + 2]);
+      // "/>\n
+      buf[pos++] = 34; buf[pos++] = 47; buf[pos++] = 62; buf[pos++] = 10;
+    }
+
+    writeBytes(XML_MESH_CLOSE);
   }
-  return `      <mesh>
-        <vertices>
-${vLines.join('\n')}
-        </vertices>
-        <triangles>
-${tLines.join('\n')}
-        </triangles>
-      </mesh>`;
+
+  writeBytes(XML_MODEL_FOOTER);
+  return buf.subarray(0, pos);
 }
 
 function makeUuid(tag: string, id: number): string {
@@ -3997,7 +4407,7 @@ export async function generateMultiMaterial3mfBlob(
   metadata: PrintMetadata,
   options?: { plateWidthMm?: number; plateHeightMm?: number }
 ): Promise<Blob> {
-  const zip = new JSZip();
+  const zipEntries: FastZipEntry[] = [];
 
   const contentTypes = `<?xml version="1.0" encoding="UTF-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -4040,15 +4450,11 @@ export async function generateMultiMaterial3mfBlob(
     const nonEmptyParts = group.parts.filter((p) => p.mesh.triangles.length > 0);
     if (nonEmptyParts.length === 0) continue;
 
-    // Bambu Studio's Metadata/layer_config_ranges.xml references 1-based sequential object indices
-    // (NOT the XML resource parentId). Track them here for panel/swatch objects.
     seqObjIdx += 1;
     if (!group.skipLayerRanges) {
       panelRangeObjectIds.push(seqObjIdx);
     }
 
-    // Put each assembly object's sub-meshes inside its own /3D/Objects/object_N.model
-    // matching native Bambu Studio 02.09.02.65 production extension format.
     const objFileName = `object_${nextObjFileIdx}.model`;
     const objRelPath = `/3D/Objects/${objFileName}`;
     modelRelLines.push(
@@ -4056,7 +4462,7 @@ export async function generateMultiMaterial3mfBlob(
     );
     nextObjFileIdx += 1;
 
-    const partResourceChunks: string[] = [];
+    const xmlParts: Array<{ partId: number; mesh: MeshData }> = [];
     const componentLines: string[] = [];
     const partConfigLines: string[] = [];
     let totalFaceCount = 0;
@@ -4065,11 +4471,7 @@ export async function generateMultiMaterial3mfBlob(
       const partId = nextId++;
       const faceCount = Math.floor(part.mesh.triangles.length / 3);
       totalFaceCount += faceCount;
-      partResourceChunks.push(
-        `  <object id="${partId}" p:UUID="${makeUuid('81cb', partId)}" type="model">
-${meshToXml(part.mesh)}
-  </object>`
-      );
+      xmlParts.push({ partId, mesh: part.mesh });
       componentLines.push(
         `    <component p:path="${objRelPath}" objectid="${partId}" p:UUID="${makeUuid('b206', partId)}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>`
       );
@@ -4083,15 +4485,10 @@ ${meshToXml(part.mesh)}
       );
     }
 
-    const objectModelXml = `<?xml version="1.0" encoding="UTF-8"?>
-<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p">
- <metadata name="BambuStudio:3mfVersion">1</metadata>
- <resources>
-${partResourceChunks.join('\n')}
- </resources>
- <build/>
-</model>`;
-    zip.folder('3D')?.folder('Objects')?.file(objFileName, objectModelXml);
+    zipEntries.push({
+      name: `3D/Objects/${objFileName}`,
+      data: buildObjectModelXmlBytes(xmlParts),
+    });
 
     const parentId = nextId++;
     objResourceLines.push(
@@ -4206,8 +4603,6 @@ ${configObjects.join('\n')}${plateXmlChunks.length > 0 ? '\n' + plateXmlChunks.j
   </header>
 </config>`;
 
-  // Use the genuine Bambu Studio 02.09.02.65 P1S template so all 600+ keys and
-  // per-filament arrays are strictly synchronized and never trigger OOB crashes.
   const projectSettingsConfig = buildBambuProjectSettings(plateW, plateH, metadata);
 
   const filamentSeqObj: Record<string, { nozzle_sequence: number[]; optimal_assignment: number[]; sequence: number[] }> = {};
@@ -4219,16 +4614,17 @@ ${configObjects.join('\n')}${plateXmlChunks.length > 0 ? '\n' + plateXmlChunks.j
     filamentSeqObj.plate_1 = { nozzle_sequence: [], optimal_assignment: [], sequence: [] };
   }
 
-  zip.file('[Content_Types].xml', contentTypes);
-  zip.folder('_rels')?.file('.rels', rels);
-  zip.folder('3D')?.file('3dmodel.model', modelXml);
-  zip.folder('3D')?.folder('_rels')?.file('3dmodel.model.rels', modelRelsXml);
-  zip.folder('Metadata')?.file('model_settings.config', modelSettingsConfig);
-  zip.folder('Metadata')?.file('slice_info.config', sliceInfoConfig);
-  zip.folder('Metadata')?.file('project_settings.config', projectSettingsConfig);
-  zip.folder('Metadata')?.file('filament_sequence.json', JSON.stringify(filamentSeqObj));
+  zipEntries.push(
+    { name: '[Content_Types].xml', data: contentTypes },
+    { name: '_rels/.rels', data: rels },
+    { name: '3D/3dmodel.model', data: modelXml },
+    { name: '3D/_rels/3dmodel.model.rels', data: modelRelsXml },
+    { name: 'Metadata/model_settings.config', data: modelSettingsConfig },
+    { name: 'Metadata/slice_info.config', data: sliceInfoConfig },
+    { name: 'Metadata/project_settings.config', data: projectSettingsConfig },
+    { name: 'Metadata/filament_sequence.json', data: JSON.stringify(filamentSeqObj) }
+  );
 
-  // Embed native Bambu Studio Height Range Modifiers when variableLayerHeights is enabled
   if (metadata.variableLayerHeights && panelRangeObjectIds.length > 0) {
     const schedule = getLayerHeightSchedule({
       ...metadata,
@@ -4243,11 +4639,11 @@ ${configObjects.join('\n')}${plateXmlChunks.length > 0 ? '\n' + plateXmlChunks.j
         return ` <object id="${seqId}">\n${rangeBlocks.join('\n')}\n </object>`;
       });
       const layerRangesXml = `<?xml version="1.0" encoding="utf-8"?>\n<objects>\n${objBlocks.join('\n')}\n</objects>\n`;
-      zip.folder('Metadata')?.file('layer_config_ranges.xml', layerRangesXml);
+      zipEntries.push({ name: 'Metadata/layer_config_ranges.xml', data: layerRangesXml });
     }
   }
 
-  return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 5 } });
+  return buildFastZipBlob(zipEntries);
 }
 
 /** Merge copies of `baseMesh` placed at XY offsets into a single MeshData. */
@@ -4423,22 +4819,33 @@ export async function exportPerPanelMultiPlateZip(
   layout: LayoutConfig,
   filament: FilamentConfig
 ): Promise<Blob> {
-  const zip = new JSZip();
   let totalKeys = 0;
-
   for (const proj of panelProjects) {
-    const { blob } = await buildMultiPlateProject3mf(
-      proj.segments,
-      layout,
-      filament,
-      proj.keyCount
-    );
-    zip.file(`${proj.name}.3mf`, blob);
     totalKeys += proj.keyCount;
   }
 
-  zip.file('PRINT_INSTRUCTIONS.txt', buildPrintInstructions(panels, layout, filament, totalKeys));
-  return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 5 } });
+  const entries: FastZipEntry[] = await Promise.all(
+    panelProjects.map(async (proj): Promise<FastZipEntry> => {
+      const { blob } = await buildMultiPlateProject3mf(
+        proj.segments,
+        layout,
+        filament,
+        proj.keyCount
+      );
+      return {
+        name: `${proj.name}.3mf`,
+        data: blob,
+        compress: false, // Already DEFLATE-compressed .3mf
+      };
+    })
+  );
+
+  entries.push({
+    name: 'PRINT_INSTRUCTIONS.txt',
+    data: buildPrintInstructions(panels, layout, filament, totalKeys),
+    compress: true,
+  });
+  return buildFastZipBlob(entries);
 }
 
 /**
@@ -4608,7 +5015,6 @@ export async function generateAllPanelsZip(
   filament: FilamentConfig,
   totalKeys: number
 ): Promise<Blob> {
-  const zip = new JSZip();
   const geomForZip = resolveConnectorGeometry(filament, {
     connectorStyle: layout.connectorStyle,
     connectorPocketDepthMm: layout.connectorPocketDepthMm,
@@ -4634,13 +5040,15 @@ export async function generateAllPanelsZip(
     profileName: filament.profileName,
   };
 
-  for (const item of fileGroups) {
-    const blob = await generateMultiMaterial3mfBlob([item.group], {
-      ...metadata,
-      title: item.group.name,
-    });
-    zip.file(item.filename, blob);
-  }
+  const entries: FastZipEntry[] = await Promise.all(
+    fileGroups.map(async (item): Promise<FastZipEntry> => {
+      const blob = await generateMultiMaterial3mfBlob([item.group], {
+        ...metadata,
+        title: item.group.name,
+      });
+      return { name: item.filename, data: blob, compress: false };
+    })
+  );
 
   if (totalKeys > 0 && filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)) {
     if (layout.connectorStyle === 'tab-hook') {
@@ -4667,7 +5075,7 @@ export async function generateAllPanelsZip(
         title: 'PanelForge Hooked Split Tabs',
         useGrayFilament: false,
       });
-      zip.file('connector_tabs.3mf', tabsBlob);
+      entries.push({ name: 'connector_tabs.3mf', data: tabsBlob, compress: false });
     } else if (layout.connectorStyle === 'tab-dovetail') {
       const tabMesh = buildTabDovetailConnectorMesh();
       const tabGroups: ExportObjectGroup[] = [];
@@ -4688,7 +5096,7 @@ export async function generateAllPanelsZip(
         title: 'PanelForge Rigid Dovetail Tabs',
         useGrayFilament: false,
       });
-      zip.file('connector_tabs.3mf', tabsBlob);
+      entries.push({ name: 'connector_tabs.3mf', data: tabsBlob, compress: false });
     } else {
       const keyMesh = buildConnectorKeyMesh(geomForZip.keyTotalHeightMm, layout.connectorClearanceMm, {
         pocketDepthMm: geomForZip.pocketDepthMm,
@@ -4712,12 +5120,16 @@ export async function generateAllPanelsZip(
         title: 'PanelForge Connector Keys',
         useGrayFilament: false,
       });
-      zip.file('connector_keys.3mf', keysBlob);
+      entries.push({ name: 'connector_keys.3mf', data: keysBlob, compress: false });
     }
   }
 
-  zip.file('PRINT_INSTRUCTIONS.txt', buildPrintInstructions(panels, layout, filament, totalKeys));
-  return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 5 } });
+  entries.push({
+    name: 'PRINT_INSTRUCTIONS.txt',
+    data: buildPrintInstructions(panels, layout, filament, totalKeys),
+    compress: true,
+  });
+  return buildFastZipBlob(entries);
 }
 
 export function mergeMeshData(meshes: MeshData[]): MeshData {
