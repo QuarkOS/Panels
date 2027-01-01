@@ -53,7 +53,7 @@ export function InspectorPrintTab({
   return (
     <>
       <div className="section">
-        <h3 className="section-title">Orientation &amp; layers</h3>
+        <h2 className="section-title">Orientation &amp; layers</h2>
         <Field label="Print orientation">
           {(id) => (
             <select
@@ -218,9 +218,9 @@ export function InspectorPrintTab({
 
       <div className="section">
         <div className="field-row" style={{ marginBottom: 8 }}>
-          <h3 className="section-title" style={{ margin: 0 }}>
+          <h2 className="section-title" style={{ margin: 0 }}>
             Filament bleed
-          </h3>
+          </h2>
           <button type="button" className="link-inline" onClick={onOpenCalibration}>
             Calibrate swatch
           </button>

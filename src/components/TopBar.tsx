@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ExportProgress } from '../types';
+import { handleMenuKeyDown } from './tablistKeyboard';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'restored' | 'unavailable';
 
@@ -66,6 +67,15 @@ export function TopBar({
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement>(null);
+  const exportTriggerRef = useRef<HTMLButtonElement>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+
+  const closeMenu = (restoreFocus = false) => {
+    setMenuOpen(false);
+    if (restoreFocus) {
+      exportTriggerRef.current?.focus();
+    }
+  };
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -75,7 +85,10 @@ export function TopBar({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeMenu(true);
+      }
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -84,6 +97,19 @@ export function TopBar({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [menuOpen]);
+
+  const openMenuAndFocusFirst = () => {
+    const existingFirst = exportMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
+    if (menuOpen && existingFirst) {
+      existingFirst.focus();
+      return;
+    }
+    setMenuOpen(true);
+    requestAnimationFrame(() => {
+      const firstItem = exportMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
+      firstItem?.focus();
+    });
+  };
 
   const runExport = (fn: () => void) => {
     setMenuOpen(false);
@@ -107,7 +133,7 @@ export function TopBar({
   return (
     <header className="topbar">
       <div className="topbar-left">
-        <div className="brand-mark">
+        <h1 className="brand-mark">
           <span className="brand-icon" aria-hidden="true">
             <span />
             <span />
@@ -115,14 +141,14 @@ export function TopBar({
             <span />
           </span>
           <span>PanelForge</span>
-        </div>
+        </h1>
         <button
           type="button"
           className="btn"
           onClick={onUploadClick}
           title="Upload an image or press Ctrl+V anywhere to paste"
         >
-          <Upload size={14} />
+          <Upload size={14} aria-hidden="true" />
           <span>Load image</span>
         </button>
         <button
@@ -131,7 +157,7 @@ export function TopBar({
           onClick={onSaveConfig}
           title="Save image, custom panel boxes, and all settings as a .json config"
         >
-          <Save size={14} />
+          <Save size={14} aria-hidden="true" />
           <span>Save config</span>
         </button>
         <button
@@ -140,7 +166,7 @@ export function TopBar({
           onClick={onImportConfigClick}
           title="Import a previously saved .json config file"
         >
-          <FolderOpen size={14} />
+          <FolderOpen size={14} aria-hidden="true" />
           <span>Import config</span>
         </button>
         <div className="topbar-history" role="group" aria-label="History">
@@ -152,7 +178,7 @@ export function TopBar({
             title="Undo (Ctrl+Z)"
             aria-label="Undo"
           >
-            <Undo2 size={14} />
+            <Undo2 size={14} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -162,7 +188,7 @@ export function TopBar({
             title="Redo (Ctrl+Shift+Z)"
             aria-label="Redo"
           >
-            <Redo2 size={14} />
+            <Redo2 size={14} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -231,19 +257,35 @@ export function TopBar({
         ) : (
           <>
             <button
+              ref={exportTriggerRef}
               type="button"
               className="btn btn-primary"
               onClick={() => setMenuOpen((v) => !v)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  openMenuAndFocusFirst();
+                } else if (e.key === 'Escape' && menuOpen) {
+                  e.preventDefault();
+                  closeMenu(true);
+                }
+              }}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
             >
-              <Download size={14} />
+              <Download size={14} aria-hidden="true" />
               <span>{isMultiPanel ? `Export (${panelCount} panels)` : 'Export .3MF'}</span>
-              <ChevronDown size={14} />
+              <ChevronDown size={14} aria-hidden="true" />
             </button>
 
             {menuOpen && (
-              <div className="export-popover" role="menu" aria-label="Export formats">
+              <div
+                ref={exportMenuRef}
+                className="export-popover"
+                role="menu"
+                aria-label="Export formats"
+                onKeyDown={(e) => handleMenuKeyDown(e, () => closeMenu(true))}
+              >
                 <button
                   type="button"
                   role="menuitem"

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Focus, RotateCcw } from 'lucide-react';
 import * as THREE from 'three';
 import type {
@@ -52,12 +52,15 @@ export function Preview3D({
   onSelectPanel,
   onPreviewQualityChange,
 }: Preview3DProps) {
+  const qualityId = useId();
+  const depthId = useId();
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const threeRef = useRef<ThreeRuntime | null>(null);
   const [showBack, setShowBack] = useState(false);
   const [exaggeration, setExaggeration] = useState(filament.orientation === 'face-down' ? 1.5 : 3.5);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [contextRestoreCount, setContextRestoreCount] = useState(0);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   const isFaceDown = filament.orientation === 'face-down';
 
@@ -437,6 +440,64 @@ export function Preview3D({
     orbitRef.current.phi = DEFAULT_PHI;
     orbitRef.current.radius = getDefaultRadius(panel.widthMm, panel.heightMm);
     threeRef.current?.renderNow();
+    setLiveAnnouncement('3D camera view reset');
+  };
+
+  const handleCanvasKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const orbitStep = e.shiftKey ? 0.05 : 0.14;
+    const zoomStep = e.shiftKey ? 15 : 40;
+    const key = e.key;
+
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      e.preventDefault();
+      orbitRef.current.theta += key === 'ArrowLeft' ? orbitStep : -orbitStep;
+      threeRef.current?.scheduleRender();
+      setLiveAnnouncement(
+        `Rotated 3D view ${key === 'ArrowLeft' ? 'left' : 'right'}`
+      );
+      return;
+    }
+
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
+      e.preventDefault();
+      const delta = key === 'ArrowUp' ? -orbitStep : orbitStep;
+      orbitRef.current.phi = Math.max(
+        0.18,
+        Math.min(Math.PI / 2 - 0.04, orbitRef.current.phi + delta)
+      );
+      threeRef.current?.scheduleRender();
+      setLiveAnnouncement(
+        `Tilted 3D view ${key === 'ArrowUp' ? 'up' : 'down'}`
+      );
+      return;
+    }
+
+    if (key === '+' || key === '=' || key === '-' || key === '_') {
+      e.preventDefault();
+      const zoomingIn = key === '+' || key === '=';
+      orbitRef.current.radius = Math.max(
+        80,
+        Math.min(1100, orbitRef.current.radius + (zoomingIn ? -zoomStep : zoomStep))
+      );
+      threeRef.current?.scheduleRender();
+      setLiveAnnouncement(zoomingIn ? 'Zoomed in 3D view' : 'Zoomed out 3D view');
+      return;
+    }
+
+    if (key === 'r' || key === 'R' || key === '0') {
+      e.preventDefault();
+      handleResetView();
+      return;
+    }
+
+    if ((key === 'f' || key === 'F') && isFaceDown) {
+      e.preventDefault();
+      setShowBack((prev) => {
+        const next = !prev;
+        setLiveAnnouncement(next ? 'Showing back with connector pockets' : 'Showing front face');
+        return next;
+      });
+    }
   };
 
   const panelIdx = Math.max(0, panels.findIndex((p) => p.id === selectedPanelId));
@@ -457,7 +518,16 @@ export function Preview3D({
         </div>
       </div>
       <div className="relief-canvas-wrap">
-        <div ref={canvasHostRef} style={{ width: '100%', height: '100%' }} />
+        <div
+          ref={canvasHostRef}
+          className="relief-canvas-host"
+          role="group"
+          aria-roledescription="3D panel preview"
+          aria-label={`Panel ${panelIdx + 1} 3D preview. Use arrow keys to orbit, plus or minus to zoom, R to reset view${isFaceDown ? ', F to flip front and back' : ''}.`}
+          tabIndex={0}
+          onKeyDown={handleCanvasKeyDown}
+          style={{ width: '100%', height: '100%' }}
+        />
         {webglError && (
           <div
             role="alert"
@@ -483,9 +553,10 @@ export function Preview3D({
               type="button"
               className="btn"
               style={{ height: 26, padding: '0 10px' }}
+              aria-pressed={showBack}
               onClick={() => setShowBack((v) => !v)}
             >
-              <RotateCcw size={12} />
+              <RotateCcw size={12} aria-hidden="true" />
               <span>{showBack ? 'Showing back (pockets)' : 'Flip to back'}</span>
             </button>
           )}
@@ -495,7 +566,7 @@ export function Preview3D({
             style={{ height: 26, padding: '0 10px' }}
             onClick={handleResetView}
           >
-            <Focus size={12} />
+            <Focus size={12} aria-hidden="true" />
             <span>Reset view</span>
           </button>
           <span>{panel.cols}×{panel.rows} px</span>
@@ -503,8 +574,9 @@ export function Preview3D({
         </div>
         <div className="relief-control" style={{ gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span>Quality</span>
+            <label htmlFor={qualityId}>Quality</label>
             <select
+              id={qualityId}
               className="select"
               style={{ height: 26, padding: '0 8px', width: 'auto' }}
               value={previewQuality}
@@ -516,8 +588,9 @@ export function Preview3D({
             </select>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span>Depth</span>
+            <label htmlFor={depthId}>Depth</label>
             <input
+              id={depthId}
               type="range"
               min={1}
               max={8}
@@ -529,6 +602,9 @@ export function Preview3D({
             <span className="tabular">{exaggeration.toFixed(1)}×</span>
           </div>
         </div>
+      </div>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
       </div>
     </div>
   );

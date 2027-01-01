@@ -1,6 +1,7 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useId, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, RotateCcw, X } from 'lucide-react';
 import { Field } from './Field';
+import { handleTabListKeyDown } from './tablistKeyboard';
 import type {
   ConnectorStyle,
   ExportProgress,
@@ -117,6 +118,7 @@ export function Inspector({
   onBeginGesture,
   onEndGesture,
 }: InspectorProps) {
+  const tabsIdPrefix = useId();
   const [sizeMode, setSizeMode] = useState<'wall' | 'panel'>('wall');
   const [toneOpen, setToneOpen] = useState(true);
   const [plateFitOpen, setPlateFitOpen] = useState(false);
@@ -206,37 +208,50 @@ export function Inspector({
     onLayoutChange({ panelWidthMm: nextPanelW, panelHeightMm: nextPanelH });
   };
 
+  const inspectorTabs: ReadonlyArray<{ id: InspectorTab; label: string }> = [
+    { id: 'panels', label: 'Panels' },
+    { id: 'print', label: 'Print' },
+  ];
+  const inspectorTabIds = inspectorTabs.map((t) => t.id);
+  const inspectorPanelId = `${tabsIdPrefix}-tabpanel`;
+
   return (
     <aside className="inspector" aria-label="Panel and print settings">
-      <div className="inspector-tabs two-up" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'panels'}
-          className={`tab-btn ${activeTab === 'panels' ? 'active' : ''}`}
-          onClick={() => onTabChange('panels')}
-        >
-          Panels
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'print'}
-          className={`tab-btn ${activeTab === 'print' ? 'active' : ''}`}
-          onClick={() => onTabChange('print')}
-        >
-          Print
-        </button>
+      <div className="inspector-tabs two-up" role="tablist" aria-label="Inspector sections">
+        {inspectorTabs.map((tab, idx) => {
+          const isSelected = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              id={`${tabsIdPrefix}-tab-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              aria-controls={inspectorPanelId}
+              tabIndex={isSelected ? 0 : -1}
+              className={`tab-btn ${isSelected ? 'active' : ''}`}
+              onClick={() => onTabChange(tab.id)}
+              onKeyDown={(e) => handleTabListKeyDown(e, inspectorTabIds, idx, onTabChange)}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      <div className="inspector-scroll">
+      <div
+        id={inspectorPanelId}
+        role="tabpanel"
+        aria-labelledby={`${tabsIdPrefix}-tab-${activeTab}`}
+        className="inspector-scroll"
+      >
         {activeTab === 'panels' && (
           <>
             <div className="section">
               <div className="field-row" style={{ marginBottom: 10 }}>
-                <h3 className="section-title" style={{ margin: 0 }}>
+                <h2 className="section-title" style={{ margin: 0 }}>
                   Size &amp; layout
-                </h3>
+                </h2>
                 <div className="segmented segmented-compact" role="group" aria-label="Sizing unit mode">
                   <button
                     type="button"
@@ -464,9 +479,9 @@ export function Inspector({
             {selectedPanel && (
               <div className="section">
                 <div className="field-row" style={{ marginBottom: 8 }}>
-                  <h3 className="section-title" style={{ margin: 0 }}>
+                  <h2 className="section-title" style={{ margin: 0 }}>
                     Panel {selectedIndex + 1}
-                  </h3>
+                  </h2>
                   <button type="button" className="link-inline" onClick={onOpenCropPanels}>
                     Crop panels
                   </button>
@@ -704,9 +719,9 @@ export function Inspector({
             <div className="section">
               {hasPanelSplits ? (
                 <div className="field-row" style={{ marginBottom: 10 }}>
-                  <h3 className="section-title" style={{ margin: 0 }}>
+                  <h2 className="section-title" style={{ margin: 0 }}>
                     Sections &amp; connectors
-                  </h3>
+                  </h2>
                   <span className="plate-status-badge split tabular">Splits across plates</span>
                 </div>
               ) : (
