@@ -12,12 +12,6 @@ import type {
   ViewMode,
   WallOverlayMode,
 } from './types';
-import {
-  buildProjectConfigJson,
-  loadImageFromDataUrl,
-  mergeImportedFilament,
-  parseProjectConfig,
-} from './lib/projectConfig';
 import { loadCalibrationProfile } from './lib/calibration';
 import {
   adjustCropBoxAspect,
@@ -31,7 +25,7 @@ import {
   downloadBlob,
   isConnectorEnabled,
 } from './lib/panelPlanning';
-import { ExportWorkerClient } from './lib/exportClient';
+import type { ExportWorkerClient } from './lib/exportClient';
 import { PanelPreviewCache } from './lib/previewCache';
 import { createSampleArtworkCanvas } from './lib/sampleArt';
 import {
@@ -506,19 +500,16 @@ export function App() {
     previewCacheRef.current = new PanelPreviewCache(96);
   }
   const exportClientRef = useRef<ExportWorkerClient | null>(null);
-  if (!exportClientRef.current) {
-    exportClientRef.current = new ExportWorkerClient();
-  }
 
   useEffect(() => {
-    const client = exportClientRef.current;
     return () => {
-      client?.dispose();
+      exportClientRef.current?.dispose();
     };
   }, []);
 
-  const handleSaveConfig = useCallback(() => {
+  const handleSaveConfig = useCallback(async () => {
     try {
+      const { buildProjectConfigJson } = await import('./lib/projectConfig');
       const json = buildProjectConfigJson(sourceCanvas, layout, panels, filament, tone);
       const blob = new Blob([json], { type: 'application/json' });
       downloadBlob(blob, `panelforge_config_${panels.length}_panels.json`);
@@ -527,17 +518,24 @@ export function App() {
       setStatusNotice({
         severity: 'error',
         message: `Config save failed: ${getErrorMessage(err, 'Could not export the project config.')}`,
-        onRetry: () => handleSaveConfig(),
+        onRetry: () => {
+          void handleSaveConfig();
+        },
       });
     }
   }, [sourceCanvas, layout, panels, filament, tone]);
 
   const handleImportConfigFile = useCallback(async (file: File) => {
     try {
-      const text = await file.text();
-      const cfg = parseProjectConfig(text);
-      const decodedImg = cfg.imageDataUrl ? await loadImageFromDataUrl(cfg.imageDataUrl) : null;
-      const { nextFilament, keptPaletteName } = mergeImportedFilament(
+      const [text, projectConfig] = await Promise.all([
+        file.text(),
+        import('./lib/projectConfig'),
+      ]);
+      const cfg = projectConfig.parseProjectConfig(text);
+      const decodedImg = cfg.imageDataUrl
+        ? await projectConfig.loadImageFromDataUrl(cfg.imageDataUrl)
+        : null;
+      const { nextFilament, keptPaletteName } = projectConfig.mergeImportedFilament(
         filamentRef.current,
         cfg.filament
       );
@@ -909,41 +907,57 @@ export function App() {
     ) => {
       setIsExporting(true);
       setStatusNotice(null);
-      void exportClientRef.current?.startExport({
-        kind,
-        sourceCanvas,
-        panels,
-        layout,
-        filament,
-        tone,
-        selectedPanelIndex,
-        onProgress: (progress) => {
-          setExportProgress(progress);
-        },
-        onComplete: (message) => {
-          setIsExporting(false);
-          setExportProgress(null);
-          setStatusNotice({
-            severity: 'success',
-            message,
+      void (async () => {
+        try {
+          if (!exportClientRef.current) {
+            const { ExportWorkerClient } = await import('./lib/exportClient');
+            exportClientRef.current = new ExportWorkerClient();
+          }
+          await exportClientRef.current.startExport({
+            kind,
+            sourceCanvas,
+            panels,
+            layout,
+            filament,
+            tone,
+            selectedPanelIndex,
+            onProgress: (progress) => {
+              setExportProgress(progress);
+            },
+            onComplete: (message) => {
+              setIsExporting(false);
+              setExportProgress(null);
+              setStatusNotice({
+                severity: 'success',
+                message,
+              });
+            },
+            onError: (message) => {
+              setIsExporting(false);
+              setExportProgress(null);
+              const prefix =
+                kind === 'connector-coupon'
+                  ? 'Coupon export failed'
+                  : kind === 'selected-svg'
+                    ? 'SVG export failed'
+                    : 'Export failed';
+              setStatusNotice({
+                severity: 'error',
+                message: `${prefix}: ${message}`,
+                onRetry: () => runWorkerExport(kind, selectedPanelIndex),
+              });
+            },
           });
-        },
-        onError: (message) => {
+        } catch (err) {
           setIsExporting(false);
           setExportProgress(null);
-          const prefix =
-            kind === 'connector-coupon'
-              ? 'Coupon export failed'
-              : kind === 'selected-svg'
-                ? 'SVG export failed'
-                : 'Export failed';
           setStatusNotice({
             severity: 'error',
-            message: `${prefix}: ${message}`,
+            message: `Export failed: ${getErrorMessage(err, 'Could not load export worker.')}`,
             onRetry: () => runWorkerExport(kind, selectedPanelIndex),
           });
-        },
-      });
+        }
+      })();
     },
     [sourceCanvas, panels, layout, filament, tone]
   );

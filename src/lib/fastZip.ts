@@ -1,5 +1,3 @@
-import JSZip from 'jszip';
-
 export interface FastZipEntry {
   name: string;
   data: Uint8Array | string | Blob;
@@ -7,41 +5,104 @@ export interface FastZipEntry {
   compress?: boolean;
 }
 
+export interface PreparedFastZipEntry {
+  nameBytes: Uint8Array;
+  uncompressedSize: number;
+  compressedSize: number;
+  crc: number;
+  method: number;
+  chunks: Uint8Array[];
+  /** Populated only when neither node:zlib nor CompressionStream('deflate-raw') is available. */
+  fallbackEntry?: FastZipEntry;
+}
+
 const textEncoder = new TextEncoder();
 
-// Slicing-by-4 IEEE 802.3 CRC-32 lookup tables (4 bytes per iteration)
-const CRC_T0 = new Uint32Array(256);
-const CRC_T1 = new Uint32Array(256);
-const CRC_T2 = new Uint32Array(256);
-const CRC_T3 = new Uint32Array(256);
-for (let i = 0; i < 256; i++) {
-  let c = i;
-  for (let k = 0; k < 8; k++) {
-    c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  }
-  CRC_T0[i] = c >>> 0;
-}
-for (let i = 0; i < 256; i++) {
-  const c1 = CRC_T0[CRC_T0[i] & 0xff] ^ (CRC_T0[i] >>> 8);
-  const c2 = CRC_T0[c1 & 0xff] ^ (c1 >>> 8);
-  const c3 = CRC_T0[c2 & 0xff] ^ (c2 >>> 8);
-  CRC_T1[i] = c1 >>> 0;
-  CRC_T2[i] = c2 >>> 0;
-  CRC_T3[i] = c3 >>> 0;
+interface NodeZlibModule {
+  crc32?: (data: Uint8Array) => number;
+  deflateRaw: (
+    buf: Uint8Array,
+    options: { level?: number; chunkSize?: number; memLevel?: number },
+    cb: (err: Error | null, result: Uint8Array) => void
+  ) => void;
 }
 
+let cachedNodeZlib: NodeZlibModule | null | undefined = undefined;
+function getNodeZlib(): NodeZlibModule | null {
+  if (cachedNodeZlib !== undefined) return cachedNodeZlib;
+  try {
+    const proc = (globalThis as unknown as {
+      process?: {
+        versions?: { node?: string };
+        getBuiltinModule?: (id: string) => unknown;
+      };
+    }).process;
+    if (!proc?.versions?.node || typeof proc.getBuiltinModule !== 'function') {
+      cachedNodeZlib = null;
+      return null;
+    }
+    const mod = proc.getBuiltinModule('node:zlib') as NodeZlibModule | undefined;
+    cachedNodeZlib = mod && typeof mod.deflateRaw === 'function' ? mod : null;
+    return cachedNodeZlib;
+  } catch {
+    cachedNodeZlib = null;
+    return null;
+  }
+}
+
+// Slicing-by-8 IEEE 802.3 CRC-32 lookup tables (8 bytes per iteration)
+const CRC_TABLES: Uint32Array[] = Array.from({ length: 8 }, () => new Uint32Array(256));
+{
+  const t0 = CRC_TABLES[0];
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    t0[i] = c >>> 0;
+  }
+  for (let t = 1; t < 8; t++) {
+    const prev = CRC_TABLES[t - 1];
+    const curr = CRC_TABLES[t];
+    for (let i = 0; i < 256; i++) {
+      curr[i] = (t0[prev[i] & 0xff] ^ (prev[i] >>> 8)) >>> 0;
+    }
+  }
+}
+const CRC_T0 = CRC_TABLES[0];
+const CRC_T1 = CRC_TABLES[1];
+const CRC_T2 = CRC_TABLES[2];
+const CRC_T3 = CRC_TABLES[3];
+const CRC_T4 = CRC_TABLES[4];
+const CRC_T5 = CRC_TABLES[5];
+const CRC_T6 = CRC_TABLES[6];
+const CRC_T7 = CRC_TABLES[7];
+
 function crc32(bytes: Uint8Array): number {
+  const nodeZlib = getNodeZlib();
+  if (nodeZlib?.crc32) {
+    return nodeZlib.crc32(bytes) >>> 0;
+  }
+
   let crc = 0xffffffff;
   const len = bytes.length;
   let i = 0;
-  const limit = len - 3;
-  while (i < limit) {
+  const limit8 = len - 7;
+  while (i < limit8) {
     const b0 = (crc ^ bytes[i]) & 0xff;
     const b1 = ((crc >>> 8) ^ bytes[i + 1]) & 0xff;
     const b2 = ((crc >>> 16) ^ bytes[i + 2]) & 0xff;
     const b3 = ((crc >>> 24) ^ bytes[i + 3]) & 0xff;
-    crc = CRC_T3[b0] ^ CRC_T2[b1] ^ CRC_T1[b2] ^ CRC_T0[b3];
-    i += 4;
+    crc =
+      CRC_T7[b0] ^
+      CRC_T6[b1] ^
+      CRC_T5[b2] ^
+      CRC_T4[b3] ^
+      CRC_T3[bytes[i + 4]] ^
+      CRC_T2[bytes[i + 5]] ^
+      CRC_T1[bytes[i + 6]] ^
+      CRC_T0[bytes[i + 7]];
+    i += 8;
   }
   while (i < len) {
     crc = CRC_T0[(crc ^ bytes[i++]) & 0xff] ^ (crc >>> 8);
@@ -51,13 +112,13 @@ function crc32(bytes: Uint8Array): number {
 
 let cachedSupportsDeflateRaw: boolean | null = null;
 function supportsNativeDeflateRaw(): boolean {
+  if (getNodeZlib() !== null) return true;
   if (cachedSupportsDeflateRaw !== null) return cachedSupportsDeflateRaw;
   try {
     if (typeof CompressionStream === 'undefined') {
       cachedSupportsDeflateRaw = false;
       return false;
     }
-    // Verify 'deflate-raw' is supported by this runtime
     new CompressionStream('deflate-raw');
     cachedSupportsDeflateRaw = true;
     return true;
@@ -67,7 +128,18 @@ function supportsNativeDeflateRaw(): boolean {
   }
 }
 
-async function deflateRawNative(raw: Uint8Array): Promise<Uint8Array> {
+async function deflateRawNativeChunks(raw: Uint8Array): Promise<{ chunks: Uint8Array[]; totalLen: number }> {
+  const nodeZlib = getNodeZlib();
+  if (nodeZlib) {
+    const compressed = await new Promise<Uint8Array>((resolve, reject) => {
+      nodeZlib.deflateRaw(raw, { level: 1, chunkSize: 256 * 1024, memLevel: 9 }, (err, result) => {
+        if (err) reject(err);
+        else resolve(new Uint8Array(result.buffer, result.byteOffset, result.byteLength));
+      });
+    });
+    return { chunks: [compressed], totalLen: compressed.byteLength };
+  }
+
   const cs = new CompressionStream('deflate-raw');
   const writer = cs.writable.getWriter();
   const writePromise = writer.write(raw as Uint8Array<ArrayBuffer>).then(() => writer.close());
@@ -82,15 +154,7 @@ async function deflateRawNative(raw: Uint8Array): Promise<Uint8Array> {
     totalLen += value.byteLength;
   }
   await writePromise;
-
-  if (chunks.length === 1) return chunks[0];
-  const out = new Uint8Array(totalLen);
-  let off = 0;
-  for (const ch of chunks) {
-    out.set(ch, off);
-    off += ch.byteLength;
-  }
-  return out;
+  return { chunks, totalLen };
 }
 
 async function toUint8Array(data: Uint8Array | string | Blob): Promise<Uint8Array> {
@@ -99,16 +163,73 @@ async function toUint8Array(data: Uint8Array | string | Blob): Promise<Uint8Arra
   return new Uint8Array(await data.arrayBuffer());
 }
 
+function compressPreparedRaw(
+  nameBytes: Uint8Array,
+  raw: Uint8Array,
+  compress: boolean | undefined
+): Promise<PreparedFastZipEntry> {
+  const crc = crc32(raw);
+  const shouldCompress = compress !== false && raw.byteLength > 64;
+  if (!shouldCompress) {
+    return Promise.resolve({
+      nameBytes,
+      uncompressedSize: raw.byteLength,
+      compressedSize: raw.byteLength,
+      crc,
+      method: 0,
+      chunks: [raw],
+    });
+  }
+  return deflateRawNativeChunks(raw).then(({ chunks, totalLen }) => ({
+    nameBytes,
+    uncompressedSize: raw.byteLength,
+    compressedSize: totalLen,
+    crc,
+    method: 8,
+    chunks,
+  }));
+}
+
 /**
- * Build a standards-compliant ZIP archive Blob using native C/zlib
- * `CompressionStream('deflate-raw')` with parallel entry compression and
- * zero-copy STORE support for already-compressed payloads.
- * Falls back transparently to JSZip if `CompressionStream('deflate-raw')` is unavailable.
+ * Prepare and compress a single ZIP entry asynchronously.
+ * For Uint8Array and string inputs, kicks off background compression synchronously
+ * (without yielding to a microtask first) so XML serialization of subsequent entries
+ * overlaps immediately with libuv/browser compression threads.
  */
-export async function buildFastZipBlob(entries: FastZipEntry[]): Promise<Blob> {
+export function prepareFastZipEntry(entry: FastZipEntry): Promise<PreparedFastZipEntry> {
   if (!supportsNativeDeflateRaw()) {
+    return Promise.resolve({
+      nameBytes: new Uint8Array(0),
+      uncompressedSize: 0,
+      compressedSize: 0,
+      crc: 0,
+      method: 0,
+      chunks: [],
+      fallbackEntry: entry,
+    });
+  }
+
+  const nameBytes = textEncoder.encode(entry.name);
+  if (entry.data instanceof Uint8Array) {
+    return compressPreparedRaw(nameBytes, entry.data, entry.compress);
+  }
+  if (typeof entry.data === 'string') {
+    return compressPreparedRaw(nameBytes, textEncoder.encode(entry.data), entry.compress);
+  }
+  return toUint8Array(entry.data).then((raw) => compressPreparedRaw(nameBytes, raw, entry.compress));
+}
+
+/**
+ * Assemble already-prepared entries into a standards-compliant ZIP Blob using
+ * zero-copy Blob part arrays (avoiding copying compressed payloads into one buffer).
+ */
+export async function assembleFastZipBlob(prepared: PreparedFastZipEntry[]): Promise<Blob> {
+  if (prepared.some((p) => p.fallbackEntry !== undefined)) {
+    const { default: JSZip } = await import('jszip');
     const zip = new JSZip();
-    for (const entry of entries) {
+    for (const item of prepared) {
+      const entry = item.fallbackEntry;
+      if (!entry) continue;
       zip.file(entry.name, entry.data, {
         compression: entry.compress === false ? 'STORE' : 'DEFLATE',
         compressionOptions: { level: 1 },
@@ -117,97 +238,94 @@ export async function buildFastZipBlob(entries: FastZipEntry[]): Promise<Blob> {
     return zip.generateAsync({ type: 'blob' });
   }
 
-  // Prepare & compress all entries in parallel
-  const prepared = await Promise.all(
-    entries.map(async (entry) => {
-      const nameBytes = textEncoder.encode(entry.name);
-      const raw = await toUint8Array(entry.data);
-      const crc = crc32(raw);
-      const shouldCompress = entry.compress !== false && raw.byteLength > 64;
-      const payload = shouldCompress ? await deflateRawNative(raw) : raw;
-      const method = shouldCompress ? 8 : 0;
-      return {
-        nameBytes,
-        uncompressedSize: raw.byteLength,
-        compressedSize: payload.byteLength,
-        crc,
-        method,
-        payload,
-      };
-    })
-  );
-
-  // Compute exact total ZIP size
-  let localTotal = 0;
+  const count = prepared.length;
+  const localOffsets = new Uint32Array(count);
   let cdTotal = 0;
-  for (const item of prepared) {
-    localTotal += 30 + item.nameBytes.byteLength + item.compressedSize;
-    cdTotal += 46 + item.nameBytes.byteLength;
-  }
-  const totalSize = localTotal + cdTotal + 22;
+  let offset = 0;
+  const blobParts: BlobPart[] = [];
 
-  const out = new Uint8Array(totalSize);
-  const view = new DataView(out.buffer);
+  // Write local file headers and attach compressed payload chunks directly (zero-copy)
+  for (let i = 0; i < count; i++) {
+    const item = prepared[i];
+    const nameLen = item.nameBytes.byteLength;
+    localOffsets[i] = offset;
+
+    const header = new Uint8Array(30 + nameLen);
+    const view = new DataView(header.buffer);
+    view.setUint32(0, 0x04034b50, true); // Local file header signature
+    view.setUint16(4, 20, true); // Version needed (2.0)
+    view.setUint16(6, 0x0800, true); // UTF-8 filename flag
+    view.setUint16(8, item.method, true); // Compression method (0=STORE, 8=DEFLATE)
+    view.setUint16(10, 0, true); // Mod time
+    view.setUint16(12, 0x5421, true); // Mod date
+    view.setUint32(14, item.crc, true);
+    view.setUint32(18, item.compressedSize, true);
+    view.setUint32(22, item.uncompressedSize, true);
+    view.setUint16(26, nameLen, true);
+    view.setUint16(28, 0, true); // Extra field length
+    header.set(item.nameBytes, 30);
+
+    blobParts.push(header);
+    for (let c = 0; c < item.chunks.length; c++) {
+      blobParts.push(item.chunks[c] as Uint8Array<ArrayBuffer>);
+    }
+
+    offset += 30 + nameLen + item.compressedSize;
+    cdTotal += 46 + nameLen;
+  }
+
+  // Write central directory + End of Central Directory record into one compact tail buffer
+  const cdStart = offset;
+  const tail = new Uint8Array(cdTotal + 22);
+  const tailView = new DataView(tail.buffer);
   let pos = 0;
-  const localOffsets = new Uint32Array(prepared.length);
 
-  // Write local file headers + data
-  for (let i = 0; i < prepared.length; i++) {
+  for (let i = 0; i < count; i++) {
     const item = prepared[i];
-    localOffsets[i] = pos;
-    view.setUint32(pos, 0x04034b50, true); // Local file header signature
-    view.setUint16(pos + 4, 20, true); // Version needed (2.0)
-    view.setUint16(pos + 6, 0x0800, true); // UTF-8 filename flag
-    view.setUint16(pos + 8, item.method, true); // Compression method (0=STORE, 8=DEFLATE)
-    view.setUint16(pos + 10, 0, true); // Mod time
-    view.setUint16(pos + 12, 0x5421, true); // Mod date
-    view.setUint32(pos + 14, item.crc, true);
-    view.setUint32(pos + 18, item.compressedSize, true);
-    view.setUint32(pos + 22, item.uncompressedSize, true);
-    view.setUint16(pos + 26, item.nameBytes.byteLength, true);
-    view.setUint16(pos + 28, 0, true); // Extra field length
-    pos += 30;
-    out.set(item.nameBytes, pos);
-    pos += item.nameBytes.byteLength;
-    out.set(item.payload, pos);
-    pos += item.compressedSize;
-  }
-
-  // Write central directory headers
-  const cdStart = pos;
-  for (let i = 0; i < prepared.length; i++) {
-    const item = prepared[i];
-    view.setUint32(pos, 0x02014b50, true); // Central directory signature
-    view.setUint16(pos + 4, 20, true); // Version made by
-    view.setUint16(pos + 6, 20, true); // Version needed
-    view.setUint16(pos + 8, 0x0800, true); // UTF-8 flag
-    view.setUint16(pos + 10, item.method, true);
-    view.setUint16(pos + 12, 0, true);
-    view.setUint16(pos + 14, 0x5421, true);
-    view.setUint32(pos + 16, item.crc, true);
-    view.setUint32(pos + 20, item.compressedSize, true);
-    view.setUint32(pos + 24, item.uncompressedSize, true);
-    view.setUint16(pos + 28, item.nameBytes.byteLength, true);
-    view.setUint16(pos + 30, 0, true); // Extra len
-    view.setUint16(pos + 32, 0, true); // Comment len
-    view.setUint16(pos + 34, 0, true); // Disk number
-    view.setUint16(pos + 36, 0, true); // Internal attrs
-    view.setUint32(pos + 38, 0, true); // External attrs
-    view.setUint32(pos + 42, localOffsets[i], true);
+    const nameLen = item.nameBytes.byteLength;
+    tailView.setUint32(pos, 0x02014b50, true); // Central directory signature
+    tailView.setUint16(pos + 4, 20, true); // Version made by
+    tailView.setUint16(pos + 6, 20, true); // Version needed
+    tailView.setUint16(pos + 8, 0x0800, true); // UTF-8 flag
+    tailView.setUint16(pos + 10, item.method, true);
+    tailView.setUint16(pos + 12, 0, true);
+    tailView.setUint16(pos + 14, 0x5421, true);
+    tailView.setUint32(pos + 16, item.crc, true);
+    tailView.setUint32(pos + 20, item.compressedSize, true);
+    tailView.setUint32(pos + 24, item.uncompressedSize, true);
+    tailView.setUint16(pos + 28, nameLen, true);
+    tailView.setUint16(pos + 30, 0, true); // Extra len
+    tailView.setUint16(pos + 32, 0, true); // Comment len
+    tailView.setUint16(pos + 34, 0, true); // Disk number
+    tailView.setUint16(pos + 36, 0, true); // Internal attrs
+    tailView.setUint32(pos + 38, 0, true); // External attrs
+    tailView.setUint32(pos + 42, localOffsets[i], true);
     pos += 46;
-    out.set(item.nameBytes, pos);
-    pos += item.nameBytes.byteLength;
+    tail.set(item.nameBytes, pos);
+    pos += nameLen;
   }
 
   // Write End of Central Directory record
-  view.setUint32(pos, 0x06054b50, true);
-  view.setUint16(pos + 4, 0, true);
-  view.setUint16(pos + 6, 0, true);
-  view.setUint16(pos + 8, prepared.length, true);
-  view.setUint16(pos + 10, prepared.length, true);
-  view.setUint32(pos + 12, cdTotal, true);
-  view.setUint32(pos + 16, cdStart, true);
-  view.setUint16(pos + 20, 0, true);
+  tailView.setUint32(pos, 0x06054b50, true);
+  tailView.setUint16(pos + 4, 0, true);
+  tailView.setUint16(pos + 6, 0, true);
+  tailView.setUint16(pos + 8, count, true);
+  tailView.setUint16(pos + 10, count, true);
+  tailView.setUint32(pos + 12, cdTotal, true);
+  tailView.setUint32(pos + 16, cdStart, true);
+  tailView.setUint16(pos + 20, 0, true);
 
-  return new Blob([out], { type: 'application/zip' });
+  blobParts.push(tail);
+  return new Blob(blobParts, { type: 'application/zip' });
+}
+
+/**
+ * Build a standards-compliant ZIP archive Blob using native C/zlib
+ * (`node:zlib` level-1 deflate in Node or `CompressionStream('deflate-raw')` in browsers)
+ * with parallel entry compression and zero-copy STORE/Blob assembly.
+ * Falls back transparently to dynamically-imported JSZip if unavailable.
+ */
+export async function buildFastZipBlob(entries: FastZipEntry[]): Promise<Blob> {
+  const prepared = await Promise.all(entries.map(prepareFastZipEntry));
+  return assembleFastZipBlob(prepared);
 }
