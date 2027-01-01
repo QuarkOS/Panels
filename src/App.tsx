@@ -681,8 +681,6 @@ export function App() {
         onUploadClick={() => fileInputRef.current?.click()}
         onSaveConfig={handleSaveConfig}
         onImportConfigClick={() => configInputRef.current?.click()}
-        onQuickExport={() => void exportMultiPlate3mf()}
-        isExporting={isExporting}
       />
 
       <div className="workspace-body">
@@ -726,6 +724,9 @@ export function App() {
           onApplyStaggerPreset={handleApplyStaggerPreset}
           onFilamentChange={(patch) => setFilament((prev) => ({ ...prev, ...patch }))}
           onToneChange={(patch) => setTone((prev) => ({ ...prev, ...patch }))}
+          onResetFraming={() =>
+            handleLayoutChange({ imageScale: 1.0, imagePanX: 0, imagePanY: 0 })
+          }
           onResetTone={() => setTone(DEFAULT_TONE)}
           onOpenCalibration={() => setCalibrationOpen(true)}
           onOpenBoxCharacters={() => handleViewModeChange('crop')}

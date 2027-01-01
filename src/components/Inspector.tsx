@@ -15,6 +15,9 @@ import {
   FILAMENT_PRESETS,
   getActiveRampKeys,
   getLayerHeightSchedule,
+  paletteUsesGray,
+  setGrayFilamentEnabled,
+  toggleActiveRampKey,
 } from '../lib/calibration';
 import { computeWallBounds, getPanelHeightMm } from '../lib/imageProcessor';
 import {
@@ -54,6 +57,7 @@ interface InspectorProps {
   onApplyStaggerPreset: (preset: StaggerPresetId) => void;
   onFilamentChange: (patch: Partial<FilamentConfig>) => void;
   onToneChange: (patch: Partial<ToneConfig>) => void;
+  onResetFraming: () => void;
   onResetTone: () => void;
   onOpenCalibration: () => void;
   onOpenBoxCharacters: () => void;
@@ -86,6 +90,7 @@ export function Inspector({
   onApplyStaggerPreset,
   onFilamentChange,
   onToneChange,
+  onResetFraming,
   onResetTone,
   onOpenCalibration,
   onOpenBoxCharacters,
@@ -95,10 +100,14 @@ export function Inspector({
   onExportAllZip,
   onExportConnectorCoupon,
 }: InspectorProps) {
-  const [toneOpen, setToneOpen] = useState(false);
+  const [sizeMode, setSizeMode] = useState<'wall' | 'panel'>('wall');
+  const [toneOpen, setToneOpen] = useState(true);
+  const [plateFitOpen, setPlateFitOpen] = useState(false);
 
   const selectedIndex = panels.findIndex((p) => p.id === selectedPanelId);
   const selectedPanel = panels[selectedIndex] ?? panels[0];
+  const activeRampKeys = getActiveRampKeys(filament);
+  const usesGray = paletteUsesGray(filament);
   const palette = buildDualBackingPalette(filament);
   const schedule = getLayerHeightSchedule(filament);
   const baseZ = schedule.backingZMm;
@@ -118,10 +127,18 @@ export function Inspector({
     return { plan, w: layout.panelWidthMm, h };
   });
   const totalFiles = plans.reduce((a, b) => a + b.plan.sectionCount, 0);
+  const hasPanelSplits = totalFiles > panels.length;
   const totalKeys =
     filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)
       ? plans.reduce((a, b) => a + countKeysForSectionPlan(b.plan, b.w, b.h), 0)
       : 0;
+  const totalPlates = plans.reduce((sum, entry) => {
+    const keys =
+      filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)
+        ? countKeysForSectionPlan(entry.plan, entry.w, entry.h)
+        : 0;
+    return sum + entry.plan.sectionCount + (keys > 0 ? 1 : 0);
+  }, 0);
   const firstEntry = plans[0];
   const firstKeys =
     firstEntry && filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)
@@ -140,7 +157,7 @@ export function Inspector({
     connectorStyle: layout.connectorStyle,
     connectorPocketDepthMm: layout.connectorPocketDepthMm,
     connectorProudMm: layout.connectorProudMm,
-    isThreeColor: filament.useGrayFilament,
+    isThreeColor: usesGray,
   });
   const filamentImpact = estimateConnectorFilamentImpact(panels, layout, filament);
 
@@ -198,81 +215,180 @@ export function Inspector({
             <div className="section">
               <div className="field-row" style={{ marginBottom: 10 }}>
                 <h3 className="section-title" style={{ margin: 0 }}>
-                  Final wall size
+                  Size &amp; layout
                 </h3>
-                <button
-                  type="button"
-                  className="link-inline"
-                  onClick={() => setTotalWallSizeCm(wallHeightCm, wallWidthCm)}
-                  title="Swap total wall width and height"
-                >
-                  Swap W↔H
-                </button>
-              </div>
-              <div className="grid-2 field">
-                <div>
-                  <div className="field-row">
-                    <span className="field-label">Total width (cm)</span>
-                  </div>
-                  <input
-                    className="input tabular"
-                    type="number"
-                    min={20}
-                    max={400}
-                    step={5}
-                    value={wallWidthCm}
-                    onChange={(e) => setTotalWallWidthCm(Number(e.target.value) || wallWidthCm)}
-                  />
-                </div>
-                <div>
-                  <div className="field-row">
-                    <span className="field-label">Total height (cm)</span>
-                  </div>
-                  <input
-                    className="input tabular"
-                    type="number"
-                    min={15}
-                    max={250}
-                    step={5}
-                    value={wallHeightCm}
-                    onChange={(e) => setTotalWallHeightCm(Number(e.target.value) || wallHeightCm)}
-                  />
+                <div className="segmented segmented-compact" role="group" aria-label="Sizing unit mode">
+                  <button
+                    type="button"
+                    className={`seg-btn ${sizeMode === 'wall' ? 'active' : ''}`}
+                    aria-pressed={sizeMode === 'wall'}
+                    onClick={() => setSizeMode('wall')}
+                  >
+                    Wall (cm)
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${sizeMode === 'panel' ? 'active' : ''}`}
+                    aria-pressed={sizeMode === 'panel'}
+                    onClick={() => setSizeMode('panel')}
+                  >
+                    Panel (mm)
+                  </button>
                 </div>
               </div>
-              <div className="preset-row field">
-                <button
-                  type="button"
-                  className="preset-item"
-                  onClick={() => setTotalWallSizeCm(80, 48)}
-                >
-                  80 cm
-                </button>
-                <button
-                  type="button"
-                  className="preset-item"
-                  onClick={() => setTotalWallSizeCm(120, 72)}
-                >
-                  120 cm
-                </button>
-                <button
-                  type="button"
-                  className="preset-item"
-                  onClick={() => setTotalWallSizeCm(160, 96)}
-                >
-                  160 cm
-                </button>
-              </div>
-            </div>
 
-            <div className="section">
-              <div className="field-row" style={{ marginBottom: 10 }}>
-                <h3 className="section-title" style={{ margin: 0 }}>
-                  Layout
-                </h3>
-                <span className="field-value tabular" style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                  Ratio 1 : {(layout.panelHeightMm / Math.max(1, layout.panelWidthMm)).toFixed(1)}
-                </span>
-              </div>
+              {sizeMode === 'wall' ? (
+                <>
+                  <div className="grid-2 field">
+                    <div>
+                      <div className="field-row">
+                        <span className="field-label">Total width (cm)</span>
+                      </div>
+                      <input
+                        className="input tabular"
+                        type="number"
+                        min={20}
+                        max={400}
+                        step={5}
+                        value={wallWidthCm}
+                        onChange={(e) => setTotalWallWidthCm(Number(e.target.value) || wallWidthCm)}
+                      />
+                    </div>
+                    <div>
+                      <div className="field-row">
+                        <span className="field-label">Total height (cm)</span>
+                      </div>
+                      <input
+                        className="input tabular"
+                        type="number"
+                        min={15}
+                        max={250}
+                        step={5}
+                        value={wallHeightCm}
+                        onChange={(e) => setTotalWallHeightCm(Number(e.target.value) || wallHeightCm)}
+                      />
+                    </div>
+                  </div>
+                  <div className="preset-row field">
+                    <button
+                      type="button"
+                      className="preset-item"
+                      onClick={() => setTotalWallSizeCm(80, 48)}
+                    >
+                      80 cm
+                    </button>
+                    <button
+                      type="button"
+                      className="preset-item"
+                      onClick={() => setTotalWallSizeCm(120, 72)}
+                    >
+                      120 cm
+                    </button>
+                    <button
+                      type="button"
+                      className="preset-item"
+                      onClick={() => setTotalWallSizeCm(160, 96)}
+                    >
+                      160 cm
+                    </button>
+                  </div>
+                  <div className="companion-summary tabular">
+                    <span>
+                      Each panel:{' '}
+                      <strong>
+                        {layout.panelWidthMm} × {layout.panelHeightMm} mm
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      className="link-inline"
+                      style={{ fontSize: 11.5, whiteSpace: 'nowrap' }}
+                      onClick={() => setTotalWallSizeCm(wallHeightCm, wallWidthCm)}
+                      title="Swap total wall width and height"
+                    >
+                      Swap W↔H
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="grid-2 field">
+                    <div>
+                      <div className="field-row">
+                        <span className="field-label">Width (mm)</span>
+                      </div>
+                      <input
+                        className="input tabular"
+                        type="number"
+                        min={30}
+                        max={400}
+                        step={5}
+                        value={layout.panelWidthMm}
+                        onChange={(e) =>
+                          onLayoutChange({
+                            panelWidthMm: Math.max(30, Number(e.target.value) || 80),
+                          })
+                        }
+                      />
+                    </div>
+                    <div>
+                      <div className="field-row">
+                        <span className="field-label">Height (mm)</span>
+                      </div>
+                      <input
+                        className="input tabular"
+                        type="number"
+                        min={40}
+                        max={600}
+                        step={5}
+                        value={layout.panelHeightMm}
+                        onChange={(e) =>
+                          onLayoutChange({
+                            panelHeightMm: Math.max(40, Number(e.target.value) || 240),
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                  <div className="preset-row field">
+                    {[2, 2.5, 3].map((ratio) => (
+                      <button
+                        key={ratio}
+                        type="button"
+                        className="preset-item"
+                        onClick={() =>
+                          onLayoutChange({ panelHeightMm: Math.round(layout.panelWidthMm * ratio) })
+                        }
+                      >
+                        1:{ratio}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="companion-summary tabular">
+                    <span>
+                      Final wall:{' '}
+                      <strong>
+                        {wallWidthCm} × {wallHeightCm} cm
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      className="link-inline"
+                      style={{ fontSize: 11.5, whiteSpace: 'nowrap' }}
+                      onClick={() =>
+                        onLayoutChange({
+                          panelWidthMm: Math.max(30, layout.panelHeightMm),
+                          panelHeightMm: Math.max(40, layout.panelWidthMm),
+                        })
+                      }
+                      title="Swap panel width and height"
+                    >
+                      Swap W↔H
+                    </button>
+                  </div>
+                </>
+              )}
+
               <div className="field">
                 <div className="field-row">
                   <span className="field-label">Panel count</span>
@@ -286,56 +402,6 @@ export function Inspector({
                   value={layout.panelCount}
                   onChange={(e) => onPanelCountChange(Number(e.target.value))}
                 />
-              </div>
-
-              <div className="grid-2 field">
-                <div>
-                  <div className="field-row">
-                    <span className="field-label">Width (mm)</span>
-                  </div>
-                  <input
-                    className="input tabular"
-                    type="number"
-                    min={30}
-                    max={400}
-                    step={5}
-                    value={layout.panelWidthMm}
-                    onChange={(e) =>
-                      onLayoutChange({ panelWidthMm: Math.max(30, Number(e.target.value) || 80) })
-                    }
-                  />
-                </div>
-                <div>
-                  <div className="field-row">
-                    <span className="field-label">Height (mm)</span>
-                  </div>
-                  <input
-                    className="input tabular"
-                    type="number"
-                    min={40}
-                    max={600}
-                    step={5}
-                    value={layout.panelHeightMm}
-                    onChange={(e) =>
-                      onLayoutChange({ panelHeightMm: Math.max(40, Number(e.target.value) || 240) })
-                    }
-                  />
-                </div>
-              </div>
-
-              <div className="preset-row field">
-                {[2, 2.5, 3].map((ratio) => (
-                  <button
-                    key={ratio}
-                    type="button"
-                    className="preset-item"
-                    onClick={() =>
-                      onLayoutChange({ panelHeightMm: Math.round(layout.panelWidthMm * ratio) })
-                    }
-                  >
-                    1:{ratio}
-                  </button>
-                ))}
               </div>
 
               <div className="field">
@@ -408,350 +474,6 @@ export function Inspector({
             )}
 
             <div className="section">
-              <h3 className="section-title">Sections &amp; connectors</h3>
-              <div className="field">
-                <div className="field-row">
-                  <span className="field-label">Build plate</span>
-                </div>
-                <select
-                  className="select"
-                  value={`${layout.plateWidthMm}x${layout.plateHeightMm}`}
-                  onChange={(e) => {
-                    const [w, h] = e.target.value.split('x').map(Number);
-                    onLayoutChange({ plateWidthMm: w, plateHeightMm: h });
-                  }}
-                >
-                  {PLATE_PRESETS.map((p) => (
-                    <option key={p.label} value={`${p.w}x${p.h}`}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid-2 field">
-                <div>
-                  <div className="field-row">
-                    <span className="field-label">Sections</span>
-                  </div>
-                  <select
-                    className="select"
-                    value={layout.sectionsPerPanel}
-                    onChange={(e) =>
-                      onLayoutChange({ sectionsPerPanel: Number(e.target.value) })
-                    }
-                  >
-                    <option value={0}>Auto (fit plate)</option>
-                    <option value={1}>1 (no split)</option>
-                    <option value={2}>2 sections</option>
-                    <option value={3}>3 sections</option>
-                    <option value={4}>4 sections</option>
-                  </select>
-                </div>
-                <div>
-                  <div className="field-row">
-                    <span className="field-label">Connectors</span>
-                  </div>
-                  <select
-                    className="select"
-                    value={layout.connectorStyle}
-                    onChange={(e) =>
-                      onLayoutChange({ connectorStyle: e.target.value as ConnectorStyle })
-                    }
-                  >
-                    <option value="tab-hook">Hooked split tab</option>
-                    <option value="tab-dovetail">Rigid dovetail tab</option>
-                    <option value="back-keys">Legacy bowtie keys</option>
-                    <option value="none">None</option>
-                  </select>
-                </div>
-              </div>
-
-              {filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle) && (
-                <>
-                  <div className="field">
-                    <div className="field-row">
-                      <span className="field-label">Connector fit clearance</span>
-                      <span className="field-value tabular">
-                        {layout.connectorClearanceMm.toFixed(2)} mm
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.05}
-                      max={0.35}
-                      step={0.05}
-                      value={layout.connectorClearanceMm}
-                      onChange={(e) =>
-                        onLayoutChange({ connectorClearanceMm: Number(e.target.value) })
-                      }
-                    />
-                  </div>
-                  {layout.connectorStyle === 'back-keys' && (
-                    <>
-                      <div className="field">
-                        <div className="field-row">
-                          <span className="field-label">Seam draw preload</span>
-                          <span className="field-value tabular">
-                            {(layout.connectorDrawMm ?? 0.15).toFixed(2)} mm
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={0.3}
-                          step={0.05}
-                          value={layout.connectorDrawMm ?? 0.15}
-                          onChange={(e) =>
-                            onLayoutChange({ connectorDrawMm: Number(e.target.value) })
-                          }
-                        />
-                      </div>
-                      <div className="field">
-                        <div className="field-row">
-                          <span className="field-label">Pocket depth</span>
-                          <span className="field-value tabular">
-                            {connGeom.pocketDepthMm.toFixed(2)} mm ({connGeom.pocketDepthLayers}L)
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.8}
-                          max={3.6}
-                          step={0.2}
-                          value={layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM}
-                          onChange={(e) => {
-                            const depth = Number(e.target.value);
-                            const proud = layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM;
-                            onLayoutChange({
-                              connectorPocketDepthMm: depth,
-                              connectorRibHeightMm: depth + proud,
-                            });
-                          }}
-                        />
-                      </div>
-                      <div className="field">
-                        <div className="field-row">
-                          <span className="field-label">Key proud height</span>
-                          <span className="field-value tabular">
-                            {connGeom.proudMm.toFixed(2)} mm
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={2.0}
-                          step={0.1}
-                          value={layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM}
-                          onChange={(e) => {
-                            const proud = Number(e.target.value);
-                            const depth = layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM;
-                            onLayoutChange({
-                              connectorProudMm: proud,
-                              connectorRibHeightMm: depth + proud,
-                            });
-                          }}
-                        />
-                      </div>
-                    </>
-                  )}
-                  {isTabConnectorStyle(layout.connectorStyle) && (
-                    <div className="field-row tabular" style={{ marginBottom: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      <span>Assumed plate shrinkage</span>
-                      <span>{TAB_PLATE_SHRINKAGE_PER_SIDE_MM.toFixed(3)} mm/side</span>
-                    </div>
-                  )}
-                  <div className="field">
-                    <div className="field-row">
-                      <span className="field-label">Seam elephant-foot comp</span>
-                      <span className="field-value tabular">
-                        {(layout.connectorElephantFootMm ?? 0.15).toFixed(2)} mm
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={0.3}
-                      step={0.05}
-                      value={layout.connectorElephantFootMm ?? 0.15}
-                      onChange={(e) =>
-                        onLayoutChange({ connectorElephantFootMm: Number(e.target.value) })
-                      }
-                    />
-                  </div>
-                  <label className="checkbox-row">
-                    <span>Content-aware seam placement</span>
-                    <input
-                      type="checkbox"
-                      checked={layout.seamContentAware ?? true}
-                      onChange={(e) => onLayoutChange({ seamContentAware: e.target.checked })}
-                    />
-                  </label>
-                  {(layout.seamContentAware ?? true) && (
-                    <div className="field">
-                      <div className="field-row">
-                        <span className="field-label">Seam search window</span>
-                        <span className="field-value tabular">
-                          ±{(layout.seamSearchWindowMm ?? 10).toFixed(0)} mm
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={20}
-                        step={1}
-                        value={layout.seamSearchWindowMm ?? 10}
-                        onChange={(e) =>
-                          onLayoutChange({ seamSearchWindowMm: Number(e.target.value) })
-                        }
-                      />
-                    </div>
-                  )}
-                  <label className="checkbox-row">
-                    <span>Backing shiplap overlap</span>
-                    <input
-                      type="checkbox"
-                      checked={layout.seamShiplap ?? true}
-                      onChange={(e) => onLayoutChange({ seamShiplap: e.target.checked })}
-                    />
-                  </label>
-                  <label className="checkbox-row">
-                    <span>Dark-edge seam mask</span>
-                    <input
-                      type="checkbox"
-                      checked={layout.seamDarkEdgeEnabled ?? true}
-                      onChange={(e) => onLayoutChange({ seamDarkEdgeEnabled: e.target.checked })}
-                    />
-                  </label>
-                  {(layout.seamDarkEdgeEnabled ?? true) && (
-                    <div className="grid-2 field">
-                      <div>
-                        <div className="field-row">
-                          <span className="field-label">Band</span>
-                          <span className="field-value tabular">
-                            {(layout.seamDarkEdgeWidthMm ?? 0.45).toFixed(2)} mm
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.2}
-                          max={0.8}
-                          step={0.05}
-                          value={layout.seamDarkEdgeWidthMm ?? 0.45}
-                          onChange={(e) =>
-                            onLayoutChange({ seamDarkEdgeWidthMm: Number(e.target.value) })
-                          }
-                        />
-                      </div>
-                      <div>
-                        <div className="field-row">
-                          <span className="field-label">Threshold</span>
-                          <span className="field-value tabular">
-                            {(layout.seamDarkEdgeThreshold ?? 0.35).toFixed(2)}
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.1}
-                          max={0.6}
-                          step={0.05}
-                          value={layout.seamDarkEdgeThreshold ?? 0.35}
-                          onChange={(e) =>
-                            onLayoutChange({ seamDarkEdgeThreshold: Number(e.target.value) })
-                          }
-                        />
-                      </div>
-                    </div>
-                  )}
-                  <div className="field">
-                    <button
-                      type="button"
-                      className="btn btn-full"
-                      onClick={onExportConnectorCoupon}
-                      disabled={isExporting}
-                    >
-                      <Download size={13} />
-                      <span>Connector test coupon (.3mf)</span>
-                    </button>
-                  </div>
-                </>
-              )}
-
-              <div className="summary-box tabular" style={{ padding: '8px 10px' }}>
-                {firstPlan && (
-                  <div className="summary-line">
-                    <span>Per panel grid</span>
-                    <strong>
-                      {firstPlan.segCols}×{firstPlan.segRows} ({Math.round(firstPlan.sectionWidthMm)}×{Math.round(firstPlan.sectionHeightMm)} mm)
-                    </strong>
-                  </div>
-                )}
-                <div className="summary-line">
-                  <span>Export segments</span>
-                  <strong>{totalFiles} total files</strong>
-                </div>
-                {totalKeys > 0 && (
-                  <>
-                    <div className="summary-line">
-                      <span>Connectors</span>
-                      <strong>
-                        {totalKeys}{' '}
-                        {layout.connectorStyle === 'tab-hook'
-                          ? 'hooked split tabs (+ wedges)'
-                          : layout.connectorStyle === 'tab-dovetail'
-                            ? 'rigid dovetail tabs'
-                            : 'compliant bowtie keys'}
-                      </strong>
-                    </div>
-                    <div className="summary-line">
-                      <span>{isTabConnectorStyle(layout.connectorStyle) ? 'Slot depth' : 'Key total height'}</span>
-                      <strong>
-                        {isTabConnectorStyle(layout.connectorStyle)
-                          ? `${connGeom.pocketDepthMm.toFixed(2)} mm (${connGeom.pocketDepthLayers}L)`
-                          : `${connGeom.keyTotalHeightMm.toFixed(2)} mm (${Math.round(connGeom.engagementRatio * 100)}% seated)`}
-                      </strong>
-                    </div>
-                    <div className="summary-line">
-                      <span>Backing / boss</span>
-                      <strong>
-                        {connGeom.baseBackingMm.toFixed(2)} mm
-                        {connGeom.bossExtraHeightMm > 0
-                          ? ` + ${connGeom.bossExtraHeightMm.toFixed(2)} mm (${connGeom.bossTopZMm.toFixed(2)} mm)`
-                          : ' (flush)'}
-                      </strong>
-                    </div>
-                    <div className="summary-line">
-                      <span>Solid black floor</span>
-                      <strong>{connGeom.minBlackFloorMm.toFixed(2)} mm min</strong>
-                    </div>
-                    <div className="summary-line">
-                      <span>Filament impact (vs v2)</span>
-                      <strong>
-                        +{filamentImpact.bossExtraHeightMm.toFixed(2)} mm · {filamentImpact.localBossExtraGrams >= 0 ? '+' : ''}
-                        {filamentImpact.localBossExtraGrams.toFixed(1)} g ({filamentImpact.localBossExtraPct >= 0 ? '+' : ''}
-                        {filamentImpact.localBossExtraPct.toFixed(1)}%)
-                      </strong>
-                    </div>
-                  </>
-                )}
-                {firstEntry && (
-                  <div className="summary-line">
-                    <span>Plates / panel</span>
-                    <strong>
-                      {firstPlates} {firstKeys > 0 ? `(${firstEntry.plan.sectionCount} + keys)` : 'plates'}
-                    </strong>
-                  </div>
-                )}
-                {firstPlates > BAMBU_MAX_PLATES && (
-                  <div className="summary-line" style={{ color: '#fbbf24' }}>
-                    <span>Exceeds Bambu max</span>
-                    <strong>{BAMBU_MAX_PLATES} plates/file</strong>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="section">
               <button
                 type="button"
                 className="collapsible-header"
@@ -767,10 +489,12 @@ export function Inspector({
                   <div className="field">
                     <div className="field-row">
                       <span className="field-label">Mapping mode</span>
-                      <button type="button" className="link-inline" onClick={onResetTone}>
-                        <RotateCcw size={11} style={{ verticalAlign: '-1px', marginRight: 3 }} />
-                        Reset
-                      </button>
+                      {layout.mappingMode !== 'boxes' && (
+                        <button type="button" className="link-inline" onClick={onResetFraming}>
+                          <RotateCcw size={11} style={{ verticalAlign: '-1px', marginRight: 3 }} />
+                          Reset framing
+                        </button>
+                      )}
                     </div>
                     <select
                       className="select"
@@ -787,136 +511,567 @@ export function Inspector({
                     </select>
                   </div>
 
-                  <div className="field">
-                    <div className="field-row">
-                      <span className="field-label">Zoom scale</span>
-                      <span className="field-value tabular">{Math.round(layout.imageScale * 100)}%</span>
+                  {layout.mappingMode === 'boxes' ? (
+                    <div className="field">
+                      <button
+                        type="button"
+                        className="btn btn-full"
+                        onClick={onOpenBoxCharacters}
+                      >
+                        Edit character boxes
+                      </button>
                     </div>
-                    <input
-                      type="range"
-                      min={0.5}
-                      max={2.5}
-                      step={0.02}
-                      value={layout.imageScale}
-                      onChange={(e) => onLayoutChange({ imageScale: Number(e.target.value) })}
-                    />
-                  </div>
+                  ) : (
+                    <>
+                      <div className="field">
+                        <div className="field-row">
+                          <span className="field-label">Zoom scale</span>
+                          <span className="field-value tabular">
+                            {Math.round(layout.imageScale * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.5}
+                          max={2.5}
+                          step={0.02}
+                          value={layout.imageScale}
+                          onChange={(e) => onLayoutChange({ imageScale: Number(e.target.value) })}
+                        />
+                      </div>
 
-                  <div className="grid-2 field">
-                    <div>
+                      <div className="grid-2 field">
+                        <div>
+                          <div className="field-row">
+                            <span className="field-label">Pan X</span>
+                            <span className="field-value tabular">
+                              {Math.round(layout.imagePanX * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-1}
+                            max={1}
+                            step={0.02}
+                            value={layout.imagePanX}
+                            onChange={(e) => onLayoutChange({ imagePanX: Number(e.target.value) })}
+                          />
+                        </div>
+                        <div>
+                          <div className="field-row">
+                            <span className="field-label">Pan Y</span>
+                            <span className="field-value tabular">
+                              {Math.round(layout.imagePanY * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-1}
+                            max={1}
+                            step={0.02}
+                            value={layout.imagePanY}
+                            onChange={(e) => onLayoutChange({ imagePanY: Number(e.target.value) })}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  <div className="subsection-divider">
+                    <div className="field-row" style={{ marginBottom: 8 }}>
+                      <span className="field-label" style={{ color: 'var(--text-light)' }}>
+                        Tone
+                      </span>
+                      <button type="button" className="link-inline" onClick={onResetTone}>
+                        <RotateCcw size={11} style={{ verticalAlign: '-1px', marginRight: 3 }} />
+                        Reset tone
+                      </button>
+                    </div>
+
+                    <div className="field">
                       <div className="field-row">
-                        <span className="field-label">Pan X</span>
-                        <span className="field-value tabular">{Math.round(layout.imagePanX * 100)}%</span>
+                        <span className="field-label">Brightness</span>
+                        <span className="field-value tabular">{tone.brightness}</span>
                       </div>
                       <input
                         type="range"
-                        min={-1}
-                        max={1}
-                        step={0.02}
-                        value={layout.imagePanX}
-                        onChange={(e) => onLayoutChange({ imagePanX: Number(e.target.value) })}
+                        min={-100}
+                        max={100}
+                        step={1}
+                        value={tone.brightness}
+                        onChange={(e) => onToneChange({ brightness: Number(e.target.value) })}
                       />
                     </div>
-                    <div>
+
+                    <div className="field">
                       <div className="field-row">
-                        <span className="field-label">Pan Y</span>
-                        <span className="field-value tabular">{Math.round(layout.imagePanY * 100)}%</span>
+                        <span className="field-label">Contrast</span>
+                        <span className="field-value tabular">{tone.contrast}</span>
                       </div>
                       <input
                         type="range"
-                        min={-1}
-                        max={1}
-                        step={0.02}
-                        value={layout.imagePanY}
-                        onChange={(e) => onLayoutChange({ imagePanY: Number(e.target.value) })}
+                        min={-100}
+                        max={100}
+                        step={1}
+                        value={tone.contrast}
+                        onChange={(e) => onToneChange({ contrast: Number(e.target.value) })}
                       />
                     </div>
-                  </div>
 
-                  <div className="field">
-                    <div className="field-row">
-                      <span className="field-label">Brightness</span>
-                      <span className="field-value tabular">{tone.brightness}</span>
+                    <div className="grid-2 field">
+                      <div>
+                        <div className="field-row">
+                          <span className="field-label">Black crush</span>
+                          <span className="field-value tabular">{tone.blackCrush}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={tone.blackCrush}
+                          onChange={(e) => onToneChange({ blackCrush: Number(e.target.value) })}
+                        />
+                      </div>
+                      <div>
+                        <div className="field-row">
+                          <span className="field-label">White clip</span>
+                          <span className="field-value tabular">{tone.whiteClip}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={tone.whiteClip}
+                          onChange={(e) => onToneChange({ whiteClip: Number(e.target.value) })}
+                        />
+                      </div>
                     </div>
-                    <input
-                      type="range"
-                      min={-100}
-                      max={100}
-                      step={1}
-                      value={tone.brightness}
-                      onChange={(e) => onToneChange({ brightness: Number(e.target.value) })}
-                    />
-                  </div>
 
-                  <div className="field">
-                    <div className="field-row">
-                      <span className="field-label">Contrast</span>
-                      <span className="field-value tabular">{tone.contrast}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-100}
-                      max={100}
-                      step={1}
-                      value={tone.contrast}
-                      onChange={(e) => onToneChange({ contrast: Number(e.target.value) })}
-                    />
-                  </div>
-
-                  <div className="grid-2 field">
-                    <div>
+                    <div className="field">
                       <div className="field-row">
-                        <span className="field-label">Black crush</span>
-                        <span className="field-value tabular">{tone.blackCrush}%</span>
+                        <span className="field-label">Smoothing</span>
+                        <span className="field-value tabular">{tone.smoothing.toFixed(1)} px</span>
                       </div>
                       <input
                         type="range"
                         min={0}
-                        max={100}
-                        step={1}
-                        value={tone.blackCrush}
-                        onChange={(e) => onToneChange({ blackCrush: Number(e.target.value) })}
+                        max={4}
+                        step={0.5}
+                        value={tone.smoothing}
+                        onChange={(e) => onToneChange({ smoothing: Number(e.target.value) })}
                       />
                     </div>
-                    <div>
-                      <div className="field-row">
-                        <span className="field-label">White clip</span>
-                        <span className="field-value tabular">{tone.whiteClip}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        step={1}
-                        value={tone.whiteClip}
-                        onChange={(e) => onToneChange({ whiteClip: Number(e.target.value) })}
-                      />
-                    </div>
-                  </div>
 
+                    <label className="checkbox-row">
+                      <span>Invert tones</span>
+                      <input
+                        type="checkbox"
+                        checked={tone.invert}
+                        onChange={(e) => onToneChange({ invert: e.target.checked })}
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="section">
+              {hasPanelSplits ? (
+                <div className="field-row" style={{ marginBottom: 10 }}>
+                  <h3 className="section-title" style={{ margin: 0 }}>
+                    Sections &amp; connectors
+                  </h3>
+                  <span className="plate-status-badge split tabular">Splits across plates</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="collapsible-header"
+                  onClick={() => setPlateFitOpen((v) => !v)}
+                  aria-expanded={plateFitOpen}
+                >
+                  <span>Plate fit</span>
+                  <span className="collapsible-meta">
+                    <span className="plate-status-badge tabular">
+                      1 plate/panel · {layout.plateWidthMm}×{layout.plateHeightMm}
+                    </span>
+                    {plateFitOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                  </span>
+                </button>
+              )}
+
+              {(hasPanelSplits || plateFitOpen) && (
+                <div style={{ marginTop: hasPanelSplits ? 0 : 10 }}>
                   <div className="field">
                     <div className="field-row">
-                      <span className="field-label">Smoothing</span>
-                      <span className="field-value tabular">{tone.smoothing.toFixed(1)} px</span>
+                      <span className="field-label">Build plate</span>
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={4}
-                      step={0.5}
-                      value={tone.smoothing}
-                      onChange={(e) => onToneChange({ smoothing: Number(e.target.value) })}
-                    />
+                    <select
+                      className="select"
+                      value={`${layout.plateWidthMm}x${layout.plateHeightMm}`}
+                      onChange={(e) => {
+                        const [w, h] = e.target.value.split('x').map(Number);
+                        onLayoutChange({ plateWidthMm: w, plateHeightMm: h });
+                      }}
+                    >
+                      {PLATE_PRESETS.map((p) => (
+                        <option key={p.label} value={`${p.w}x${p.h}`}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
-                  <label className="checkbox-row">
-                    <span>Invert tones</span>
-                    <input
-                      type="checkbox"
-                      checked={tone.invert}
-                      onChange={(e) => onToneChange({ invert: e.target.checked })}
-                    />
-                  </label>
+                  {hasPanelSplits ? (
+                    <div className="grid-2 field">
+                      <div>
+                        <div className="field-row">
+                          <span className="field-label">Sections</span>
+                        </div>
+                        <select
+                          className="select"
+                          value={layout.sectionsPerPanel}
+                          onChange={(e) =>
+                            onLayoutChange({ sectionsPerPanel: Number(e.target.value) })
+                          }
+                        >
+                          <option value={0}>Auto (fit plate)</option>
+                          <option value={1}>1 (no split)</option>
+                          <option value={2}>2 sections</option>
+                          <option value={3}>3 sections</option>
+                          <option value={4}>4 sections</option>
+                        </select>
+                      </div>
+                      <div>
+                        <div className="field-row">
+                          <span className="field-label">Connectors</span>
+                        </div>
+                        <select
+                          className="select"
+                          value={layout.connectorStyle}
+                          onChange={(e) =>
+                            onLayoutChange({ connectorStyle: e.target.value as ConnectorStyle })
+                          }
+                        >
+                          <option value="tab-hook">Hooked split tab</option>
+                          <option value="tab-dovetail">Rigid dovetail tab</option>
+                          <option value="back-keys">Legacy bowtie keys</option>
+                          <option value="none">None</option>
+                        </select>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="field">
+                      <div className="field-row">
+                        <span className="field-label">Sections</span>
+                      </div>
+                      <select
+                        className="select"
+                        value={layout.sectionsPerPanel}
+                        onChange={(e) =>
+                          onLayoutChange({ sectionsPerPanel: Number(e.target.value) })
+                        }
+                      >
+                        <option value={0}>Auto (fit plate)</option>
+                        <option value={1}>1 (no split)</option>
+                        <option value={2}>2 sections</option>
+                        <option value={3}>3 sections</option>
+                        <option value={4}>4 sections</option>
+                      </select>
+                    </div>
+                  )}
+
+                  {hasPanelSplits &&
+                    filament.orientation === 'face-down' &&
+                    isConnectorEnabled(layout.connectorStyle) && (
+                      <>
+                        <div className="field">
+                          <div className="field-row">
+                            <span className="field-label">Connector fit clearance</span>
+                            <span className="field-value tabular">
+                              {layout.connectorClearanceMm.toFixed(2)} mm
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.05}
+                            max={0.35}
+                            step={0.05}
+                            value={layout.connectorClearanceMm}
+                            onChange={(e) =>
+                              onLayoutChange({ connectorClearanceMm: Number(e.target.value) })
+                            }
+                          />
+                        </div>
+                        {layout.connectorStyle === 'back-keys' && (
+                          <>
+                            <div className="field">
+                              <div className="field-row">
+                                <span className="field-label">Seam draw preload</span>
+                                <span className="field-value tabular">
+                                  {(layout.connectorDrawMm ?? 0.15).toFixed(2)} mm
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={0.3}
+                                step={0.05}
+                                value={layout.connectorDrawMm ?? 0.15}
+                                onChange={(e) =>
+                                  onLayoutChange({ connectorDrawMm: Number(e.target.value) })
+                                }
+                              />
+                            </div>
+                            <div className="field">
+                              <div className="field-row">
+                                <span className="field-label">Pocket depth</span>
+                                <span className="field-value tabular">
+                                  {connGeom.pocketDepthMm.toFixed(2)} mm ({connGeom.pocketDepthLayers}L)
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.8}
+                                max={3.6}
+                                step={0.2}
+                                value={layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM}
+                                onChange={(e) => {
+                                  const depth = Number(e.target.value);
+                                  const proud = layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM;
+                                  onLayoutChange({
+                                    connectorPocketDepthMm: depth,
+                                    connectorRibHeightMm: depth + proud,
+                                  });
+                                }}
+                              />
+                            </div>
+                            <div className="field">
+                              <div className="field-row">
+                                <span className="field-label">Key proud height</span>
+                                <span className="field-value tabular">
+                                  {connGeom.proudMm.toFixed(2)} mm
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={2.0}
+                                step={0.1}
+                                value={layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM}
+                                onChange={(e) => {
+                                  const proud = Number(e.target.value);
+                                  const depth = layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM;
+                                  onLayoutChange({
+                                    connectorProudMm: proud,
+                                    connectorRibHeightMm: depth + proud,
+                                  });
+                                }}
+                              />
+                            </div>
+                          </>
+                        )}
+                        {isTabConnectorStyle(layout.connectorStyle) && (
+                          <div className="field-row tabular" style={{ marginBottom: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                            <span>Assumed plate shrinkage</span>
+                            <span>{TAB_PLATE_SHRINKAGE_PER_SIDE_MM.toFixed(3)} mm/side</span>
+                          </div>
+                        )}
+                        <div className="field">
+                          <div className="field-row">
+                            <span className="field-label">Seam elephant-foot comp</span>
+                            <span className="field-value tabular">
+                              {(layout.connectorElephantFootMm ?? 0.15).toFixed(2)} mm
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={0.3}
+                            step={0.05}
+                            value={layout.connectorElephantFootMm ?? 0.15}
+                            onChange={(e) =>
+                              onLayoutChange({ connectorElephantFootMm: Number(e.target.value) })
+                            }
+                          />
+                        </div>
+                        <label className="checkbox-row">
+                          <span>Content-aware seam placement</span>
+                          <input
+                            type="checkbox"
+                            checked={layout.seamContentAware ?? true}
+                            onChange={(e) => onLayoutChange({ seamContentAware: e.target.checked })}
+                          />
+                        </label>
+                        {(layout.seamContentAware ?? true) && (
+                          <div className="field">
+                            <div className="field-row">
+                              <span className="field-label">Seam search window</span>
+                              <span className="field-value tabular">
+                                ±{(layout.seamSearchWindowMm ?? 10).toFixed(0)} mm
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={20}
+                              step={1}
+                              value={layout.seamSearchWindowMm ?? 10}
+                              onChange={(e) =>
+                                onLayoutChange({ seamSearchWindowMm: Number(e.target.value) })
+                              }
+                            />
+                          </div>
+                        )}
+                        <label className="checkbox-row">
+                          <span>Backing shiplap overlap</span>
+                          <input
+                            type="checkbox"
+                            checked={layout.seamShiplap ?? true}
+                            onChange={(e) => onLayoutChange({ seamShiplap: e.target.checked })}
+                          />
+                        </label>
+                        <label className="checkbox-row">
+                          <span>Dark-edge seam mask</span>
+                          <input
+                            type="checkbox"
+                            checked={layout.seamDarkEdgeEnabled ?? true}
+                            onChange={(e) => onLayoutChange({ seamDarkEdgeEnabled: e.target.checked })}
+                          />
+                        </label>
+                        {(layout.seamDarkEdgeEnabled ?? true) && (
+                          <div className="grid-2 field">
+                            <div>
+                              <div className="field-row">
+                                <span className="field-label">Band</span>
+                                <span className="field-value tabular">
+                                  {(layout.seamDarkEdgeWidthMm ?? 0.45).toFixed(2)} mm
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.2}
+                                max={0.8}
+                                step={0.05}
+                                value={layout.seamDarkEdgeWidthMm ?? 0.45}
+                                onChange={(e) =>
+                                  onLayoutChange({ seamDarkEdgeWidthMm: Number(e.target.value) })
+                                }
+                              />
+                            </div>
+                            <div>
+                              <div className="field-row">
+                                <span className="field-label">Threshold</span>
+                                <span className="field-value tabular">
+                                  {(layout.seamDarkEdgeThreshold ?? 0.35).toFixed(2)}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.1}
+                                max={0.6}
+                                step={0.05}
+                                value={layout.seamDarkEdgeThreshold ?? 0.35}
+                                onChange={(e) =>
+                                  onLayoutChange({ seamDarkEdgeThreshold: Number(e.target.value) })
+                                }
+                              />
+                            </div>
+                          </div>
+                        )}
+                        <div className="field">
+                          <button
+                            type="button"
+                            className="btn btn-full"
+                            onClick={onExportConnectorCoupon}
+                            disabled={isExporting}
+                          >
+                            <Download size={13} />
+                            <span>Connector test coupon (.3mf)</span>
+                          </button>
+                        </div>
+                      </>
+                    )}
+
+                  <div className="summary-box tabular" style={{ padding: '8px 10px' }}>
+                    {firstPlan && (
+                      <div className="summary-line">
+                        <span>Per panel grid</span>
+                        <strong>
+                          {firstPlan.segCols}×{firstPlan.segRows} ({Math.round(firstPlan.sectionWidthMm)}×{Math.round(firstPlan.sectionHeightMm)} mm)
+                        </strong>
+                      </div>
+                    )}
+                    <div className="summary-line">
+                      <span>Export segments</span>
+                      <strong>{totalFiles} total files</strong>
+                    </div>
+                    {totalKeys > 0 && (
+                      <>
+                        <div className="summary-line">
+                          <span>Connectors</span>
+                          <strong>
+                            {totalKeys}{' '}
+                            {layout.connectorStyle === 'tab-hook'
+                              ? 'hooked split tabs (+ wedges)'
+                              : layout.connectorStyle === 'tab-dovetail'
+                                ? 'rigid dovetail tabs'
+                                : 'compliant bowtie keys'}
+                          </strong>
+                        </div>
+                        <div className="summary-line">
+                          <span>{isTabConnectorStyle(layout.connectorStyle) ? 'Slot depth' : 'Key total height'}</span>
+                          <strong>
+                            {isTabConnectorStyle(layout.connectorStyle)
+                              ? `${connGeom.pocketDepthMm.toFixed(2)} mm (${connGeom.pocketDepthLayers}L)`
+                              : `${connGeom.keyTotalHeightMm.toFixed(2)} mm (${Math.round(connGeom.engagementRatio * 100)}% seated)`}
+                          </strong>
+                        </div>
+                        <div className="summary-line">
+                          <span>Backing thickness</span>
+                          <strong>
+                            {connGeom.baseBackingMm.toFixed(2)} mm
+                            {connGeom.bossExtraHeightMm > 0
+                              ? ` + ${connGeom.bossExtraHeightMm.toFixed(2)} mm (${connGeom.bossTopZMm.toFixed(2)} mm)`
+                              : ' (flush)'}
+                          </strong>
+                        </div>
+                        <div className="summary-line">
+                          <span>Solid black floor</span>
+                          <strong>{connGeom.minBlackFloorMm.toFixed(2)} mm min</strong>
+                        </div>
+                        <div className="summary-line">
+                          <span>Extra connector filament</span>
+                          <strong>
+                            +{filamentImpact.bossExtraHeightMm.toFixed(2)} mm · {filamentImpact.localBossExtraGrams >= 0 ? '+' : ''}
+                            {filamentImpact.localBossExtraGrams.toFixed(1)} g ({filamentImpact.localBossExtraPct >= 0 ? '+' : ''}
+                            {filamentImpact.localBossExtraPct.toFixed(1)}%)
+                          </strong>
+                        </div>
+                      </>
+                    )}
+                    {firstEntry && (
+                      <div className="summary-line">
+                        <span>Plates / panel</span>
+                        <strong>
+                          {firstPlates}{' '}
+                          {firstKeys > 0
+                            ? `(${firstEntry.plan.sectionCount} + keys)`
+                            : firstPlates === 1
+                              ? 'plate'
+                              : 'plates'}
+                        </strong>
+                      </div>
+                    )}
+                    {firstPlates > BAMBU_MAX_PLATES && (
+                      <div className="summary-line" style={{ color: '#fbbf24' }}>
+                        <span>Exceeds Bambu max</span>
+                        <strong>{BAMBU_MAX_PLATES} plates/file</strong>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1068,14 +1223,16 @@ export function Inspector({
                 <span>Add mid-gray filament (Slot 3)</span>
                 <input
                   type="checkbox"
-                  checked={filament.useGrayFilament}
-                  onChange={(e) => onFilamentChange({ useGrayFilament: e.target.checked })}
+                  checked={usesGray}
+                  onChange={(e) =>
+                    onFilamentChange(setGrayFilamentEnabled(filament, e.target.checked))
+                  }
                 />
               </label>
 
-              {filament.useGrayFilament && (
+              {usesGray && (
                 <div className="field-row" style={{ marginTop: 6, fontSize: 12, color: 'var(--text-muted)' }}>
-                  <span className="tabular">{palette.length} combined tones · W-on-Black + W-on-Gray</span>
+                  <span className="tabular">{palette.length} combined tones · 3-color palette</span>
                   <button type="button" className="link-inline" onClick={onOpenCalibration}>
                     Calibrate gray
                   </button>
@@ -1154,13 +1311,13 @@ export function Inspector({
                       { key: 'gray-on-black' as RampPairKey, label: 'G / Black' },
                     ]
                   ).map((item) => {
-                    const activeKeys = getActiveRampKeys(filament);
-                    const isOn = activeKeys.includes(item.key);
+                    const isOn = activeRampKeys.includes(item.key);
                     return (
                       <button
                         key={item.key}
                         type="button"
                         className="preset-item"
+                        aria-pressed={isOn}
                         style={
                           isOn
                             ? {
@@ -1170,17 +1327,7 @@ export function Inspector({
                               }
                             : undefined
                         }
-                        onClick={() => {
-                          const next = isOn
-                            ? activeKeys.length > 1
-                              ? activeKeys.filter((k) => k !== item.key)
-                              : activeKeys
-                            : [...activeKeys, item.key];
-                          onFilamentChange({
-                            activeRamps: next,
-                            useGrayFilament: next.some((k) => k.includes('gray')),
-                          });
-                        }}
+                        onClick={() => onFilamentChange(toggleActiveRampKey(filament, item.key))}
                       >
                         {item.label}
                       </button>
@@ -1287,7 +1434,7 @@ export function Inspector({
                 <span>AMS Slot 2</span>
                 <strong>White (detail bleed)</strong>
               </div>
-              {filament.useGrayFilament && (
+              {usesGray && (
                 <div className="summary-line">
                   <span>AMS Slot 3</span>
                   <strong>Gray (midtones)</strong>
@@ -1315,8 +1462,8 @@ export function Inspector({
             {isExporting
               ? 'Generating .3MF...'
               : panels.length === 1
-                ? `Export .3MF (${firstPlates} plates)`
-                : `Export ${panels.length}× .3MF (1 per panel)`}
+                ? `Export .3MF (${firstPlates} ${firstPlates === 1 ? 'plate' : 'plates'})`
+                : `Export ${panels.length}× .3MF (${totalPlates} ${totalPlates === 1 ? 'plate' : 'plates'})`}
           </span>
         </button>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginTop: 8 }}>

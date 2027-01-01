@@ -1,19 +1,15 @@
-import { Download, FolderOpen, Save, Upload } from 'lucide-react';
+import { FolderOpen, Save, Upload } from 'lucide-react';
 
 interface TopBarProps {
   onUploadClick: () => void;
   onSaveConfig: () => void;
   onImportConfigClick: () => void;
-  onQuickExport: () => void;
-  isExporting: boolean;
 }
 
 export function TopBar({
   onUploadClick,
   onSaveConfig,
   onImportConfigClick,
-  onQuickExport,
-  isExporting,
 }: TopBarProps) {
   return (
     <header className="topbar">
@@ -53,18 +49,6 @@ export function TopBar({
         >
           <FolderOpen size={14} />
           <span>Import config</span>
-        </button>
-      </div>
-
-      <div className="topbar-right">
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={onQuickExport}
-          disabled={isExporting}
-        >
-          <Download size={14} />
-          <span>{isExporting ? 'Building...' : 'Export .3MF'}</span>
         </button>
       </div>
     </header>

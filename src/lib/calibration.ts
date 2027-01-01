@@ -387,8 +387,46 @@ export function getActiveRampKeys(config: FilamentConfig): RampPairKey[] {
 }
 
 export function paletteUsesGray(config: FilamentConfig): boolean {
-  if (config.useGrayFilament) return true;
   return getActiveRampKeys(config).some((k) => k.includes('gray'));
+}
+
+export function toggleActiveRampKey(
+  config: FilamentConfig,
+  key: RampPairKey
+): Pick<FilamentConfig, 'activeRamps' | 'useGrayFilament'> {
+  const activeKeys = getActiveRampKeys(config);
+  const isOn = activeKeys.includes(key);
+  const next: RampPairKey[] = isOn
+    ? activeKeys.length > 1
+      ? activeKeys.filter((k) => k !== key)
+      : activeKeys
+    : [...activeKeys, key];
+  return {
+    activeRamps: next,
+    useGrayFilament: next.some((k) => k.includes('gray')),
+  };
+}
+
+export function setGrayFilamentEnabled(
+  config: FilamentConfig,
+  enabled: boolean
+): Pick<FilamentConfig, 'activeRamps' | 'useGrayFilament'> {
+  const activeKeys = getActiveRampKeys(config);
+  if (enabled) {
+    const next: RampPairKey[] = activeKeys.some((k) => k.includes('gray'))
+      ? activeKeys
+      : [...activeKeys, 'white-on-gray'];
+    return {
+      activeRamps: next,
+      useGrayFilament: true,
+    };
+  }
+  const nonGray = activeKeys.filter((k) => !k.includes('gray'));
+  const next: RampPairKey[] = nonGray.length > 0 ? nonGray : ['white-on-black'];
+  return {
+    activeRamps: next,
+    useGrayFilament: false,
+  };
 }
 
 export function getRampCurve(config: FilamentConfig, key: RampPairKey): number[] {
