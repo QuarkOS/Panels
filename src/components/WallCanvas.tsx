@@ -11,6 +11,7 @@ import type {
 } from '../types';
 import { computeWallBounds } from '../lib/imageProcessor';
 import { computePanelSections } from '../lib/mesh3mf';
+import { getSeamTooltip } from '../lib/connectorCopy';
 import { Preview3D } from './Preview3D';
 import { CropCanvas } from './CropCanvas';
 import { PlatesPreview } from './PlatesPreview';
@@ -216,7 +217,7 @@ export function WallCanvas({
             className={`seg-btn ${viewMode === 'crop' ? 'active' : ''}`}
             onClick={() => onViewModeChange('crop')}
           >
-            Box characters
+            Crop panels
           </button>
           <button
             type="button"
@@ -358,7 +359,7 @@ export function WallCanvas({
                         key={`h-${sIdx}`}
                         className="section-seam-line"
                         style={{ top: `${((sIdx + 1) / secPlan.segRows) * 100}%` }}
-                        title="Horizontal segment seam (back bowtie connector)"
+                        title={getSeamTooltip(layout.connectorStyle, 'horizontal')}
                       />
                     ))}
                   {secPlan.segCols > 1 &&
@@ -367,7 +368,7 @@ export function WallCanvas({
                         key={`v-${sIdx}`}
                         className="section-seam-line vertical"
                         style={{ left: `${((sIdx + 1) / secPlan.segCols) * 100}%` }}
-                        title="Vertical segment seam (back bowtie connector)"
+                        title={getSeamTooltip(layout.connectorStyle, 'vertical')}
                       />
                     ))}
                   <div className={`panel-caption tabular ${isSelected ? 'selected' : ''}`}>

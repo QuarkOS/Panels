@@ -18,6 +18,12 @@ import {
 } from '../lib/calibration';
 import { computeWallBounds, getPanelHeightMm } from '../lib/imageProcessor';
 import {
+  CONNECTOR_STYLE_ORDER,
+  formatConnectorSummary,
+  getConnectorCopy,
+} from '../lib/connectorCopy';
+import { HelpTip } from './HelpTip';
+import {
   BAMBU_MAX_PLATES,
   computePanelSections,
   countKeysForSectionPlan,
@@ -56,7 +62,7 @@ interface InspectorProps {
   onToneChange: (patch: Partial<ToneConfig>) => void;
   onResetTone: () => void;
   onOpenCalibration: () => void;
-  onOpenBoxCharacters: () => void;
+  onOpenCropPanels: () => void;
   onExportMultiPlate3mf: () => void;
   onExportSelectedPanel: () => void;
   onExportSelectedSvg: () => void;
@@ -88,7 +94,7 @@ export function Inspector({
   onToneChange,
   onResetTone,
   onOpenCalibration,
-  onOpenBoxCharacters,
+  onOpenCropPanels,
   onExportMultiPlate3mf,
   onExportSelectedPanel,
   onExportSelectedSvg,
@@ -105,7 +111,9 @@ export function Inspector({
   const detailZ = schedule.detailZMm;
   const totalZ = schedule.totalZMm;
 
-  // Compute total 2D segments & bowtie connector keys across all panels
+  const connectorCopy = getConnectorCopy(layout.connectorStyle);
+
+  // Compute total 2D segments & connectors across all panels
   const plans = panels.map((p) => {
     const h = getPanelHeightMm(p, layout);
     const plan = computePanelSections(
@@ -381,8 +389,8 @@ export function Inspector({
                   <h3 className="section-title" style={{ margin: 0 }}>
                     Panel {selectedIndex + 1}
                   </h3>
-                  <button type="button" className="link-inline" onClick={onOpenBoxCharacters}>
-                    Box characters
+                  <button type="button" className="link-inline" onClick={onOpenCropPanels}>
+                    Crop panels
                   </button>
                 </div>
                 <div className="field">
@@ -459,10 +467,11 @@ export function Inspector({
                       onLayoutChange({ connectorStyle: e.target.value as ConnectorStyle })
                     }
                   >
-                    <option value="tab-hook">Hooked split tab</option>
-                    <option value="tab-dovetail">Rigid dovetail tab</option>
-                    <option value="back-keys">Legacy bowtie keys</option>
-                    <option value="none">None</option>
+                    {CONNECTOR_STYLE_ORDER.map((style) => (
+                      <option key={style} value={style}>
+                        {getConnectorCopy(style).optionLabel}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -471,7 +480,13 @@ export function Inspector({
                 <>
                   <div className="field">
                     <div className="field-row">
-                      <span className="field-label">Connector fit clearance</span>
+                      <span className="field-label label-with-help">
+                        <span>Connector fit clearance</span>
+                        <HelpTip
+                          label="Connector fit clearance"
+                          text="Extra gap around each connector so parts slide together cleanly without forcing. Increase if joints feel too tight."
+                        />
+                      </span>
                       <span className="field-value tabular">
                         {layout.connectorClearanceMm.toFixed(2)} mm
                       </span>
@@ -491,7 +506,13 @@ export function Inspector({
                     <>
                       <div className="field">
                         <div className="field-row">
-                          <span className="field-label">Seam draw preload</span>
+                          <span className="field-label label-with-help">
+                            <span>Seam pull-tight preload</span>
+                            <HelpTip
+                              label="Seam pull-tight preload"
+                              text="Draws neighboring panel sections slightly closer as the key seats, closing hairline gaps along the seam."
+                            />
+                          </span>
                           <span className="field-value tabular">
                             {(layout.connectorDrawMm ?? 0.15).toFixed(2)} mm
                           </span>
@@ -509,7 +530,13 @@ export function Inspector({
                       </div>
                       <div className="field">
                         <div className="field-row">
-                          <span className="field-label">Pocket depth</span>
+                          <span className="field-label label-with-help">
+                            <span>Pocket depth</span>
+                            <HelpTip
+                              label="Pocket depth"
+                              text="How deeply the connector slot is recessed into the back of each panel section."
+                            />
+                          </span>
                           <span className="field-value tabular">
                             {connGeom.pocketDepthMm.toFixed(2)} mm ({connGeom.pocketDepthLayers}L)
                           </span>
@@ -532,7 +559,13 @@ export function Inspector({
                       </div>
                       <div className="field">
                         <div className="field-row">
-                          <span className="field-label">Key proud height</span>
+                          <span className="field-label label-with-help">
+                            <span>Key raised height</span>
+                            <HelpTip
+                              label="Key raised height"
+                              text="How far the connector key stands above the back pocket to add stiffness across the joint."
+                            />
+                          </span>
                           <span className="field-value tabular">
                             {connGeom.proudMm.toFixed(2)} mm
                           </span>
@@ -557,13 +590,25 @@ export function Inspector({
                   )}
                   {isTabConnectorStyle(layout.connectorStyle) && (
                     <div className="field-row tabular" style={{ marginBottom: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      <span>Assumed plate shrinkage</span>
+                      <span className="label-with-help">
+                        <span>Estimated plate shrinkage</span>
+                        <HelpTip
+                          label="Estimated plate shrinkage"
+                          text="Built-in allowance for slight plastic cooling shrinkage along each plate edge so tabs stay aligned across seams."
+                        />
+                      </span>
                       <span>{TAB_PLATE_SHRINKAGE_PER_SIDE_MM.toFixed(3)} mm/side</span>
                     </div>
                   )}
                   <div className="field">
                     <div className="field-row">
-                      <span className="field-label">Seam elephant-foot comp</span>
+                      <span className="field-label label-with-help">
+                        <span>First-layer seam chamfer</span>
+                        <HelpTip
+                          label="First-layer seam chamfer"
+                          text="Slightly bevels the bottom print edge along seams so first-layer squish (elephant foot) does not stop panels from meeting flush."
+                        />
+                      </span>
                       <span className="field-value tabular">
                         {(layout.connectorElephantFootMm ?? 0.15).toFixed(2)} mm
                       </span>
@@ -580,7 +625,13 @@ export function Inspector({
                     />
                   </div>
                   <label className="checkbox-row">
-                    <span>Content-aware seam placement</span>
+                    <span className="label-with-help">
+                      <span>Content-aware seam placement</span>
+                      <HelpTip
+                        label="Content-aware seam placement"
+                        text="Nudges split lines toward darker or quieter regions of the image instead of cutting across bright detail."
+                      />
+                    </span>
                     <input
                       type="checkbox"
                       checked={layout.seamContentAware ?? true}
@@ -608,7 +659,13 @@ export function Inspector({
                     </div>
                   )}
                   <label className="checkbox-row">
-                    <span>Backing shiplap overlap</span>
+                    <span className="label-with-help">
+                      <span>Stepped backing overlap</span>
+                      <HelpTip
+                        label="Stepped backing overlap"
+                        text="Adds a stepped shiplap lip along the black backing joint so light cannot leak through the seam from behind."
+                      />
+                    </span>
                     <input
                       type="checkbox"
                       checked={layout.seamShiplap ?? true}
@@ -616,7 +673,13 @@ export function Inspector({
                     />
                   </label>
                   <label className="checkbox-row">
-                    <span>Dark-edge seam mask</span>
+                    <span className="label-with-help">
+                      <span>Darken seam edges</span>
+                      <HelpTip
+                        label="Darken seam edges"
+                        text="Darkens a narrow strip along each seam in bright areas so the physical split blends in."
+                      />
+                    </span>
                     <input
                       type="checkbox"
                       checked={layout.seamDarkEdgeEnabled ?? true}
@@ -694,14 +757,7 @@ export function Inspector({
                   <>
                     <div className="summary-line">
                       <span>Connectors</span>
-                      <strong>
-                        {totalKeys}{' '}
-                        {layout.connectorStyle === 'tab-hook'
-                          ? 'hooked split tabs (+ wedges)'
-                          : layout.connectorStyle === 'tab-dovetail'
-                            ? 'rigid dovetail tabs'
-                            : 'compliant bowtie keys'}
-                      </strong>
+                      <strong>{formatConnectorSummary(layout.connectorStyle, totalKeys)}</strong>
                     </div>
                     <div className="summary-line">
                       <span>{isTabConnectorStyle(layout.connectorStyle) ? 'Slot depth' : 'Key total height'}</span>
@@ -712,7 +768,13 @@ export function Inspector({
                       </strong>
                     </div>
                     <div className="summary-line">
-                      <span>Backing / boss</span>
+                      <span className="label-with-help">
+                        <span>Backing &amp; raised pad</span>
+                        <HelpTip
+                          label="Backing & raised pad"
+                          text="Solid black backing thickness plus any local raised pad added around connector slots so pockets stay deep enough."
+                        />
+                      </span>
                       <strong>
                         {connGeom.baseBackingMm.toFixed(2)} mm
                         {connGeom.bossExtraHeightMm > 0
@@ -721,11 +783,23 @@ export function Inspector({
                       </strong>
                     </div>
                     <div className="summary-line">
-                      <span>Solid black floor</span>
+                      <span className="label-with-help">
+                        <span>Minimum black floor</span>
+                        <HelpTip
+                          label="Minimum black floor"
+                          text="Minimum solid black plastic remaining behind the artwork under connector pockets to stop light from bleeding through."
+                        />
+                      </span>
                       <strong>{connGeom.minBlackFloorMm.toFixed(2)} mm min</strong>
                     </div>
                     <div className="summary-line">
-                      <span>Filament impact (vs v2)</span>
+                      <span className="label-with-help">
+                        <span>Extra connector filament</span>
+                        <HelpTip
+                          label="Extra connector filament"
+                          text="Estimated extra height and black filament added by the raised connector pads around seam pockets."
+                        />
+                      </span>
                       <strong>
                         +{filamentImpact.bossExtraHeightMm.toFixed(2)} mm · {filamentImpact.localBossExtraGrams >= 0 ? '+' : ''}
                         {filamentImpact.localBossExtraGrams.toFixed(1)} g ({filamentImpact.localBossExtraPct >= 0 ? '+' : ''}
@@ -738,7 +812,10 @@ export function Inspector({
                   <div className="summary-line">
                     <span>Plates / panel</span>
                     <strong>
-                      {firstPlates} {firstKeys > 0 ? `(${firstEntry.plan.sectionCount} + keys)` : 'plates'}
+                      {firstPlates}{' '}
+                      {firstKeys > 0
+                        ? `(${firstEntry.plan.sectionCount} + ${connectorCopy.shortUnitLabel})`
+                        : 'plates'}
                     </strong>
                   </div>
                 )}
@@ -782,7 +859,7 @@ export function Inspector({
                       }
                     >
                       <option value="wall">Wall-locked (continuous)</option>
-                      <option value="boxes">Custom character boxes</option>
+                      <option value="boxes">Custom panel boxes</option>
                       <option value="panel">Panel-locked (repeat)</option>
                     </select>
                   </div>
@@ -983,7 +1060,7 @@ export function Inspector({
               </div>
 
               <label className="checkbox-row" style={{ marginBottom: filament.variableLayerHeights ? 8 : 10 }}>
-                <span>Variable layer heights (fine bleed + fast backing)</span>
+                <span>Variable layer heights (finer detail + faster backing)</span>
                 <input
                   type="checkbox"
                   checked={filament.variableLayerHeights}
@@ -995,7 +1072,13 @@ export function Inspector({
                 <div className="grid-2 field">
                   <div>
                     <div className="field-row">
-                      <span className="field-label">Early bleed (L2–4)</span>
+                      <span className="field-label label-with-help">
+                        <span>Early layers (L2–4)</span>
+                        <HelpTip
+                          label="Early layers (L2–4)"
+                          text="Uses thinner layers near the front face (layers 2 to 4) for smoother dark-to-light shade transitions where filament translucency changes fastest."
+                        />
+                      </span>
                     </div>
                     <select
                       className="select tabular"
@@ -1110,14 +1193,20 @@ export function Inspector({
                     >
                       {FILAMENT_PRESETS.map((p) => (
                         <option key={p.id} value={p.whiteTDMm}>
-                          {p.name} (TD {p.whiteTDMm.toFixed(1)})
+                          {p.name} ({p.whiteTDMm.toFixed(1)} mm TD)
                         </option>
                       ))}
                     </select>
                   </div>
                   <div className="field">
                     <div className="field-row">
-                      <span className="field-label">White TD</span>
+                      <span className="field-label label-with-help">
+                        <span>White translucency (TD)</span>
+                        <HelpTip
+                          label="White translucency (TD)"
+                          text="Transmission Distance (TD) is how far light passes through white filament before it looks solid. Higher values mean more translucent filament and softer shading."
+                        />
+                      </span>
                       <span className="field-value tabular">{filament.whiteTDMm.toFixed(1)} mm</span>
                     </div>
                     <input
@@ -1263,7 +1352,13 @@ export function Inspector({
 
               <div className="field">
                 <div className="field-row">
-                  <span className="field-label">Dithering</span>
+                  <span className="field-label label-with-help">
+                    <span>Dithering</span>
+                    <HelpTip
+                      label="Dithering"
+                      text="Clean steps keep crisp flat bands between layers. Ordered pattern dither mixes neighboring layer steps in a fine grid to smooth gradual shading."
+                    />
+                  </span>
                 </div>
                 <select
                   className="select"
@@ -1273,7 +1368,7 @@ export function Inspector({
                   }
                 >
                   <option value="none">Clean steps</option>
-                  <option value="bayer">Bayer dither</option>
+                  <option value="bayer">Ordered pattern dither</option>
                 </select>
               </div>
             </div>

@@ -1403,3 +1403,67 @@ input[type='range'] {
   left: -2.5px;
   transform: translateY(-50%);
 }
+
+/* Inline help tip triggers and portal popovers */
+.label-with-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.help-tip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+.help-tip-btn:hover,
+.help-tip-btn.active {
+  color: var(--text-light);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.help-tip-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  color: var(--text-light);
+}
+
+.help-tip-popover {
+  position: fixed;
+  z-index: 200;
+  width: max-content;
+  max-width: 248px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: #0f1217;
+  border: 1px solid var(--border-dark-hover);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+  color: var(--text-light);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+
+.help-tip-title {
+  font-weight: 600;
+  color: var(--text-light);
+  margin-bottom: 3px;
+}
+
+.help-tip-body {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+

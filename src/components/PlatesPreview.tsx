@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { FilamentConfig, LayoutConfig, PanelConfig, ProcessedPanel } from '../types';
 import { getTotalDetailLayers } from '../lib/calibration';
 import {
+  formatConnectorCount,
+  getConnectorCopy,
+  getConnectorSvgAriaLabel,
+} from '../lib/connectorCopy';
+import {
   computeContentAwareSeamCuts,
   computePanelSections,
   countKeysForSectionPlan,
@@ -151,6 +156,7 @@ export function PlatesPreview({
   }
 
   const isTabs = isTabConnectorStyle(layout.connectorStyle);
+  const connectorCopy = getConnectorCopy(layout.connectorStyle);
   const keyCols = Math.min(10, Math.max(1, Math.ceil(Math.sqrt(Math.max(1, keyCount)))));
   const keyRows = Math.ceil(keyCount / keyCols);
   const stepX = isTabs ? (layout.connectorStyle === 'tab-hook' ? 18 : 15) : 18;
@@ -287,7 +293,7 @@ export function PlatesPreview({
                 <svg
                   className="plate-keys-svg"
                   viewBox={`0 0 ${layout.plateWidthMm} ${layout.plateHeightMm}`}
-                  aria-label={`${keyCount} bowtie connector keys`}
+                  aria-label={getConnectorSvgAriaLabel(layout.connectorStyle, keyCount)}
                 >
                   {Array.from({ length: keyCount }, (_, i) => {
                     const col = i % keyCols;
@@ -331,12 +337,8 @@ export function PlatesPreview({
                 </svg>
               </div>
               <div className="plate-caption tabular">
-                Plate {totalPlates} · {isTabs ? 'Connector_Tabs' : 'Connector_Keys'} · {keyCount}{' '}
-                {layout.connectorStyle === 'tab-hook'
-                  ? 'tabs + wedges'
-                  : layout.connectorStyle === 'tab-dovetail'
-                    ? 'tabs'
-                    : 'keys'}
+                Plate {totalPlates} · {connectorCopy.plateCaptionLabel} ·{' '}
+                {formatConnectorCount(layout.connectorStyle, keyCount)}
               </div>
             </div>
           )}
