@@ -13,6 +13,8 @@ interface CropCanvasProps {
   onMatchAllSizes: () => void;
   onSyncWallStagger: () => void;
   onResetBoxes: () => void;
+  onBeginGesture?: () => void;
+  onEndGesture?: () => void;
 }
 
 type HandleId = 'nw' | 'ne' | 'sw' | 'se';
@@ -27,6 +29,8 @@ export function CropCanvas({
   onMatchAllSizes,
   onSyncWallStagger,
   onResetBoxes,
+  onBeginGesture,
+  onEndGesture,
 }: CropCanvasProps) {
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const imageWrapRef = useRef<HTMLDivElement>(null);
@@ -72,6 +76,7 @@ export function CropCanvas({
     if (!panel.cropBox || !imageWrapRef.current) return;
     e.stopPropagation();
     onSelectPanel(panel.id);
+    onBeginGesture?.();
     const imgRect = imageWrapRef.current.getBoundingClientRect();
     const panelH = getPanelHeightMm(panel, layout);
     const panelAspect = layout.panelWidthMm / Math.max(1, panelH);
@@ -133,6 +138,7 @@ export function CropCanvas({
         // Ignore
       }
       dragRef.current = null;
+      onEndGesture?.();
     }
   };
 

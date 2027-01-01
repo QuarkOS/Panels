@@ -62,6 +62,8 @@ interface InspectorProps {
   onExportSelectedSvg: () => void;
   onExportAllZip: () => void;
   onExportConnectorCoupon: () => void;
+  onBeginGesture?: () => void;
+  onEndGesture?: () => void;
 }
 
 const PLATE_PRESETS = [
@@ -94,8 +96,17 @@ export function Inspector({
   onExportSelectedSvg,
   onExportAllZip,
   onExportConnectorCoupon,
+  onBeginGesture,
+  onEndGesture,
 }: InspectorProps) {
   const [toneOpen, setToneOpen] = useState(false);
+
+  const sliderGestureProps = {
+    onPointerDown: () => onBeginGesture?.(),
+    onPointerUp: () => onEndGesture?.(),
+    onPointerCancel: () => onEndGesture?.(),
+    onBlur: () => onEndGesture?.(),
+  };
 
   const selectedIndex = panels.findIndex((p) => p.id === selectedPanelId);
   const selectedPanel = panels[selectedIndex] ?? panels[0];
@@ -284,6 +295,7 @@ export function Inspector({
                   max={12}
                   step={1}
                   value={layout.panelCount}
+                  {...sliderGestureProps}
                   onChange={(e) => onPanelCountChange(Number(e.target.value))}
                 />
               </div>
@@ -349,6 +361,7 @@ export function Inspector({
                   max={40}
                   step={1}
                   value={layout.gapMm}
+                  {...sliderGestureProps}
                   onChange={(e) => onLayoutChange({ gapMm: Number(e.target.value) })}
                 />
               </div>
@@ -399,6 +412,7 @@ export function Inspector({
                     max={150}
                     step={5}
                     value={selectedPanel.yOffsetMm}
+                    {...sliderGestureProps}
                     onChange={(e) =>
                       onUpdatePanel(selectedPanel.id, { yOffsetMm: Number(e.target.value) })
                     }
@@ -482,6 +496,7 @@ export function Inspector({
                       max={0.35}
                       step={0.05}
                       value={layout.connectorClearanceMm}
+                      {...sliderGestureProps}
                       onChange={(e) =>
                         onLayoutChange({ connectorClearanceMm: Number(e.target.value) })
                       }
@@ -502,6 +517,7 @@ export function Inspector({
                           max={0.3}
                           step={0.05}
                           value={layout.connectorDrawMm ?? 0.15}
+                          {...sliderGestureProps}
                           onChange={(e) =>
                             onLayoutChange({ connectorDrawMm: Number(e.target.value) })
                           }
@@ -520,6 +536,7 @@ export function Inspector({
                           max={3.6}
                           step={0.2}
                           value={layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM}
+                          {...sliderGestureProps}
                           onChange={(e) => {
                             const depth = Number(e.target.value);
                             const proud = layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM;
@@ -543,6 +560,7 @@ export function Inspector({
                           max={2.0}
                           step={0.1}
                           value={layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM}
+                          {...sliderGestureProps}
                           onChange={(e) => {
                             const proud = Number(e.target.value);
                             const depth = layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM;
@@ -574,6 +592,7 @@ export function Inspector({
                       max={0.3}
                       step={0.05}
                       value={layout.connectorElephantFootMm ?? 0.15}
+                      {...sliderGestureProps}
                       onChange={(e) =>
                         onLayoutChange({ connectorElephantFootMm: Number(e.target.value) })
                       }
@@ -601,6 +620,7 @@ export function Inspector({
                         max={20}
                         step={1}
                         value={layout.seamSearchWindowMm ?? 10}
+                        {...sliderGestureProps}
                         onChange={(e) =>
                           onLayoutChange({ seamSearchWindowMm: Number(e.target.value) })
                         }
@@ -638,6 +658,7 @@ export function Inspector({
                           max={0.8}
                           step={0.05}
                           value={layout.seamDarkEdgeWidthMm ?? 0.45}
+                          {...sliderGestureProps}
                           onChange={(e) =>
                             onLayoutChange({ seamDarkEdgeWidthMm: Number(e.target.value) })
                           }
@@ -656,6 +677,7 @@ export function Inspector({
                           max={0.6}
                           step={0.05}
                           value={layout.seamDarkEdgeThreshold ?? 0.35}
+                          {...sliderGestureProps}
                           onChange={(e) =>
                             onLayoutChange({ seamDarkEdgeThreshold: Number(e.target.value) })
                           }
@@ -798,6 +820,7 @@ export function Inspector({
                       max={2.5}
                       step={0.02}
                       value={layout.imageScale}
+                      {...sliderGestureProps}
                       onChange={(e) => onLayoutChange({ imageScale: Number(e.target.value) })}
                     />
                   </div>
@@ -814,6 +837,7 @@ export function Inspector({
                         max={1}
                         step={0.02}
                         value={layout.imagePanX}
+                        {...sliderGestureProps}
                         onChange={(e) => onLayoutChange({ imagePanX: Number(e.target.value) })}
                       />
                     </div>
@@ -828,6 +852,7 @@ export function Inspector({
                         max={1}
                         step={0.02}
                         value={layout.imagePanY}
+                        {...sliderGestureProps}
                         onChange={(e) => onLayoutChange({ imagePanY: Number(e.target.value) })}
                       />
                     </div>
@@ -844,6 +869,7 @@ export function Inspector({
                       max={100}
                       step={1}
                       value={tone.brightness}
+                      {...sliderGestureProps}
                       onChange={(e) => onToneChange({ brightness: Number(e.target.value) })}
                     />
                   </div>
@@ -859,6 +885,7 @@ export function Inspector({
                       max={100}
                       step={1}
                       value={tone.contrast}
+                      {...sliderGestureProps}
                       onChange={(e) => onToneChange({ contrast: Number(e.target.value) })}
                     />
                   </div>
@@ -875,6 +902,7 @@ export function Inspector({
                         max={100}
                         step={1}
                         value={tone.blackCrush}
+                        {...sliderGestureProps}
                         onChange={(e) => onToneChange({ blackCrush: Number(e.target.value) })}
                       />
                     </div>
@@ -889,6 +917,7 @@ export function Inspector({
                         max={100}
                         step={1}
                         value={tone.whiteClip}
+                        {...sliderGestureProps}
                         onChange={(e) => onToneChange({ whiteClip: Number(e.target.value) })}
                       />
                     </div>
@@ -905,6 +934,7 @@ export function Inspector({
                       max={4}
                       step={0.5}
                       value={tone.smoothing}
+                      {...sliderGestureProps}
                       onChange={(e) => onToneChange({ smoothing: Number(e.target.value) })}
                     />
                   </div>

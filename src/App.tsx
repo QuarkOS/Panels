@@ -38,13 +38,62 @@ import {
 } from './lib/mesh3mf';
 import { buildLayeredSvgString } from './lib/vectorize';
 import { createSampleArtworkCanvas } from './lib/sampleArt';
-import { TopBar } from './components/TopBar';
+import {
+  areSnapshotsEqual,
+  cloneSnapshot,
+  createHistoryState,
+  pushHistory,
+  redoHistory,
+  undoHistory,
+  type HistoryState,
+  type WorkspaceSnapshot,
+} from './lib/history';
+import {
+  blobToImage,
+  cacheSourceBlob,
+  loadWorkspaceDraft,
+  saveWorkspaceDraft,
+  sourceToBlob,
+} from './lib/workspaceStorage';
+import { TopBar, type SaveStatus } from './components/TopBar';
+import { ActionToast, type ToastNotice } from './components/ActionToast';
 import { WallCanvas } from './components/WallCanvas';
 import { Inspector, type StaggerPresetId } from './components/Inspector';
 import { CalibrationModal } from './components/CalibrationModal';
 import './App.css';
 
 const REFERENCE_6_OFFSETS = [0, 45, -35, 15, 45, 0];
+
+const STAGGER_PRESET_LABELS: Record<StaggerPresetId, string> = {
+  reference6: 'Reference',
+  wave: 'Wave',
+  alternating: 'Alternate',
+  arch: 'Arch',
+  ascending: 'Ascending',
+  flat: 'Flat',
+};
+
+const AUTOSAVE_DEBOUNCE_MS = 600;
+
+function isTextInputElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') {
+    const type = (target as HTMLInputElement).type.toLowerCase();
+    return (
+      type === 'text' ||
+      type === 'number' ||
+      type === 'search' ||
+      type === 'email' ||
+      type === 'url' ||
+      type === 'password' ||
+      type === 'tel'
+    );
+  }
+  return false;
+}
 
 function createPanelsForCount(count: number, existing: PanelConfig[] = []): PanelConfig[] {
   const next: PanelConfig[] = [];
@@ -178,6 +227,265 @@ export function App() {
   const [isExporting, setIsExporting] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
 
+  // Undo / redo history and gesture transaction state
+  const [history, setHistory] = useState<HistoryState>(() => createHistoryState());
+  const pendingTransactionRef = useRef<WorkspaceSnapshot | null>(null);
+
+  // Autosave state
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savePending, setSavePending] = useState(false);
+  const hydratedRef = useRef(false);
+  const skipNextAutosaveRef = useRef(false);
+  const userEditedRef = useRef(false);
+  const saveSeqRef = useRef(0);
+
+  // Non-blocking action toast
+  const [toast, setToast] = useState<ToastNotice | null>(null);
+  const toastIdRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((message: string, undoable = true) => {
+    toastIdRef.current += 1;
+    setToast({ id: toastIdRef.current, message, undoable });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 6000);
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Keep a live ref to the current undoable workspace slice so async callbacks
+  // and gesture commits always inspect up-to-date state.
+  const workspaceRef = useRef<WorkspaceSnapshot>({
+    layout,
+    panels,
+    tone,
+    sourceCanvas,
+    usingSampleArt,
+  });
+  workspaceRef.current = { layout, panels, tone, sourceCanvas, usingSampleArt };
+
+  const recordUndoSnapshot = useCallback(() => {
+    userEditedRef.current = true;
+    if (pendingTransactionRef.current !== null) return;
+    const snap = workspaceRef.current;
+    setHistory((prev) => pushHistory(prev, snap));
+  }, []);
+
+  const beginHistoryTransaction = useCallback(() => {
+    if (pendingTransactionRef.current === null) {
+      pendingTransactionRef.current = cloneSnapshot(workspaceRef.current);
+    }
+  }, []);
+
+  const commitHistoryTransaction = useCallback(() => {
+    const before = pendingTransactionRef.current;
+    if (!before) return;
+    pendingTransactionRef.current = null;
+    if (!areSnapshotsEqual(before, workspaceRef.current)) {
+      userEditedRef.current = true;
+      setHistory((prev) => pushHistory(prev, before));
+    }
+  }, []);
+
+  // Safety net: ensure any pointer-drag transaction commits if released outside the element
+  useEffect(() => {
+    const onGlobalPointerEnd = () => {
+      if (pendingTransactionRef.current !== null) {
+        commitHistoryTransaction();
+      }
+    };
+    window.addEventListener('pointerup', onGlobalPointerEnd);
+    window.addEventListener('pointercancel', onGlobalPointerEnd);
+    return () => {
+      window.removeEventListener('pointerup', onGlobalPointerEnd);
+      window.removeEventListener('pointercancel', onGlobalPointerEnd);
+    };
+  }, [commitHistoryTransaction]);
+
+  const applySnapshot = useCallback((snap: WorkspaceSnapshot) => {
+    setLayout(snap.layout);
+    setPanels(snap.panels);
+    setTone(snap.tone);
+    setSourceCanvas(snap.sourceCanvas);
+    setUsingSampleArt(snap.usingSampleArt);
+    setSelectedPanelId((curr) =>
+      snap.panels.some((p) => p.id === curr) ? curr : (snap.panels[0]?.id ?? 1)
+    );
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    if (pendingTransactionRef.current !== null) {
+      commitHistoryTransaction();
+    }
+    setHistory((prev) => {
+      const { history: next, restored } = undoHistory(prev, workspaceRef.current);
+      if (restored) {
+        userEditedRef.current = true;
+        applySnapshot(restored);
+      }
+      return next;
+    });
+  }, [applySnapshot, commitHistoryTransaction]);
+
+  const handleRedo = useCallback(() => {
+    setHistory((prev) => {
+      const { history: next, restored } = redoHistory(prev, workspaceRef.current);
+      if (restored) {
+        userEditedRef.current = true;
+        applySnapshot(restored);
+      }
+      return next;
+    });
+  }, [applySnapshot]);
+
+  // Global keyboard shortcuts: Ctrl/Cmd+Z (Undo) and Ctrl/Cmd+Shift+Z / Ctrl+Y (Redo)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (calibrationOpen) return;
+      if (isTextInputElement(e.target) || isTextInputElement(document.activeElement)) return;
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+      } else if (key === 'y' && !e.shiftKey) {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [calibrationOpen, handleUndo, handleRedo]);
+
+  // Hydrate latest autosaved workspace from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const res = await loadWorkspaceDraft();
+      if (cancelled) return;
+
+      if (!res.ok) {
+        setSaveStatus('unavailable');
+        setSaveError(res.error);
+        hydratedRef.current = true;
+        return;
+      }
+
+      const draft = res.data;
+      if (draft && !userEditedRef.current) {
+        let restoredSource: HTMLCanvasElement | HTMLImageElement | null = null;
+        let restoredSample = draft.usingSampleArt;
+        if (!draft.usingSampleArt && draft.artworkBlob) {
+          try {
+            restoredSource = await blobToImage(draft.artworkBlob);
+          } catch {
+            restoredSource = createSampleArtworkCanvas();
+            restoredSample = true;
+          }
+        }
+        if (cancelled || userEditedRef.current) {
+          hydratedRef.current = true;
+          return;
+        }
+        skipNextAutosaveRef.current = true;
+        setLayout(draft.layout);
+        setPanels(draft.panels);
+        setFilament(draft.filament);
+        setTone(draft.tone);
+        setUsingSampleArt(restoredSample);
+        if (restoredSource) {
+          setSourceCanvas(restoredSource);
+        }
+        setSelectedPanelId(draft.panels[0]?.id ?? 1);
+        setSaveStatus('restored');
+        setSaveError(null);
+      }
+      hydratedRef.current = true;
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Debounced autosave to IndexedDB whenever workspace state changes
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    if (skipNextAutosaveRef.current) {
+      skipNextAutosaveRef.current = false;
+      return;
+    }
+
+    userEditedRef.current = true;
+    setSavePending(true);
+    setSaveStatus((prev) => (prev === 'unavailable' ? 'unavailable' : 'saving'));
+    const seq = ++saveSeqRef.current;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const artworkBlob = usingSampleArt ? null : await sourceToBlob(sourceCanvas);
+        if (seq !== saveSeqRef.current) return;
+        const result = await saveWorkspaceDraft({
+          version: 1,
+          savedAt: Date.now(),
+          layout,
+          panels,
+          filament,
+          tone,
+          usingSampleArt,
+          artworkBlob,
+        });
+        if (seq !== saveSeqRef.current) return;
+        setSavePending(false);
+        if (result.ok) {
+          setSaveStatus('saved');
+          setSaveError(null);
+        } else {
+          setSaveStatus('unavailable');
+          setSaveError(result.error);
+        }
+      })();
+    }, AUTOSAVE_DEBOUNCE_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [layout, panels, filament, tone, sourceCanvas, usingSampleArt]);
+
+  // Register beforeunload guard ONLY when a save is pending or storage failed after edits
+  const shouldGuardUnload = savePending || (saveStatus === 'unavailable' && userEditedRef.current);
+  useEffect(() => {
+    if (!shouldGuardUnload) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [shouldGuardUnload]);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const configInputRef = useRef<HTMLInputElement>(null);
 
@@ -196,9 +504,13 @@ export function App() {
     try {
       const text = await file.text();
       const cfg = parseProjectConfig(text);
+      let loadedImg: HTMLImageElement | null = null;
       if (cfg.imageDataUrl) {
-        const img = await loadImageFromDataUrl(cfg.imageDataUrl);
-        setSourceCanvas(img);
+        loadedImg = await loadImageFromDataUrl(cfg.imageDataUrl);
+      }
+      recordUndoSnapshot();
+      if (loadedImg) {
+        setSourceCanvas(loadedImg);
         setUsingSampleArt(false);
       }
       setLayout(cfg.layout);
@@ -247,41 +559,51 @@ export function App() {
           ? `Imported config (${cfg.panels.length} panels) · kept active palette "${keptPaletteName}"`
           : `Imported config (${cfg.panels.length} panels)`
       );
+      showToast(`Imported config (${cfg.panels.length} panels)`, true);
     } catch (err) {
       setExportMessage(`Import failed: ${(err as Error).message}`);
     }
-  }, []);
+  }, [recordUndoSnapshot, showToast]);
 
   const loadImageFile = useCallback(
-    (file: File) => {
+    (file: File, origin: 'upload' | 'paste' = 'upload') => {
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
+        cacheSourceBlob(img, file);
+        recordUndoSnapshot();
+        const currentLayout = workspaceRef.current.layout;
         setSourceCanvas(img);
         setUsingSampleArt(false);
         setPanels((prev) => {
-          if (layout.mappingMode === 'boxes' || viewMode === 'crop') {
-            const boxes = computeDefaultCropBoxes(img, prev, layout);
+          if (currentLayout.mappingMode === 'boxes' || viewMode === 'crop') {
+            const boxes = computeDefaultCropBoxes(img, prev, currentLayout);
             return prev.map((p, i) => ({ ...p, cropBox: boxes[i] ?? null }));
           }
           return prev.map((p) => ({ ...p, cropBox: null }));
         });
         URL.revokeObjectURL(url);
+        showToast(origin === 'paste' ? 'Pasted artwork from clipboard' : 'Loaded new artwork', true);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        setExportMessage('Could not load image file.');
       };
       img.src = url;
     },
-    [layout, viewMode]
+    [viewMode, recordUndoSnapshot, showToast]
   );
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      if (calibrationOpen) return;
       const items = e.clipboardData?.items;
       if (!items) return;
       for (const item of items) {
         if (item.type.startsWith('image/')) {
           const file = item.getAsFile();
           if (file) {
-            loadImageFile(file);
+            loadImageFile(file, 'paste');
             setViewMode('wall');
             break;
           }
@@ -290,7 +612,7 @@ export function App() {
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [loadImageFile]);
+  }, [loadImageFile, calibrationOpen]);
 
   const processedPanels = useMemo(() => {
     const isRelief3D = viewMode === '3d' && filament.orientation === 'face-up';
@@ -338,6 +660,7 @@ export function App() {
   };
 
   const handleLayoutChange = (patch: Partial<LayoutConfig>) => {
+    recordUndoSnapshot();
     const nextLayout: LayoutConfig = { ...layout, ...patch };
     setLayout(nextLayout);
     if (patch.mappingMode === 'boxes') {
@@ -364,6 +687,7 @@ export function App() {
   };
 
   const handlePanelCountChange = (count: number) => {
+    recordUndoSnapshot();
     const clamped = Math.max(1, Math.min(12, count));
     const nextLayout = { ...layout, panelCount: clamped };
     setLayout(nextLayout);
@@ -379,6 +703,7 @@ export function App() {
   };
 
   const handleUpdatePanel = (id: number, patch: Partial<PanelConfig>) => {
+    recordUndoSnapshot();
     const { w: srcW, h: srcH } = getImageDims(sourceCanvas);
     setPanels((prev) =>
       prev.map((p) => {
@@ -399,11 +724,14 @@ export function App() {
   };
 
   const handleApplyStaggerPreset = (preset: StaggerPresetId) => {
+    recordUndoSnapshot();
     const offsets = computeStaggerOffsets(panels.length, preset);
     setPanels((prev) => prev.map((p, i) => ({ ...p, yOffsetMm: offsets[i] ?? 0 })));
+    showToast(`Applied ${STAGGER_PRESET_LABELS[preset]} stagger`, true);
   };
 
   const handleUpdateCropBox = (id: number, box: CropBox) => {
+    recordUndoSnapshot();
     setPanels((prev) => prev.map((p) => (p.id === id ? { ...p, cropBox: box } : p)));
     if (layout.mappingMode !== 'boxes') {
       setLayout((prev) => ({ ...prev, mappingMode: 'boxes' }));
@@ -413,6 +741,7 @@ export function App() {
   const handleMatchAllSizes = () => {
     const active = panels.find((p) => p.id === selectedPanelId) ?? panels[0];
     if (!active?.cropBox) return;
+    recordUndoSnapshot();
     const { w: srcW, h: srcH } = getImageDims(sourceCanvas);
     const targetH = active.cropBox.h;
     setPanels((prev) =>
@@ -431,11 +760,13 @@ export function App() {
           : p
       )
     );
+    showToast('Matched all crop box sizes', true);
   };
 
   const handleSyncWallStagger = () => {
     const withBoxes = panels.filter((p) => p.cropBox !== null);
     if (withBoxes.length === 0) return;
+    recordUndoSnapshot();
     const avgCenterY =
       withBoxes.reduce((sum, p) => sum + (p.cropBox!.y + p.cropBox!.h / 2), 0) /
       withBoxes.length;
@@ -452,11 +783,48 @@ export function App() {
         return { ...p, yOffsetMm: Math.max(-150, Math.min(150, snapped)) };
       })
     );
+    showToast('Synced wall stagger to boxes', true);
   };
 
   const handleResetBoxes = () => {
+    recordUndoSnapshot();
     const defaults = computeDefaultCropBoxes(sourceCanvas, panels, layout);
     setPanels((prev) => prev.map((p, i) => ({ ...p, cropBox: defaults[i] ?? null })));
+    showToast('Reset crop boxes', true);
+  };
+
+  const handleToneChange = (patch: Partial<ToneConfig>) => {
+    recordUndoSnapshot();
+    setTone((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleResetTone = () => {
+    recordUndoSnapshot();
+    setTone(DEFAULT_TONE);
+    showToast('Reset tone adjustments', true);
+  };
+
+  const handleResetToSample = () => {
+    recordUndoSnapshot();
+    const sample = createSampleArtworkCanvas();
+    setSourceCanvas(sample);
+    setUsingSampleArt(true);
+    setLayout((prev) => ({
+      ...prev,
+      panelCount: 6,
+      panelWidthMm: 80,
+      panelHeightMm: 240,
+      gapMm: 10,
+      mappingMode: 'wall',
+      imageScale: 1.0,
+      imagePanX: 0,
+      imagePanY: 0,
+    }));
+    setPanels(createPanelsForCount(6));
+    setTone(DEFAULT_TONE);
+    setSelectedPanelId(1);
+    setViewMode('wall');
+    showToast('Reset to sample artwork', true);
   };
 
   const buildPanelProject = (panelIndex: number) => {
@@ -683,6 +1051,14 @@ export function App() {
         onImportConfigClick={() => configInputRef.current?.click()}
         onQuickExport={() => void exportMultiPlate3mf()}
         isExporting={isExporting}
+        canUndo={history.past.length > 0}
+        canRedo={history.future.length > 0}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        saveStatus={saveStatus}
+        saveError={saveError}
+        showResetSample={saveStatus === 'restored' || !usingSampleArt}
+        onResetToSample={handleResetToSample}
       />
 
       <div className="workspace-body">
@@ -706,8 +1082,10 @@ export function App() {
           onViewModeChange={handleViewModeChange}
           onWallOverlayChange={setWallOverlay}
           onPreviewQualityChange={setPreviewQuality}
-          onImageFile={loadImageFile}
+          onImageFile={(file) => loadImageFile(file, 'upload')}
           onConfigFile={(file) => void handleImportConfigFile(file)}
+          onBeginGesture={beginHistoryTransaction}
+          onEndGesture={commitHistoryTransaction}
         />
 
         <Inspector
@@ -725,8 +1103,8 @@ export function App() {
           onUpdatePanel={handleUpdatePanel}
           onApplyStaggerPreset={handleApplyStaggerPreset}
           onFilamentChange={(patch) => setFilament((prev) => ({ ...prev, ...patch }))}
-          onToneChange={(patch) => setTone((prev) => ({ ...prev, ...patch }))}
-          onResetTone={() => setTone(DEFAULT_TONE)}
+          onToneChange={handleToneChange}
+          onResetTone={handleResetTone}
           onOpenCalibration={() => setCalibrationOpen(true)}
           onOpenBoxCharacters={() => handleViewModeChange('crop')}
           onExportMultiPlate3mf={exportMultiPlate3mf}
@@ -734,8 +1112,17 @@ export function App() {
           onExportSelectedSvg={exportSelectedSvg}
           onExportAllZip={exportAllZip}
           onExportConnectorCoupon={() => void exportConnectorCoupon()}
+          onBeginGesture={beginHistoryTransaction}
+          onEndGesture={commitHistoryTransaction}
         />
       </div>
+
+      <ActionToast
+        toast={toast}
+        canUndo={history.past.length > 0}
+        onUndo={handleUndo}
+        onDismiss={dismissToast}
+      />
 
       {calibrationOpen && (
         <CalibrationModal
