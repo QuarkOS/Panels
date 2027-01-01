@@ -17,7 +17,7 @@ import {
 } from '../lib/calibration';
 import { getPanelHeightMm } from '../lib/imageProcessor';
 
-export interface InspectorPrintTabProps {
+interface InspectorPrintTabProps {
   filament: FilamentConfig;
   layout: LayoutConfig;
   selectedPanel: PanelConfig | undefined;
