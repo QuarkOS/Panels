@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, RotateCcw, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Loader2, RotateCcw, X } from 'lucide-react';
 import { Field } from './Field';
 import type {
   ConnectorStyle,
@@ -32,6 +32,13 @@ import {
   resolveConnectorGeometry,
   TAB_PLATE_SHRINKAGE_PER_SIDE_MM,
 } from '../lib/panelPlanning';
+import {
+  getPresetBadgeLabel,
+  getPresetGroups,
+  getPresetTooltip,
+  resolvePresetAssetUrl,
+  type ArtworkPreset,
+} from '../lib/presets';
 import { PanelSwitcher } from './PanelSwitcher';
 
 const InspectorPrintTab = lazy(() =>
@@ -67,6 +74,10 @@ interface InspectorProps {
   onToneChange: (patch: Partial<ToneConfig>) => void;
   onResetFraming: () => void;
   onResetTone: () => void;
+  activePresetId: string | null;
+  loadingPresetId: string | null;
+  onSelectPreset: (preset: ArtworkPreset) => void;
+  onUploadClick: () => void;
   onOpenCalibration: () => void;
   onOpenCropPanels: () => void;
   onExportMultiPlate3mf: () => void;
@@ -106,6 +117,10 @@ export function Inspector({
   onToneChange,
   onResetFraming,
   onResetTone,
+  activePresetId,
+  loadingPresetId,
+  onSelectPreset,
+  onUploadClick,
   onOpenCalibration,
   onOpenCropPanels,
   onExportMultiPlate3mf,
@@ -232,6 +247,72 @@ export function Inspector({
       <div className="inspector-scroll">
         {activeTab === 'panels' && (
           <>
+            <div className="section">
+              <div className="field-row" style={{ marginBottom: 10 }}>
+                <h3 className="section-title" style={{ margin: 0 }}>
+                  Presets
+                </h3>
+                <button
+                  type="button"
+                  className="link-inline"
+                  style={{ fontSize: 11.5 }}
+                  onClick={onUploadClick}
+                >
+                  Upload image
+                </button>
+              </div>
+              {(() => {
+                const groups = getPresetGroups();
+                const showGroupLabels = groups.length > 1;
+                return groups.map((group) => (
+                  <div key={group.id} className="artwork-preset-group">
+                    {showGroupLabels && (
+                      <div className="artwork-preset-group-label">{group.label}</div>
+                    )}
+                    <div className="artwork-preset-grid" role="group" aria-label={`${group.label} presets`}>
+                      {group.presets.map((preset) => {
+                        const isActive = activePresetId === preset.id;
+                        const isLoading = loadingPresetId === preset.id;
+                        const badgeLabel = getPresetBadgeLabel(preset);
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            data-preset-id={preset.id}
+                            className={`artwork-preset-card${isActive ? ' active' : ''}`}
+                            aria-pressed={isActive}
+                            aria-busy={isLoading}
+                            disabled={isLoading}
+                            title={getPresetTooltip(preset)}
+                            onClick={() => onSelectPreset(preset)}
+                          >
+                            <span className="artwork-preset-thumb-wrap">
+                              <img
+                                className="artwork-preset-thumb"
+                                src={resolvePresetAssetUrl(preset.thumbnailPath)}
+                                alt={preset.name}
+                                loading="lazy"
+                                decoding="async"
+                              />
+                              {isLoading && (
+                                <span className="artwork-preset-loading" aria-hidden="true">
+                                  <Loader2 size={14} className="spin" />
+                                </span>
+                              )}
+                            </span>
+                            <span className="artwork-preset-meta">
+                              <span className="artwork-preset-name">{preset.name}</span>
+                              <span className="artwork-preset-grid-badge tabular">{badgeLabel}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ));
+              })()}
+            </div>
+
             <div className="section">
               <div className="field-row" style={{ marginBottom: 10 }}>
                 <h3 className="section-title" style={{ margin: 0 }}>
@@ -497,6 +578,83 @@ export function Inspector({
                       }
                     />
                   )}
+                </Field>
+                <Field
+                  label="Height override"
+                  value={
+                    selectedPanel.heightMmOverride === null
+                      ? `Shared (${layout.panelHeightMm} mm)`
+                      : undefined
+                  }
+                  action={
+                    selectedPanel.heightMmOverride !== null ? (
+                      <span className="panel-height-override-actions">
+                        <span className="field-value tabular">
+                          {selectedPanel.heightMmOverride} mm
+                        </span>
+                        <button
+                          type="button"
+                          className="link-inline"
+                          style={{ fontSize: 11.5 }}
+                          onClick={() =>
+                            onUpdatePanel(selectedPanel.id, { heightMmOverride: null })
+                          }
+                        >
+                          Clear
+                        </button>
+                      </span>
+                    ) : undefined
+                  }
+                >
+                  {(id) => {
+                    const effectiveHeight =
+                      selectedPanel.heightMmOverride ?? layout.panelHeightMm;
+                    return (
+                      <div className="panel-height-override-row">
+                        <input
+                          type="range"
+                          aria-label={`Panel ${selectedIndex + 1} height override slider`}
+                          {...sliderGestureProps}
+                          min={40}
+                          max={600}
+                          step={5}
+                          value={Math.max(40, Math.min(600, effectiveHeight))}
+                          onChange={(e) =>
+                            onUpdatePanel(selectedPanel.id, {
+                              heightMmOverride: Number(e.target.value),
+                            })
+                          }
+                        />
+                        <input
+                          id={id}
+                          className="input tabular panel-height-input"
+                          type="number"
+                          min={40}
+                          max={600}
+                          step={5}
+                          placeholder={String(layout.panelHeightMm)}
+                          value={
+                            selectedPanel.heightMmOverride === null
+                              ? ''
+                              : selectedPanel.heightMmOverride
+                          }
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            if (raw === '') {
+                              onUpdatePanel(selectedPanel.id, { heightMmOverride: null });
+                              return;
+                            }
+                            const parsed = Number(raw);
+                            if (Number.isFinite(parsed) && parsed > 0) {
+                              onUpdatePanel(selectedPanel.id, {
+                                heightMmOverride: Math.max(40, Math.min(600, Math.round(parsed))),
+                              });
+                            }
+                          }}
+                        />
+                      </div>
+                    );
+                  }}
                 </Field>
               </div>
             )}

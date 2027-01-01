@@ -12,7 +12,7 @@ import type {
   ViewMode,
   WallOverlayMode,
 } from './types';
-import { loadCalibrationProfile } from './lib/calibration';
+import { loadCalibrationProfile, setGrayFilamentEnabled } from './lib/calibration';
 import {
   adjustCropBoxAspect,
   computeDefaultCropBoxes,
@@ -25,6 +25,12 @@ import {
   downloadBlob,
   isConnectorEnabled,
 } from './lib/panelPlanning';
+import {
+  applyPresetLayout,
+  createPresetPanels,
+  resolvePresetAssetUrl,
+  type ArtworkPreset,
+} from './lib/presets';
 import type { ExportWorkerClient } from './lib/exportClient';
 import { PanelPreviewCache } from './lib/previewCache';
 import { createSampleArtworkCanvas } from './lib/sampleArt';
@@ -225,11 +231,18 @@ function App() {
     createSampleArtworkCanvas()
   );
   const [usingSampleArt, setUsingSampleArt] = useState(true);
+  const [loadingPresetId, setLoadingPresetId] = useState<string | null>(null);
   const [pendingBoxesPrompt, setPendingBoxesPrompt] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
   const [activeDragPanelId, setActiveDragPanelId] = useState<number | null>(null);
+
+  const presetLoadSeqRef = useRef(0);
+  const presetBySourceRef = useRef(
+    new WeakMap<HTMLCanvasElement | HTMLImageElement, string>()
+  );
+  const activePresetId = presetBySourceRef.current.get(sourceCanvas) ?? null;
 
   const filamentRef = useRef(filament);
   filamentRef.current = filament;
@@ -541,6 +554,8 @@ function App() {
       );
 
       recordUndoSnapshot();
+      presetLoadSeqRef.current += 1;
+      setLoadingPresetId(null);
       if (decodedImg) {
         setSourceCanvas(decodedImg);
         setUsingSampleArt(false);
@@ -570,6 +585,8 @@ function App() {
   const loadImageFile = useCallback(
     (file: File, options?: { switchToWall?: boolean; origin?: 'upload' | 'paste' }) => {
       const origin = options?.origin ?? 'upload';
+      presetLoadSeqRef.current += 1;
+      setLoadingPresetId(null);
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
@@ -601,6 +618,65 @@ function App() {
         });
       };
       img.src = url;
+    },
+    [viewMode, recordUndoSnapshot, showToast]
+  );
+
+  const loadPreset = useCallback(
+    async (preset: ArtworkPreset) => {
+      const seq = ++presetLoadSeqRef.current;
+      setLoadingPresetId(preset.id);
+      setStatusNotice(null);
+      try {
+        const response = await fetch(resolvePresetAssetUrl(preset.imagePath));
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const blob = await response.blob();
+        const img = await blobToImage(blob);
+        if (seq !== presetLoadSeqRef.current) return;
+
+        presetBySourceRef.current.set(img, preset.id);
+        recordUndoSnapshot();
+        const nextLayout = applyPresetLayout(workspaceRef.current.layout, preset);
+        const basePanels = createPresetPanels(preset);
+        const nextPanels =
+          nextLayout.mappingMode === 'boxes' || viewMode === 'crop'
+            ? (() => {
+                const boxes = computeDefaultCropBoxes(img, basePanels, nextLayout);
+                return basePanels.map((p, i) => ({ ...p, cropBox: boxes[i] ?? null }));
+              })()
+            : basePanels;
+
+        setSourceCanvas(img);
+        setUsingSampleArt(false);
+        setLayout(nextLayout);
+        setPanels(nextPanels);
+        if (preset.filament?.useGrayFilament !== undefined) {
+          const useGray = preset.filament.useGrayFilament;
+          setFilament((prev) => ({
+            ...prev,
+            ...setGrayFilamentEnabled(prev, useGray),
+          }));
+        }
+        setSelectedPanelId(nextPanels[0]?.id ?? 1);
+        setPendingBoxesPrompt(false);
+        setStatusNotice(null);
+        showToast(`Loaded "${preset.name}"`, true);
+      } catch {
+        if (seq !== presetLoadSeqRef.current) return;
+        setStatusNotice({
+          severity: 'error',
+          message: `Could not load preset "${preset.name}".`,
+          onRetry: () => {
+            void loadPreset(preset);
+          },
+        });
+      } finally {
+        if (seq === presetLoadSeqRef.current) {
+          setLoadingPresetId(null);
+        }
+      }
     },
     [viewMode, recordUndoSnapshot, showToast]
   );
@@ -870,6 +946,8 @@ function App() {
   };
 
   const handleResetToSample = () => {
+    presetLoadSeqRef.current += 1;
+    setLoadingPresetId(null);
     recordUndoSnapshot();
     const sample = createSampleArtworkCanvas();
     setSourceCanvas(sample);
@@ -1113,6 +1191,12 @@ function App() {
             handleLayoutChange({ imageScale: 1.0, imagePanX: 0, imagePanY: 0 })
           }
           onResetTone={handleResetTone}
+          activePresetId={activePresetId}
+          loadingPresetId={loadingPresetId}
+          onSelectPreset={(preset) => {
+            void loadPreset(preset);
+          }}
+          onUploadClick={() => fileInputRef.current?.click()}
           onOpenCalibration={() => setCalibrationOpen(true)}
           onOpenCropPanels={() => handleViewModeChange('crop')}
           onExportMultiPlate3mf={exportMultiPlate3mf}
