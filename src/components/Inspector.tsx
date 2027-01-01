@@ -81,6 +81,8 @@ interface InspectorProps {
   onExportAllZip: () => void;
   onExportConnectorCoupon: () => void;
   onCancelExport: () => void;
+  onBeginGesture?: () => void;
+  onEndGesture?: () => void;
 }
 
 const PLATE_PRESETS = [
@@ -118,10 +120,19 @@ export function Inspector({
   onExportAllZip,
   onExportConnectorCoupon,
   onCancelExport,
+  onBeginGesture,
+  onEndGesture,
 }: InspectorProps) {
   const [sizeMode, setSizeMode] = useState<'wall' | 'panel'>('wall');
   const [toneOpen, setToneOpen] = useState(true);
   const [plateFitOpen, setPlateFitOpen] = useState(false);
+
+  const sliderGestureProps = {
+    onPointerDown: () => onBeginGesture?.(),
+    onPointerUp: () => onEndGesture?.(),
+    onPointerCancel: () => onEndGesture?.(),
+    onBlur: () => onEndGesture?.(),
+  };
 
   const selectedIndex = panels.findIndex((p) => p.id === selectedPanelId);
   const selectedPanel = panels[selectedIndex] ?? panels[0];
@@ -415,6 +426,7 @@ export function Inspector({
                   <input
                     id={id}
                     type="range"
+                    {...sliderGestureProps}
                     min={1}
                     max={12}
                     step={1}
@@ -429,6 +441,7 @@ export function Inspector({
                   <input
                     id={id}
                     type="range"
+                    {...sliderGestureProps}
                     min={0}
                     max={40}
                     step={1}
@@ -486,6 +499,7 @@ export function Inspector({
                     <input
                       id={id}
                       type="range"
+                      {...sliderGestureProps}
                       min={-150}
                       max={150}
                       step={5}
@@ -558,6 +572,7 @@ export function Inspector({
                           <input
                             id={id}
                             type="range"
+                            {...sliderGestureProps}
                             min={0.5}
                             max={2.5}
                             step={0.02}
@@ -577,6 +592,7 @@ export function Inspector({
                             <input
                               id={id}
                               type="range"
+                              {...sliderGestureProps}
                               min={-1}
                               max={1}
                               step={0.02}
@@ -594,6 +610,7 @@ export function Inspector({
                             <input
                               id={id}
                               type="range"
+                              {...sliderGestureProps}
                               min={-1}
                               max={1}
                               step={0.02}
@@ -622,6 +639,7 @@ export function Inspector({
                         <input
                           id={id}
                           type="range"
+                          {...sliderGestureProps}
                           min={-100}
                           max={100}
                           step={1}
@@ -636,6 +654,7 @@ export function Inspector({
                         <input
                           id={id}
                           type="range"
+                          {...sliderGestureProps}
                           min={-100}
                           max={100}
                           step={1}
@@ -651,6 +670,7 @@ export function Inspector({
                           <input
                             id={id}
                             type="range"
+                            {...sliderGestureProps}
                             min={0}
                             max={100}
                             step={1}
@@ -664,6 +684,7 @@ export function Inspector({
                           <input
                             id={id}
                             type="range"
+                            {...sliderGestureProps}
                             min={0}
                             max={100}
                             step={1}
@@ -679,6 +700,7 @@ export function Inspector({
                         <input
                           id={id}
                           type="range"
+                          {...sliderGestureProps}
                           min={0}
                           max={4}
                           step={0.5}
@@ -827,6 +849,7 @@ export function Inspector({
                           </div>
                           <input
                             type="range"
+                            {...sliderGestureProps}
                             min={0.05}
                             max={0.35}
                             step={0.05}
@@ -853,6 +876,7 @@ export function Inspector({
                               </div>
                               <input
                                 type="range"
+                                {...sliderGestureProps}
                                 min={0}
                                 max={0.3}
                                 step={0.05}
@@ -877,6 +901,7 @@ export function Inspector({
                               </div>
                               <input
                                 type="range"
+                                {...sliderGestureProps}
                                 min={0.8}
                                 max={3.6}
                                 step={0.2}
@@ -906,6 +931,7 @@ export function Inspector({
                               </div>
                               <input
                                 type="range"
+                                {...sliderGestureProps}
                                 min={0}
                                 max={2.0}
                                 step={0.1}
@@ -949,6 +975,7 @@ export function Inspector({
                           </div>
                           <input
                             type="range"
+                            {...sliderGestureProps}
                             min={0}
                             max={0.3}
                             step={0.05}
@@ -982,6 +1009,7 @@ export function Inspector({
                             </div>
                             <input
                               type="range"
+                              {...sliderGestureProps}
                               min={0}
                               max={20}
                               step={1}
@@ -1031,6 +1059,7 @@ export function Inspector({
                               </div>
                               <input
                                 type="range"
+                                {...sliderGestureProps}
                                 min={0.2}
                                 max={0.8}
                                 step={0.05}
@@ -1049,6 +1078,7 @@ export function Inspector({
                               </div>
                               <input
                                 type="range"
+                                {...sliderGestureProps}
                                 min={0.1}
                                 max={0.6}
                                 step={0.05}
@@ -1290,6 +1320,7 @@ export function Inspector({
                   <input
                     id={id}
                     type="range"
+                    {...sliderGestureProps}
                     min={3}
                     max={16}
                     step={1}
@@ -1307,6 +1338,7 @@ export function Inspector({
                   <input
                     id={id}
                     type="range"
+                    {...sliderGestureProps}
                     min={3}
                     max={16}
                     step={1}
@@ -1386,6 +1418,7 @@ export function Inspector({
                       <input
                         id={id}
                         type="range"
+                        {...sliderGestureProps}
                         min={0.8}
                         max={10}
                         step={0.1}
@@ -1487,6 +1520,7 @@ export function Inspector({
                   <input
                     id={id}
                     type="range"
+                    {...sliderGestureProps}
                     min={0.2}
                     max={1.2}
                     step={0.05}
@@ -1512,6 +1546,7 @@ export function Inspector({
                   <input
                     id={id}
                     type="range"
+                    {...sliderGestureProps}
                     min={0}
                     max={3}
                     step={1}

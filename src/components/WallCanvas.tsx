@@ -53,6 +53,8 @@ interface WallCanvasProps {
   onImageFile: (file: File) => void;
   onConfigFile: (file: File) => void;
   onUnsupportedFile: (file: File) => void;
+  onBeginGesture?: () => void;
+  onEndGesture?: () => void;
 }
 
 export function WallCanvas({
@@ -83,6 +85,8 @@ export function WallCanvas({
   onImageFile,
   onConfigFile,
   onUnsupportedFile,
+  onBeginGesture,
+  onEndGesture,
 }: WallCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRefs = useRef<Map<number, HTMLCanvasElement>>(new Map());
@@ -206,6 +210,7 @@ export function WallCanvas({
   ) => {
     e.stopPropagation();
     onSelectPanel(panelId);
+    onBeginGesture?.();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragState.current = {
       panelId,
@@ -235,6 +240,7 @@ export function WallCanvas({
       }
       dragState.current = null;
       onPanelDragChange?.(null);
+      onEndGesture?.();
     }
   };
 
@@ -431,6 +437,8 @@ export function WallCanvas({
             onResetBoxes={onResetBoxes}
             onApplyBoxesMode={onApplyBoxesMode}
             onDismissBoxesPrompt={onDismissBoxesPrompt}
+            onBeginGesture={onBeginGesture}
+            onEndGesture={onEndGesture}
           />
         </ErrorBoundary>
       ) : viewMode === 'plates' && selectedProcessed ? (

@@ -1,6 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, FolderOpen, Save, Upload, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  Download,
+  FolderOpen,
+  Loader2,
+  Redo2,
+  RotateCcw,
+  Save,
+  Undo2,
+  Upload,
+  X,
+} from 'lucide-react';
 import type { ExportProgress } from '../types';
+
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'restored' | 'unavailable';
 
 interface TopBarProps {
   onUploadClick: () => void;
@@ -16,6 +31,14 @@ interface TopBarProps {
   onCancelExport: () => void;
   isExporting: boolean;
   exportProgress: ExportProgress | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  saveStatus: SaveStatus;
+  saveError?: string | null;
+  showResetSample: boolean;
+  onResetToSample: () => void;
 }
 
 export function TopBar({
@@ -32,6 +55,14 @@ export function TopBar({
   onCancelExport,
   isExporting,
   exportProgress,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  saveStatus,
+  saveError,
+  showResetSample,
+  onResetToSample,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement>(null);
@@ -62,6 +93,16 @@ export function TopBar({
   const isMultiPanel = panelCount > 1;
   const percent = Math.max(0, Math.min(100, Math.round(exportProgress?.percent ?? 0)));
   const stageText = exportProgress?.stage ?? 'Starting export...';
+  const statusLabel =
+    saveStatus === 'saving'
+      ? 'Saving...'
+      : saveStatus === 'saved'
+        ? 'Saved locally'
+        : saveStatus === 'restored'
+          ? 'Restored draft'
+          : saveStatus === 'unavailable'
+            ? 'Storage unavailable'
+            : null;
 
   return (
     <header className="topbar">
@@ -102,9 +143,61 @@ export function TopBar({
           <FolderOpen size={14} />
           <span>Import config</span>
         </button>
+        <div className="topbar-history" role="group" aria-label="History">
+          <button
+            type="button"
+            className="btn btn-icon"
+            onClick={onUndo}
+            disabled={!canUndo}
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+          >
+            <Undo2 size={14} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-icon"
+            onClick={onRedo}
+            disabled={!canRedo}
+            title="Redo (Ctrl+Shift+Z)"
+            aria-label="Redo"
+          >
+            <Redo2 size={14} />
+          </button>
+        </div>
       </div>
 
       <div className="topbar-right" ref={menuWrapRef}>
+        {statusLabel && !isExporting && (
+          <div
+            className={`save-status ${saveStatus}`}
+            role="status"
+            aria-live="polite"
+            title={
+              saveStatus === 'unavailable'
+                ? saveError || 'Local IndexedDB storage is unavailable. Changes will not persist across reload.'
+                : saveStatus === 'restored'
+                  ? 'Your previous draft was restored automatically from local browser storage.'
+                  : undefined
+            }
+          >
+            {saveStatus === 'saving' && <Loader2 size={12} className="spin" />}
+            {(saveStatus === 'saved' || saveStatus === 'restored') && <Check size={12} />}
+            {saveStatus === 'unavailable' && <AlertTriangle size={12} />}
+            <span>{statusLabel}</span>
+            {showResetSample && (
+              <button
+                type="button"
+                className="save-status-reset"
+                onClick={onResetToSample}
+                title="Reset workspace back to default sample artwork"
+              >
+                <RotateCcw size={11} />
+                <span>Reset to sample</span>
+              </button>
+            )}
+          </div>
+        )}
         {isExporting ? (
           <>
             <div className="export-progress-inline" role="status" aria-live="polite">

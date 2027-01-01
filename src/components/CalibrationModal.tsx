@@ -1,5 +1,14 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { Download, FileJson, RotateCcw, Save, Trash2, Upload, X } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Download,
+  FileJson,
+  RotateCcw,
+  Save,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import type {
   CalibrationProfile,
   FilamentColorId,
@@ -65,6 +74,45 @@ const DEFAULT_CHECKLIST_KEYS: RampPairKey[] = [
   'gray-on-black',
 ];
 
+interface DraftFilamentParams {
+  layerHeightMm: number;
+  initialLayerHeightMm: number;
+  variableLayerHeights: boolean;
+  earlyLayerHeightMm: number;
+  backingLayerHeightMm: number;
+  whiteLayers: number;
+}
+
+interface CalibrationBaseline {
+  params: DraftFilamentParams;
+  pairDrafts: Record<string, number[]>;
+  activeRamps: RampPairKey[];
+  profileName: string;
+}
+
+function curvesEqual(a: Record<string, number[]>, b: Record<string, number[]>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    const va = a[k];
+    const vb = b[k];
+    if (!va || !vb || va.length !== vb.length) return false;
+    for (let i = 0; i < va.length; i++) {
+      if (Math.abs(va[i] - vb[i]) > 1e-4) return false;
+    }
+  }
+  return true;
+}
+
+function cloneDraftCurves(drafts: Record<string, number[]>): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  for (const [k, v] of Object.entries(drafts)) {
+    out[k] = [...v];
+  }
+  return out;
+}
+
 export function CalibrationModal({
   filament,
   onFilamentChange,
@@ -72,9 +120,26 @@ export function CalibrationModal({
 }: CalibrationModalProps) {
   const titleId = useId();
   const stepsIdPrefix = useId();
-  const totalSteps = getTotalDetailLayers(filament);
+  const [draftFilamentParams, setDraftFilamentParams] = useState<DraftFilamentParams>(() => ({
+    layerHeightMm: filament.layerHeightMm,
+    initialLayerHeightMm: filament.initialLayerHeightMm,
+    variableLayerHeights: filament.variableLayerHeights,
+    earlyLayerHeightMm: filament.earlyLayerHeightMm,
+    backingLayerHeightMm: filament.backingLayerHeightMm,
+    whiteLayers: filament.whiteLayers,
+  }));
+
+  const draftFilament: FilamentConfig = useMemo(
+    () => ({
+      ...filament,
+      ...draftFilamentParams,
+    }),
+    [filament, draftFilamentParams]
+  );
+
+  const totalSteps = getTotalDetailLayers(draftFilament);
   const stepCount = totalSteps + 1;
-  const schedule = getLayerHeightSchedule(filament);
+  const schedule = getLayerHeightSchedule(draftFilament);
 
   const [foreground, setForeground] = useState<FilamentColorId>('white');
   const [background, setBackground] = useState<FilamentColorId>('black');
@@ -88,7 +153,7 @@ export function CalibrationModal({
         ? Object.fromEntries(
             Object.entries(filament.calibratedRamps).map(([k, v]) => [
               k,
-              resampleCurve(v ?? [], stepCount),
+              resampleCurve(v ?? [], getTotalDetailLayers(filament) + 1),
             ])
           )
         : {}),
@@ -121,6 +186,63 @@ export function CalibrationModal({
   const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
 
+  // Inline confirmation guardrail states (no window.confirm)
+  const [confirmResetArmed, setConfirmResetArmed] = useState(false);
+  const [confirmDeletePalette, setConfirmDeletePalette] = useState<string | null>(null);
+  const [confirmCloseArmed, setConfirmCloseArmed] = useState(false);
+
+  const baselineRef = useRef<CalibrationBaseline | null>(null);
+  if (!baselineRef.current) {
+    baselineRef.current = {
+      params: { ...draftFilamentParams },
+      pairDrafts: cloneDraftCurves(pairDrafts),
+      activeRamps: [...activeRamps],
+      profileName,
+    };
+  }
+
+  const hasUnsavedChanges = useMemo(() => {
+    const base = baselineRef.current;
+    if (!base) return false;
+    if (
+      base.params.layerHeightMm !== draftFilamentParams.layerHeightMm ||
+      base.params.initialLayerHeightMm !== draftFilamentParams.initialLayerHeightMm ||
+      base.params.variableLayerHeights !== draftFilamentParams.variableLayerHeights ||
+      base.params.earlyLayerHeightMm !== draftFilamentParams.earlyLayerHeightMm ||
+      base.params.backingLayerHeightMm !== draftFilamentParams.backingLayerHeightMm ||
+      base.params.whiteLayers !== draftFilamentParams.whiteLayers
+    ) {
+      return true;
+    }
+    if (base.profileName !== profileName) return true;
+    if (
+      base.activeRamps.length !== activeRamps.length ||
+      base.activeRamps.some((k, i) => activeRamps[i] !== k)
+    ) {
+      return true;
+    }
+    if (!curvesEqual(base.pairDrafts, pairDrafts)) return true;
+    return false;
+  }, [draftFilamentParams, profileName, activeRamps, pairDrafts]);
+
+  const requestClose = () => {
+    if (confirmCloseArmed) {
+      setConfirmCloseArmed(false);
+      return;
+    }
+    if (hasUnsavedChanges) {
+      setConfirmCloseArmed(true);
+      return;
+    }
+    onClose();
+  };
+
+  useEffect(() => {
+    if (!hasUnsavedChanges && confirmCloseArmed) {
+      setConfirmCloseArmed(false);
+    }
+  }, [hasUnsavedChanges, confirmCloseArmed]);
+
   const photoCanvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const paletteInputRef = useRef<HTMLInputElement>(null);
@@ -131,7 +253,7 @@ export function CalibrationModal({
   const draggingHandle = useRef<'p1' | 'p2' | null>(null);
 
   const activeKey = pairKey(foreground, background);
-  const theoretical = computeTheoreticalPairCurve(filament, foreground, background);
+  const theoretical = computeTheoreticalPairCurve(draftFilament, foreground, background);
   const draftSteps = pairDrafts[activeKey] ?? theoretical;
   const isActiveCalibrated = Boolean(editedPairs[activeKey]);
 
@@ -273,7 +395,7 @@ export function CalibrationModal({
     setIsGenerating(true);
     setStatusNotice({ severity: 'info', message: 'Generating calibration swatch .3MF...' });
     try {
-      const { parts, widthMm, heightMm } = buildCalibrationSwatchParts(filament, {
+      const { parts, widthMm, heightMm } = buildCalibrationSwatchParts(draftFilament, {
         foreground,
         background,
       });
@@ -294,14 +416,14 @@ export function CalibrationModal({
         ],
         {
           title: `PanelForge Calibration Swatch (${fgMeta.label} on ${bgMeta.label})`,
-          orientation: filament.orientation,
-          layerHeightMm: filament.layerHeightMm,
-          initialLayerHeightMm: filament.initialLayerHeightMm,
-          variableLayerHeights: filament.variableLayerHeights,
-          earlyLayerHeightMm: filament.earlyLayerHeightMm,
-          backingLayerHeightMm: filament.backingLayerHeightMm,
-          baseLayers: filament.baseLayers,
-          whiteLayers: filament.whiteLayers,
+          orientation: draftFilament.orientation,
+          layerHeightMm: draftFilament.layerHeightMm,
+          initialLayerHeightMm: draftFilament.initialLayerHeightMm,
+          variableLayerHeights: draftFilament.variableLayerHeights,
+          earlyLayerHeightMm: draftFilament.earlyLayerHeightMm,
+          backingLayerHeightMm: draftFilament.backingLayerHeightMm,
+          baseLayers: draftFilament.baseLayers,
+          whiteLayers: draftFilament.whiteLayers,
           useGrayFilament: usesGray,
           grayLayers: 0,
           profileName: `${fgMeta.label} on ${bgMeta.label}`,
@@ -310,11 +432,11 @@ export function CalibrationModal({
       );
       downloadBlob(
         blob,
-        `panelforge_calibration_${foreground}-on-${background}_${filament.orientation}_${filament.initialLayerHeightMm}mm${filament.variableLayerHeights ? '_var' : ''}.3mf`
+        `panelforge_calibration_${foreground}-on-${background}_${draftFilament.orientation}_${draftFilament.initialLayerHeightMm}mm${draftFilament.variableLayerHeights ? '_var' : ''}.3mf`
       );
       setStatusNotice({
         severity: 'success',
-        message: `Downloaded ${fgMeta.label} (Slot ${fgMeta.slot}) on ${bgMeta.label} (Slot ${bgMeta.slot}) · ${widthMm.toFixed(0)} × ${heightMm.toFixed(0)} mm${filament.variableLayerHeights ? ' · variable layers embedded' : ''}.`,
+        message: `Downloaded ${fgMeta.label} (Slot ${fgMeta.slot}) on ${bgMeta.label} (Slot ${bgMeta.slot}) · ${widthMm.toFixed(0)} × ${heightMm.toFixed(0)} mm${draftFilament.variableLayerHeights ? ' · variable layers embedded' : ''}.`,
       });
     } catch (err) {
       const detail =
@@ -433,24 +555,24 @@ export function CalibrationModal({
     }
     const cleanBlack =
       cleanMap['white-on-black'] ??
-      normalizeCurveMonotonic(computeTheoreticalPairCurve(filament, 'white', 'black'));
+      normalizeCurveMonotonic(computeTheoreticalPairCurve(draftFilament, 'white', 'black'));
     const cleanGray =
       cleanMap['white-on-gray'] ??
-      normalizeCurveMonotonic(computeTheoreticalPairCurve(filament, 'white', 'gray'));
+      normalizeCurveMonotonic(computeTheoreticalPairCurve(draftFilament, 'white', 'gray'));
     const cleanGrayOnBlack =
       cleanMap['gray-on-black'] ??
-      normalizeCurveMonotonic(computeTheoreticalPairCurve(filament, 'gray', 'black'));
+      normalizeCurveMonotonic(computeTheoreticalPairCurve(draftFilament, 'gray', 'black'));
     const nextActive: RampPairKey[] = activeRamps.length > 0 ? activeRamps : ['white-on-black'];
 
     return {
       name: profileName.trim() || 'Measured Filament',
-      layerHeightMm: filament.layerHeightMm,
-      initialLayerHeightMm: filament.initialLayerHeightMm,
-      variableLayerHeights: filament.variableLayerHeights,
-      earlyLayerHeightMm: filament.earlyLayerHeightMm,
-      backingLayerHeightMm: filament.backingLayerHeightMm,
-      whiteLayers: filament.whiteLayers,
-      whiteTDMm: filament.whiteTDMm,
+      layerHeightMm: draftFilament.layerHeightMm,
+      initialLayerHeightMm: draftFilament.initialLayerHeightMm,
+      variableLayerHeights: draftFilament.variableLayerHeights,
+      earlyLayerHeightMm: draftFilament.earlyLayerHeightMm,
+      backingLayerHeightMm: draftFilament.backingLayerHeightMm,
+      whiteLayers: draftFilament.whiteLayers,
+      whiteTDMm: draftFilament.whiteTDMm,
       measuredSteps: cleanBlack,
       measuredGraySteps: cleanGray,
       measuredGrayOnBlackSteps: cleanGrayOnBlack,
@@ -462,7 +584,16 @@ export function CalibrationModal({
   };
 
   const applyLoadedProfile = (profile: CalibrationProfile) => {
-    const targetCount = (profile.whiteLayers || filament.whiteLayers) + 1;
+    const nextParams: DraftFilamentParams = {
+      layerHeightMm: profile.layerHeightMm || draftFilament.layerHeightMm,
+      initialLayerHeightMm: profile.initialLayerHeightMm ?? draftFilament.initialLayerHeightMm,
+      variableLayerHeights: profile.variableLayerHeights ?? draftFilament.variableLayerHeights,
+      earlyLayerHeightMm: profile.earlyLayerHeightMm ?? draftFilament.earlyLayerHeightMm,
+      backingLayerHeightMm: profile.backingLayerHeightMm ?? draftFilament.backingLayerHeightMm,
+      whiteLayers: profile.whiteLayers || draftFilament.whiteLayers,
+    };
+    const nextConfig: FilamentConfig = { ...filament, ...nextParams };
+    const targetCount = nextParams.whiteLayers + 1;
     const nextDrafts: Record<string, number[]> = {
       'white-on-black': resampleCurve(
         profile.calibratedRamps?.['white-on-black'] ?? profile.measuredSteps,
@@ -471,13 +602,13 @@ export function CalibrationModal({
       'white-on-gray': resampleCurve(
         profile.calibratedRamps?.['white-on-gray'] ??
           profile.measuredGraySteps ??
-          computeTheoreticalPairCurve(filament, 'white', 'gray'),
+          computeTheoreticalPairCurve(nextConfig, 'white', 'gray'),
         targetCount
       ),
       'gray-on-black': resampleCurve(
         profile.calibratedRamps?.['gray-on-black'] ??
           profile.measuredGrayOnBlackSteps ??
-          computeTheoreticalPairCurve(filament, 'gray', 'black'),
+          computeTheoreticalPairCurve(nextConfig, 'gray', 'black'),
         targetCount
       ),
     };
@@ -506,21 +637,16 @@ export function CalibrationModal({
         ? profile.activeRamps
         : ['white-on-black'];
 
+    setDraftFilamentParams(nextParams);
     setPairDrafts(nextDrafts);
     setEditedPairs(nextEdited);
     setActiveRamps(nextActive);
     setProfileName(profile.name);
-    onFilamentChange({
-      layerHeightMm: profile.layerHeightMm || filament.layerHeightMm,
-      initialLayerHeightMm: profile.initialLayerHeightMm ?? filament.initialLayerHeightMm,
-      variableLayerHeights: profile.variableLayerHeights ?? filament.variableLayerHeights,
-      earlyLayerHeightMm: profile.earlyLayerHeightMm ?? filament.earlyLayerHeightMm,
-      backingLayerHeightMm: profile.backingLayerHeightMm ?? filament.backingLayerHeightMm,
-      whiteLayers: profile.whiteLayers || filament.whiteLayers,
-    });
+    setConfirmDeletePalette(null);
+    setConfirmResetArmed(false);
     setStatusNotice({
       severity: 'success',
-      message: `Loaded palette "${profile.name}". Click Save & apply to use it on your panels.`,
+      message: `Loaded palette "${profile.name}" into draft. Click Save & apply to use it on your panels.`,
     });
   };
 
@@ -570,6 +696,12 @@ export function CalibrationModal({
     saveCalibrationProfile(profile);
     setSavedPalettes(upsertSavedPalette(profile));
     onFilamentChange({
+      layerHeightMm: draftFilamentParams.layerHeightMm,
+      initialLayerHeightMm: draftFilamentParams.initialLayerHeightMm,
+      variableLayerHeights: draftFilamentParams.variableLayerHeights,
+      earlyLayerHeightMm: draftFilamentParams.earlyLayerHeightMm,
+      backingLayerHeightMm: draftFilamentParams.backingLayerHeightMm,
+      whiteLayers: draftFilamentParams.whiteLayers,
       calibrationMode: 'measured',
       measuredSteps: profile.measuredSteps,
       measuredGraySteps: profile.measuredGraySteps ?? [],
@@ -584,22 +716,32 @@ export function CalibrationModal({
 
   const handleReset = () => {
     clearCalibrationProfile();
-    setPairDrafts({
-      'white-on-black': computeTheoreticalPairCurve(filament, 'white', 'black'),
-      'white-on-gray': computeTheoreticalPairCurve(filament, 'white', 'gray'),
-      'gray-on-black': computeTheoreticalPairCurve(filament, 'gray', 'black'),
-    });
+    const resetDrafts: Record<string, number[]> = {
+      'white-on-black': computeTheoreticalPairCurve(draftFilament, 'white', 'black'),
+      'white-on-gray': computeTheoreticalPairCurve(draftFilament, 'white', 'gray'),
+      'gray-on-black': computeTheoreticalPairCurve(draftFilament, 'gray', 'black'),
+    };
+    const resetActive: RampPairKey[] = ['white-on-black'];
+    setPairDrafts(resetDrafts);
     setEditedPairs({});
-    setActiveRamps(['white-on-black']);
+    setActiveRamps(resetActive);
+    setConfirmResetArmed(false);
+    setConfirmCloseArmed(false);
+    baselineRef.current = {
+      params: { ...draftFilamentParams },
+      pairDrafts: cloneDraftCurves(resetDrafts),
+      activeRamps: [...resetActive],
+      profileName,
+    };
     onFilamentChange({
       calibrationMode: 'td',
       measuredSteps: [],
       measuredGraySteps: [],
       measuredGrayOnBlackSteps: [],
       calibratedRamps: {},
-      activeRamps: ['white-on-black'],
+      activeRamps: resetActive,
       useGrayFilament: false,
-      profileName: `TD ${filament.whiteTDMm.toFixed(1)} mm`,
+      profileName: `TD ${draftFilament.whiteTDMm.toFixed(1)} mm`,
     });
     setStatusNotice({
       severity: 'success',
@@ -617,7 +759,7 @@ export function CalibrationModal({
     ])
   );
   const previewConfig: FilamentConfig = {
-    ...filament,
+    ...draftFilament,
     calibratedRamps: pairDrafts as Partial<Record<RampPairKey, number[]>>,
     activeRamps,
     useGrayFilament: activeRamps.some((k) => k.includes('gray')),
@@ -637,7 +779,7 @@ export function CalibrationModal({
   const satZ = schedule.detailZBoundaries[satIdx] ?? 0;
 
   return (
-    <ModalDialog onClose={onClose} ariaLabelledBy={titleId}>
+    <ModalDialog onClose={requestClose} ariaLabelledBy={titleId}>
         <div className="modal-header">
           <div>
             <h2 id={titleId}>Calibrate filament</h2>
@@ -645,10 +787,35 @@ export function CalibrationModal({
               Pick foreground and background colors, print the swatch flat on white A4 paper, then paste (<code>Ctrl+V</code>) a photo to auto-calibrate.
             </p>
           </div>
-          <button type="button" className="btn" onClick={onClose} aria-label="Close calibration">
+          <button type="button" className="btn" onClick={requestClose} aria-label="Close calibration">
             <X size={16} />
           </button>
         </div>
+
+        {confirmCloseArmed && (
+          <div className="modal-guard-banner" role="alert">
+            <div className="modal-guard-text">
+              <AlertTriangle size={15} />
+              <span>You have unsaved calibration edits. Discard changes and close?</span>
+            </div>
+            <div className="modal-guard-actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setConfirmCloseArmed(false)}
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={onClose}
+              >
+                Discard &amp; close
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Simple 3-control setup bar */}
         <div className="cal-setup-bar">
@@ -692,17 +859,20 @@ export function CalibrationModal({
             <span className="cal-setup-label">Variable layer height</span>
             <button
               type="button"
-              className={`cal-var-toggle ${filament.variableLayerHeights ? 'active' : ''}`}
+              className={`cal-var-toggle ${draftFilament.variableLayerHeights ? 'active' : ''}`}
               onClick={() =>
-                onFilamentChange({ variableLayerHeights: !filament.variableLayerHeights })
+                setDraftFilamentParams((prev) => ({
+                  ...prev,
+                  variableLayerHeights: !prev.variableLayerHeights,
+                }))
               }
-              aria-pressed={filament.variableLayerHeights}
+              aria-pressed={draftFilament.variableLayerHeights}
             >
-              <strong>{filament.variableLayerHeights ? 'On' : 'Off'}</strong>
+              <strong>{draftFilament.variableLayerHeights ? 'On' : 'Off'}</strong>
               <span className="tabular">
-                {filament.variableLayerHeights
+                {draftFilament.variableLayerHeights
                   ? `${schedule.initialLayerHeightMm.toFixed(2)} · ${schedule.earlyLayerHeightMm.toFixed(2)} · ${schedule.backingLayerHeightMm.toFixed(2)} mm`
-                  : `${filament.layerHeightMm.toFixed(2)} mm uniform`}
+                  : `${draftFilament.layerHeightMm.toFixed(2)} mm uniform`}
               </span>
             </button>
           </div>
@@ -969,58 +1139,75 @@ export function CalibrationModal({
               }}
             />
 
-            {savedPalettes.length > 0 && (
-              <Field label="Saved palettes" style={{ marginBottom: 8 }}>
-                {(id) => (
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <select
-                      id={id}
-                      className="select"
-                      value={
-                        savedPalettes.some(
-                          (p) => p.name.trim().toLowerCase() === profileName.trim().toLowerCase()
-                        )
-                          ? savedPalettes.find(
-                              (p) => p.name.trim().toLowerCase() === profileName.trim().toLowerCase()
-                            )!.name
-                          : ''
-                      }
-                      onChange={(e) => {
-                        const match = savedPalettes.find((p) => p.name === e.target.value);
-                        if (match) applyLoadedProfile(match);
-                      }}
-                    >
-                      <option value="">Load saved palette…</option>
-                      {savedPalettes.map((p) => (
-                        <option key={p.name} value={p.name}>
-                          {p.name} ({p.activeRamps?.length ?? 1} ramp{(p.activeRamps?.length ?? 1) === 1 ? '' : 's'})
-                        </option>
-                      ))}
-                    </select>
-                    {savedPalettes.some(
-                      (p) => p.name.trim().toLowerCase() === profileName.trim().toLowerCase()
-                    ) && (
-                      <button
-                        type="button"
-                        className="btn"
-                        title="Delete saved palette"
-                        aria-label="Delete saved palette"
-                        onClick={() => {
-                          const next = deleteSavedPalette(profileName);
-                          setSavedPalettes(next);
-                          setStatusNotice({
-                            severity: 'success',
-                            message: `Deleted saved palette "${profileName}".`,
-                          });
+            {savedPalettes.length > 0 && (() => {
+              const matchedSaved = savedPalettes.find(
+                (p) => p.name.trim().toLowerCase() === profileName.trim().toLowerCase()
+              );
+              const isDeleteArmed =
+                Boolean(matchedSaved) && confirmDeletePalette === matchedSaved?.name;
+              return (
+                <Field label="Saved palettes" style={{ marginBottom: 8 }}>
+                  {(id) => (
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <select
+                        id={id}
+                        className="select"
+                        value={matchedSaved ? matchedSaved.name : ''}
+                        onChange={(e) => {
+                          const match = savedPalettes.find((p) => p.name === e.target.value);
+                          if (match) applyLoadedProfile(match);
                         }}
                       >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
-                  </div>
-                )}
-              </Field>
-            )}
+                        <option value="">Load saved palette…</option>
+                        {savedPalettes.map((p) => (
+                          <option key={p.name} value={p.name}>
+                            {p.name} ({p.activeRamps?.length ?? 1} ramp{(p.activeRamps?.length ?? 1) === 1 ? '' : 's'})
+                          </option>
+                        ))}
+                      </select>
+                      {matchedSaved && !isDeleteArmed && (
+                        <button
+                          type="button"
+                          className="btn"
+                          title="Delete saved palette"
+                          aria-label={`Delete saved palette ${matchedSaved.name}`}
+                          onClick={() => setConfirmDeletePalette(matchedSaved.name)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                      {matchedSaved && isDeleteArmed && (
+                        <div className="inline-confirm-group">
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            onClick={() => {
+                              const targetName = matchedSaved.name;
+                              const next = deleteSavedPalette(targetName);
+                              setSavedPalettes(next);
+                              setConfirmDeletePalette(null);
+                              setStatusNotice({
+                                severity: 'success',
+                                message: `Deleted saved palette "${targetName}".`,
+                              });
+                            }}
+                          >
+                            Delete?
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => setConfirmDeletePalette(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </Field>
+              );
+            })()}
 
             <Field label="Palette name">
               {(id) => (
@@ -1029,7 +1216,10 @@ export function CalibrationModal({
                   className="input"
                   type="text"
                   value={profileName}
-                  onChange={(e) => setProfileName(e.target.value)}
+                  onChange={(e) => {
+                    setProfileName(e.target.value);
+                    setConfirmDeletePalette(null);
+                  }}
                   placeholder="Palette name"
                 />
               )}
@@ -1040,10 +1230,33 @@ export function CalibrationModal({
                 <Save size={14} />
                 <span>Save &amp; apply</span>
               </button>
-              <button type="button" className="btn" onClick={handleReset}>
-                <RotateCcw size={14} />
-                <span>Reset</span>
-              </button>
+              {!confirmResetArmed ? (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setConfirmResetArmed(true)}
+                >
+                  <RotateCcw size={14} />
+                  <span>Reset</span>
+                </button>
+              ) : (
+                <div className="inline-confirm-group">
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={handleReset}
+                  >
+                    Confirm reset
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setConfirmResetArmed(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <button type="button" className="btn" onClick={handleExportPaletteJson} style={{ flex: 1 }}>
