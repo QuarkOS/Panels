@@ -111,7 +111,6 @@ export interface ProcessedPanel {
   rows: number;
   layerGrid: Uint8Array; // discrete step index 0..maxStep
   floatLayerGrid: Float32Array; // continuous layer depth [0..maxStep] for smooth contours
-  backingGrid?: Uint8Array; // optional per-pixel backing (0 = black, 1 = gray) in 3-color dual-backing mode
   fgGrid?: Uint8Array; // optional per-pixel foreground filament (0 = black, 1 = gray, 2 = white)
   bgGrid?: Uint8Array; // optional per-pixel background filament (0 = black, 1 = gray, 2 = white)
   simulatedData: ImageData;

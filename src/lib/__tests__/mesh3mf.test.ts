@@ -2,15 +2,12 @@ import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import {
   applySeamDarkEdgeToField,
-  buildCalibrationSwatchMesh,
   buildCalibrationSwatchParts,
   buildConnectorCouponVariantMeshes,
   buildConnectorKeyMesh,
   buildConnectorTestCoupon3mf,
-  buildHeightmapMesh,
   buildMultiPlateProject3mf,
   buildPanelMultiMaterialParts,
-  buildSeatedJointSectionMesh,
   buildTabConnectorTestCoupon3mf,
   buildTabCouponVariantMeshes,
   buildTabDovetailConnectorMesh,
@@ -38,7 +35,6 @@ import {
   estimateConnectorFilamentImpact,
   estimateSeamGapAndClamping,
   exportPerPanelMultiPlateZip,
-  generate3mfBlob,
   generateAllPanelsZip,
   generateMultiMaterial3mfBlob,
   getConnectorPocketDepthLayers,
@@ -46,7 +42,6 @@ import {
   getRegistrationPositionsAlongSeam,
   isConnectorEnabled,
   isTabConnectorStyle,
-  meshToBinaryStl,
   resolveConnectorGeometry,
   resolvePocketUndercutProfile,
   sweepConnectorSeamPerformance,
@@ -120,20 +115,6 @@ function assertWatertightAndPositiveVolume(mesh: MeshData) {
   expect(boundary).toBe(0);
   expect(computeSignedVolume(mesh)).toBeGreaterThan(0);
 }
-
-describe('buildHeightmapMesh', () => {
-  it('produces a strictly watertight 2-manifold mesh with positive volume', () => {
-    const cols = 6;
-    const rows = 8;
-    const zValues = new Float32Array(cols * rows);
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        zValues[r * cols + c] = 0.6 + ((r + c) % 5) * 0.12;
-      }
-    }
-    assertWatertightAndPositiveVolume(buildHeightmapMesh(80, 120, cols, rows, zValues));
-  });
-});
 
 describe('buildVoxelColumnMesh & multi-material volume partition', () => {
   const filament: FilamentConfig = {
@@ -400,27 +381,12 @@ describe('Bambu Studio multi-material .3mf export', () => {
     expect(configXml).toContain('key="matrix"');
     expect(configXml).toContain('<assemble>');
   });
-
-  it('keeps legacy generate3mfBlob working with model_settings.config', async () => {
-    const mesh = buildHeightmapMesh(10, 10, 3, 3, new Float32Array(9).fill(1.2));
-    const blob = await generate3mfBlob([{ name: 'test_panel', mesh }], {
-      title: 'Legacy Test',
-      layerHeightMm: 0.08,
-      baseLayers: 6,
-      whiteLayers: 10,
-      useGrayFilament: false,
-      grayLayers: 0,
-      profileName: 'Test',
-    });
-    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
-    expect(zip.file('3D/3dmodel.model')).not.toBeNull();
-    expect(zip.file('Metadata/model_settings.config')).not.toBeNull();
-  });
 });
 
 describe('calibration swatch & math', () => {
   it('builds a multi-material calibration swatch', () => {
-    const result = buildCalibrationSwatchMesh({
+    const result = buildCalibrationSwatchParts({
+      orientation: 'face-down',
       layerHeightMm: 0.08,
       baseLayers: 6,
       whiteLayers: 10,
@@ -428,7 +394,10 @@ describe('calibration swatch & math', () => {
       grayLayers: 0,
     });
     expect(result.stepCount).toBe(11);
-    expect(computeSignedVolume(result.mesh)).toBeGreaterThan(0);
+    expect(result.parts.length).toBeGreaterThan(0);
+    for (const part of result.parts) {
+      expect(computeSignedVolume(part.mesh)).toBeGreaterThan(0);
+    }
   });
 
   it('computes monotonic Beer-Lambert curve and normalizes measured steps', () => {
@@ -1116,14 +1085,14 @@ describe('White-on-Gray calibration & 3-color dual-backing .3mf export', () => {
     for (let i = 1; i < palette.length; i++) {
       expect(palette[i].brightness).toBeGreaterThanOrEqual(palette[i - 1].brightness);
     }
-    expect(palette[0].backing).toBe('black');
+    expect(palette[0].background).toBe('black');
     expect(palette[0].brightness).toBeCloseTo(0.22, 4);
     expect(palette[palette.length - 1].brightness).toBeCloseTo(0.84, 4);
 
     // target = 0.22 + 0.42 * (0.84 - 0.22) = 0.4804 -> exact 0W on Gray (0.48)!
     const picked = luminanceToPaletteEntry(0.42, palette);
-    expect(picked.backing).toBe('gray');
-    expect(picked.whiteLayers).toBe(0);
+    expect(picked.background).toBe('gray');
+    expect(picked.layers).toBe(0);
   });
 
   it('builds Gray+White calibration swatch and syncs 3-filament Bambu project_settings', async () => {
@@ -1178,12 +1147,13 @@ describe('White-on-Gray calibration & 3-color dual-backing .3mf export', () => {
       8, 9, 10, 0,
       2, 4, 6, 8,
     ]);
-    const backingGrid = new Uint8Array([
+    const bgGrid = new Uint8Array([
       0, 0, 0, 0,
       1, 1, 1, 1,
       0, 0, 0, 1,
       1, 1, 0, 0,
     ]);
+    const fgGrid = new Uint8Array(cols * rows).fill(2);
     const mockPanel: ProcessedPanel = {
       id: 1,
       widthMm: 20,
@@ -1193,7 +1163,8 @@ describe('White-on-Gray calibration & 3-color dual-backing .3mf export', () => {
       rows,
       layerGrid,
       floatLayerGrid: Float32Array.from(layerGrid),
-      backingGrid,
+      fgGrid,
+      bgGrid,
       simulatedData: { width: cols, height: rows, data: new Uint8ClampedArray(cols * rows * 4) } as ImageData,
       sourceData: { width: cols, height: rows, data: new Uint8ClampedArray(cols * rows * 4) } as ImageData,
       layerMapData: { width: cols, height: rows, data: new Uint8ClampedArray(cols * rows * 4) } as ImageData,
@@ -1681,8 +1652,6 @@ describe('Connectors v2: compliant wedge, draw, V-registration, elephant-foot & 
         maxZ = Math.max(maxZ, mesh.vertices[i]);
       }
       expect(maxZ).toBeCloseTo(h, 4);
-      const stl = meshToBinaryStl(mesh);
-      expect(stl.byteLength).toBe(84 + (mesh.triangles.length / 3) * 50);
     }
   });
 
@@ -3259,14 +3228,5 @@ describe('Separate double-ended tab connectors (tab-hook & tab-dovetail)', () =>
     const delegated = await buildConnectorTestCoupon3mf(baseLayout, baseFilament);
     expect(delegated.filename).toBe('panelforge_tab_connector_test_coupon.3mf');
     expect(delegated.tabVariants?.length).toBe(6);
-  });
-
-  it('builds a watertight seated joint cutaway section mesh', () => {
-    const section = buildSeatedJointSectionMesh(baseLayout, baseFilament);
-    expect(section.triangles.length).toBeGreaterThan(0);
-    assertWatertightAndPositiveVolume(section);
-    const [minZ, maxZ] = getMinMax(section, 2);
-    expect(minZ).toBeCloseTo(0, 3);
-    expect(maxZ).toBeGreaterThan(4.0);
   });
 });

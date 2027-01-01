@@ -357,7 +357,6 @@ export function processPanel(
   const totalSteps = getTotalDetailLayers(filament);
   const layerGrid = new Uint8Array(cols * rows);
   const floatLayerGrid = new Float32Array(cols * rows);
-  const backingGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
   const fgGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
   const bgGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
   const colorCode = (id: 'black' | 'gray' | 'white') => (id === 'black' ? 0 : id === 'gray' ? 1 : 2);
@@ -384,13 +383,12 @@ export function processPanel(
       let fStep: number;
       let simBrightness: number;
 
-      if (palette && backingGrid && fgGrid && bgGrid) {
+      if (palette && fgGrid && bgGrid) {
         const entry = luminanceToPaletteEntry(lum, palette);
         step = entry.layers;
         fStep = entry.layers;
         fgGrid[idx] = colorCode(entry.foreground);
         bgGrid[idx] = colorCode(entry.background);
-        backingGrid[idx] = entry.background === 'gray' ? 1 : 0;
         simBrightness = entry.brightness;
       } else {
         fStep = luminanceToContinuousLayer(lum, curve);
@@ -434,7 +432,6 @@ export function processPanel(
     rows,
     layerGrid,
     floatLayerGrid,
-    ...(backingGrid ? { backingGrid } : {}),
     ...(fgGrid ? { fgGrid } : {}),
     ...(bgGrid ? { bgGrid } : {}),
     simulatedData,
