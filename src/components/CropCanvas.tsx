@@ -8,11 +8,14 @@ interface CropCanvasProps {
   panels: PanelConfig[];
   layout: LayoutConfig;
   selectedPanelId: number;
+  pendingBoxesPrompt: boolean;
   onSelectPanel: (id: number) => void;
   onUpdateCropBox: (id: number, box: CropBox) => void;
   onMatchAllSizes: () => void;
   onSyncWallStagger: () => void;
   onResetBoxes: () => void;
+  onApplyBoxesMode: () => void;
+  onDismissBoxesPrompt: () => void;
 }
 
 type HandleId = 'nw' | 'ne' | 'sw' | 'se';
@@ -22,11 +25,14 @@ export function CropCanvas({
   panels,
   layout,
   selectedPanelId,
+  pendingBoxesPrompt,
   onSelectPanel,
   onUpdateCropBox,
   onMatchAllSizes,
   onSyncWallStagger,
   onResetBoxes,
+  onApplyBoxesMode,
+  onDismissBoxesPrompt,
 }: CropCanvasProps) {
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const imageWrapRef = useRef<HTMLDivElement>(null);
@@ -137,9 +143,36 @@ export function CropCanvas({
   };
 
   const selectedIndex = panels.findIndex((p) => p.id === selectedPanelId) + 1;
+  const activeModeLabel =
+    layout.mappingMode === 'panel' ? 'Panel-locked' : 'Wall-locked';
+  const showModeBanner = pendingBoxesPrompt && layout.mappingMode !== 'boxes';
 
   return (
     <div className="crop-stage">
+      {showModeBanner && (
+        <div className="crop-mode-banner" role="status" aria-live="polite">
+          <span>
+            Crop boxes edited while <strong>{activeModeLabel}</strong> mode is active. Switch to{' '}
+            <strong>Custom character boxes</strong> to apply these frames?
+          </span>
+          <div className="crop-mode-banner-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={onApplyBoxesMode}
+            >
+              Apply Custom character boxes
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={onDismissBoxesPrompt}
+            >
+              Keep {activeModeLabel}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="crop-viewport">
         <div
           className="crop-image-wrap"

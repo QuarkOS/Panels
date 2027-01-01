@@ -14,6 +14,7 @@ import {
   isConnectorEnabled,
   isTabConnectorStyle,
 } from '../lib/mesh3mf';
+import { PanelSwitcher } from './PanelSwitcher';
 
 interface PlatesPreviewProps {
   panels: PanelConfig[];
@@ -167,20 +168,11 @@ export function PlatesPreview({
   return (
     <div className="plates-stage">
       <div className="plates-header">
-        <div className="plates-panel-switcher" role="tablist" aria-label="Select panel">
-          {panels.map((p, i) => (
-            <button
-              key={p.id}
-              type="button"
-              role="tab"
-              aria-selected={p.id === selectedPanelId}
-              className={`seg-btn tabular ${p.id === selectedPanelId ? 'active' : ''}`}
-              onClick={() => onSelectPanel(p.id)}
-            >
-              P{i + 1}
-            </button>
-          ))}
-        </div>
+        <PanelSwitcher
+          panels={panels}
+          selectedPanelId={selectedPanelId}
+          onSelectPanel={onSelectPanel}
+        />
 
         <div className="plates-summary tabular">
           <span>

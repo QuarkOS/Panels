@@ -1,27 +1,40 @@
 import { useEffect, useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import * as THREE from 'three';
-import type { FilamentConfig, LayoutConfig, PreviewQuality, ProcessedPanel } from '../types';
+import type {
+  FilamentConfig,
+  LayoutConfig,
+  PanelConfig,
+  PreviewQuality,
+  ProcessedPanel,
+} from '../types';
 import { getActiveCurve } from '../lib/calibration';
 import {
   computePanelSections,
   getConnectorPocketDepthLayers,
   isConnectorEnabled,
 } from '../lib/mesh3mf';
+import { PanelSwitcher } from './PanelSwitcher';
 
 interface Preview3DProps {
+  panels: PanelConfig[];
+  selectedPanelId: number;
   panel: ProcessedPanel;
   filament: FilamentConfig;
   layout: LayoutConfig;
   previewQuality: PreviewQuality;
+  onSelectPanel: (id: number) => void;
   onPreviewQualityChange: (q: PreviewQuality) => void;
 }
 
 export function Preview3D({
+  panels,
+  selectedPanelId,
   panel,
   filament,
   layout,
   previewQuality,
+  onSelectPanel,
   onPreviewQualityChange,
 }: Preview3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -292,8 +305,23 @@ export function Preview3D({
     };
   }, [panel, filament, layout, showBack, exaggeration]);
 
+  const panelIdx = Math.max(0, panels.findIndex((p) => p.id === selectedPanelId));
+
   return (
     <div className="relief-stage">
+      <div className="plates-header relief-header">
+        <PanelSwitcher
+          panels={panels}
+          selectedPanelId={selectedPanelId}
+          onSelectPanel={onSelectPanel}
+        />
+        <div className="plates-summary tabular">
+          <span>
+            Panel {panelIdx + 1} · {Math.round(panel.widthMm)}×{Math.round(panel.heightMm)} mm ·{' '}
+            {panel.maxZMm.toFixed(2)} mm thick
+          </span>
+        </div>
+      </div>
       <div className="relief-canvas-wrap" ref={containerRef}>
         {webglError && (
           <div style={{ padding: 24, color: '#fca5a5' }}>{webglError}</div>
