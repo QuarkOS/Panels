@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { Focus, RotateCcw } from 'lucide-react';
 import * as THREE from 'three';
 import type { FilamentConfig, LayoutConfig, PreviewQuality, ProcessedPanel } from '../types';
 import { getActiveCurve } from '../lib/calibration';
-import {
-  computePanelSections,
-  getConnectorPocketDepthLayers,
-  isConnectorEnabled,
-} from '../lib/mesh3mf';
+import { getConnectorPocketDepthLayers } from '../lib/mesh3mf';
+import { computePreviewSeamGeometry, disposeObject3D } from '../lib/previewSeams';
 
 interface Preview3DProps {
   panel: ProcessedPanel;
@@ -17,6 +14,24 @@ interface Preview3DProps {
   onPreviewQualityChange: (q: PreviewQuality) => void;
 }
 
+const DEFAULT_THETA = 0.25;
+const DEFAULT_PHI = 0.85;
+
+function getDefaultRadius(widthMm: number, heightMm: number): number {
+  return Math.max(widthMm, heightMm) * 1.48;
+}
+
+interface ThreeRuntime {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  grid: THREE.GridHelper;
+  panelGroup: THREE.Group | null;
+  contextLost: boolean;
+  renderNow: () => void;
+  scheduleRender: () => void;
+}
+
 export function Preview3D({
   panel,
   filament,
@@ -24,23 +39,40 @@ export function Preview3D({
   previewQuality,
   onPreviewQualityChange,
 }: Preview3DProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasHostRef = useRef<HTMLDivElement>(null);
+  const threeRef = useRef<ThreeRuntime | null>(null);
   const [showBack, setShowBack] = useState(false);
   const [exaggeration, setExaggeration] = useState(filament.orientation === 'face-down' ? 1.5 : 3.5);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [contextRestoreCount, setContextRestoreCount] = useState(0);
+
+  const isFaceDown = filament.orientation === 'face-down';
 
   const orbitRef = useRef({
-    theta: 0.25,
-    phi: 0.85,
-    radius: 360,
+    theta: DEFAULT_THETA,
+    phi: DEFAULT_PHI,
+    radius: getDefaultRadius(panel.widthMm, panel.heightMm),
     isDragging: false,
     lastX: 0,
     lastY: 0,
   });
 
+  const lastPanelSizeRef = useRef({
+    widthMm: panel.widthMm,
+    heightMm: panel.heightMm,
+  });
+
+  // Reset back view when switching out of face-down orientation
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
+    if (!isFaceDown) {
+      setShowBack(false);
+    }
+  }, [isFaceDown]);
+
+  // Mount-only WebGL lifecycle: renderer, scene, lights, camera, grid, input handlers, ResizeObserver
+  useEffect(() => {
+    const canvasHost = canvasHostRef.current;
+    if (!canvasHost) return;
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -53,12 +85,11 @@ export function Preview3D({
     setWebglError(null);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setClearColor(0x14171c, 1);
-    container.innerHTML = '';
-    container.appendChild(renderer.domElement);
+    canvasHost.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const width = container.clientWidth || 640;
-    const height = container.clientHeight || 420;
+    const width = canvasHost.clientWidth || 640;
+    const height = canvasHost.clientHeight || 420;
     const camera = new THREE.PerspectiveCamera(40, width / Math.max(1, height), 1, 3000);
     renderer.setSize(width, height);
 
@@ -70,25 +101,175 @@ export function Preview3D({
     rim.position.set(-200, -140, 140);
     scene.add(rim);
 
-    const isFaceDown = filament.orientation === 'face-down';
+    const grid = new THREE.GridHelper(600, 24, 0x2a2f38, 0x1e222a);
+    grid.position.y = -4;
+    scene.add(grid);
+
+    const updateCamera = () => {
+      const { theta, phi, radius } = orbitRef.current;
+      camera.position.set(
+        radius * Math.sin(phi) * Math.sin(theta),
+        radius * Math.cos(phi),
+        radius * Math.sin(phi) * Math.cos(theta)
+      );
+      camera.lookAt(0, 0, 0);
+    };
+
+    let rafId = 0;
+    const runtime: ThreeRuntime = {
+      renderer,
+      scene,
+      camera,
+      grid,
+      panelGroup: null,
+      contextLost: false,
+      renderNow: () => {
+        if (runtime.contextLost) return;
+        updateCamera();
+        renderer.render(scene, camera);
+      },
+      scheduleRender: () => {
+        if (runtime.contextLost) return;
+        cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          if (runtime.contextLost) return;
+          updateCamera();
+          renderer.render(scene, camera);
+        });
+      },
+    };
+    threeRef.current = runtime;
+
+    const dom = renderer.domElement;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      runtime.contextLost = true;
+      cancelAnimationFrame(rafId);
+      setWebglError('WebGL context was lost. Waiting for graphics context to recover…');
+    };
+    const onContextRestored = () => {
+      runtime.contextLost = false;
+      setWebglError(null);
+      setContextRestoreCount((c) => c + 1);
+      runtime.scheduleRender();
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      orbitRef.current.isDragging = true;
+      orbitRef.current.lastX = e.clientX;
+      orbitRef.current.lastY = e.clientY;
+      dom.setPointerCapture(e.pointerId);
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (!orbitRef.current.isDragging) return;
+      const dx = e.clientX - orbitRef.current.lastX;
+      const dy = e.clientY - orbitRef.current.lastY;
+      orbitRef.current.lastX = e.clientX;
+      orbitRef.current.lastY = e.clientY;
+      orbitRef.current.theta -= dx * 0.008;
+      orbitRef.current.phi = Math.max(
+        0.18,
+        Math.min(Math.PI / 2 - 0.04, orbitRef.current.phi - dy * 0.008)
+      );
+      runtime.scheduleRender();
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      orbitRef.current.isDragging = false;
+      try {
+        dom.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
+    };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      orbitRef.current.radius = Math.max(80, Math.min(1100, orbitRef.current.radius + e.deltaY * 0.45));
+      runtime.scheduleRender();
+    };
+
+    dom.addEventListener('webglcontextlost', onContextLost, false);
+    dom.addEventListener('webglcontextrestored', onContextRestored, false);
+    dom.addEventListener('pointerdown', onPointerDown);
+    dom.addEventListener('pointermove', onPointerMove);
+    dom.addEventListener('pointerup', onPointerUp);
+    dom.addEventListener('pointercancel', onPointerUp);
+    dom.addEventListener('wheel', onWheel, { passive: false });
+
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.max(100, entry.contentRect.width);
+        const h = Math.max(100, entry.contentRect.height);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+        runtime.scheduleRender();
+      }
+    });
+    ro.observe(canvasHost);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+      dom.removeEventListener('webglcontextlost', onContextLost);
+      dom.removeEventListener('webglcontextrestored', onContextRestored);
+      dom.removeEventListener('pointerdown', onPointerDown);
+      dom.removeEventListener('pointermove', onPointerMove);
+      dom.removeEventListener('pointerup', onPointerUp);
+      dom.removeEventListener('pointercancel', onPointerUp);
+      dom.removeEventListener('wheel', onWheel);
+
+      if (runtime.panelGroup) {
+        scene.remove(runtime.panelGroup);
+        disposeObject3D(runtime.panelGroup);
+        runtime.panelGroup = null;
+      }
+      scene.remove(grid);
+      disposeObject3D(grid);
+
+      renderer.dispose();
+      if (dom.parentNode === canvasHost) {
+        canvasHost.removeChild(dom);
+      }
+      threeRef.current = null;
+    };
+  }, []);
+
+  // Scene rebuild effect: replaces panel mesh group with full GPU resource disposal
+  useEffect(() => {
+    const runtime = threeRef.current;
+    if (!runtime) return;
+
+    const { renderer, scene, grid } = runtime;
+
+    if (runtime.panelGroup) {
+      scene.remove(runtime.panelGroup);
+      disposeObject3D(runtime.panelGroup);
+      runtime.panelGroup = null;
+    }
+
+    // Only reset zoom radius when panel physical dimensions change
+    if (
+      lastPanelSizeRef.current.widthMm !== panel.widthMm ||
+      lastPanelSizeRef.current.heightMm !== panel.heightMm
+    ) {
+      orbitRef.current.radius = getDefaultRadius(panel.widthMm, panel.heightMm);
+      lastPanelSizeRef.current = {
+        widthMm: panel.widthMm,
+        heightMm: panel.heightMm,
+      };
+    }
+
     const curve = getActiveCurve(filament);
     const baseZ = filament.baseLayers * filament.layerHeightMm;
     const lh = filament.layerHeightMm;
     const totalZ = panel.maxZMm;
     const slabThickness = Math.max(0.6, (isFaceDown ? totalZ : baseZ) * exaggeration);
 
-    const plan = computePanelSections(
-      panel.heightMm,
-      layout.plateWidthMm,
-      layout.plateHeightMm,
-      panel.widthMm,
-      layout.sectionsPerPanel
-    );
-
+    const seamGeomData = computePreviewSeamGeometry(panel, filament, layout);
     const group = new THREE.Group();
 
     if (showBack && isFaceDown) {
-      // Show back face (+Z in print space) with solid black backing & recessed bowtie pockets
+      // Show back face (+Z in print space) with solid black backing & recessed connector pockets
       const backGeom = new THREE.BoxGeometry(panel.widthMm, slabThickness, panel.heightMm);
       const backMat = new THREE.MeshStandardMaterial({
         color: 0x1a1d24,
@@ -97,7 +278,7 @@ export function Preview3D({
       });
       group.add(new THREE.Mesh(backGeom, backMat));
 
-      if (plan.sectionCount > 1) {
+      if (seamGeomData.seams.length > 0) {
         const pocketDepth = Math.max(
           0.5,
           getConnectorPocketDepthLayers(filament, layout.connectorPocketDepthMm) *
@@ -107,23 +288,29 @@ export function Preview3D({
         const seamMat = new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.4 });
         const pocketMat = new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.9 });
 
-        for (let s = 1; s < plan.sectionCount; s++) {
-          const seamZ = -panel.heightMm / 2 + (s / plan.sectionCount) * panel.heightMm;
-          // Crisp seam indicator line
-          const seamGeom = new THREE.BoxGeometry(panel.widthMm + 0.6, 0.35, 0.6);
-          const seamMesh = new THREE.Mesh(seamGeom, seamMat);
-          seamMesh.position.set(0, slabThickness / 2 + 0.18, seamZ);
-          group.add(seamMesh);
-
-          if (isConnectorEnabled(layout.connectorStyle)) {
-            for (const fx of [0.25, 0.75]) {
-              const px = -panel.widthMm / 2 + panel.widthMm * fx;
-              const pocketGeom = new THREE.BoxGeometry(8.4, pocketDepth, 18);
-              const pocketMesh = new THREE.Mesh(pocketGeom, pocketMat);
-              pocketMesh.position.set(px, slabThickness / 2 - pocketDepth / 2 + 0.12, seamZ);
-              group.add(pocketMesh);
-            }
+        for (const seam of seamGeomData.seams) {
+          if (seam.axis === 'horizontal') {
+            const seamGeom = new THREE.BoxGeometry(panel.widthMm + 0.6, 0.35, 0.6);
+            const seamMesh = new THREE.Mesh(seamGeom, seamMat);
+            seamMesh.position.set(0, slabThickness / 2 + 0.18, seam.backWorldCoord);
+            group.add(seamMesh);
+          } else {
+            const seamGeom = new THREE.BoxGeometry(0.6, 0.35, panel.heightMm + 0.6);
+            const seamMesh = new THREE.Mesh(seamGeom, seamMat);
+            seamMesh.position.set(seam.backWorldCoord, slabThickness / 2 + 0.18, 0);
+            group.add(seamMesh);
           }
+        }
+
+        for (const pocket of seamGeomData.pockets) {
+          const pocketGeom = new THREE.BoxGeometry(pocket.sizeX, pocketDepth, pocket.sizeZ);
+          const pocketMesh = new THREE.Mesh(pocketGeom, pocketMat);
+          pocketMesh.position.set(
+            pocket.x,
+            slabThickness / 2 - pocketDepth / 2 + 0.12,
+            pocket.z
+          );
+          group.add(pocketMesh);
         }
       }
     } else if (isFaceDown) {
@@ -153,15 +340,21 @@ export function Preview3D({
       const backMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.7 });
       group.add(new THREE.Mesh(slabGeom, [sideMat, sideMat, frontMat, backMat, sideMat, sideMat]));
 
-      // Subtle seam indicator on front if sectioned
-      if (plan.sectionCount > 1) {
+      // Subtle 2D seam indicators on front if sectioned
+      if (seamGeomData.seams.length > 0) {
         const seamMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.6 });
-        for (let s = 1; s < plan.sectionCount; s++) {
-          const seamZ = -panel.heightMm / 2 + (s / plan.sectionCount) * panel.heightMm;
-          const seamGeom = new THREE.BoxGeometry(panel.widthMm + 0.4, 0.25, 0.5);
-          const seamMesh = new THREE.Mesh(seamGeom, seamMat);
-          seamMesh.position.set(0, slabThickness / 2 + 0.1, seamZ);
-          group.add(seamMesh);
+        for (const seam of seamGeomData.seams) {
+          if (seam.axis === 'horizontal') {
+            const seamGeom = new THREE.BoxGeometry(panel.widthMm + 0.4, 0.25, 0.5);
+            const seamMesh = new THREE.Mesh(seamGeom, seamMat);
+            seamMesh.position.set(0, slabThickness / 2 + 0.1, seam.frontWorldCoord);
+            group.add(seamMesh);
+          } else {
+            const seamGeom = new THREE.BoxGeometry(0.5, 0.25, panel.heightMm + 0.4);
+            const seamMesh = new THREE.Mesh(seamGeom, seamMat);
+            seamMesh.position.set(seam.frontWorldCoord, slabThickness / 2 + 0.1, 0);
+            group.add(seamMesh);
+          }
         }
       }
     } else {
@@ -200,115 +393,82 @@ export function Preview3D({
       );
       backMesh.position.y = -slabThickness / 2;
       group.add(backMesh);
+
+      if (seamGeomData.seams.length > 0) {
+        const seamMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.6 });
+        const seamY = Math.max(slabThickness, totalZ * exaggeration) + 0.15;
+        for (const seam of seamGeomData.seams) {
+          if (seam.axis === 'horizontal') {
+            const seamGeom = new THREE.BoxGeometry(panel.widthMm + 0.4, 0.25, 0.5);
+            const seamMesh = new THREE.Mesh(seamGeom, seamMat);
+            seamMesh.position.set(0, seamY, seam.frontWorldCoord);
+            group.add(seamMesh);
+          } else {
+            const seamGeom = new THREE.BoxGeometry(0.5, 0.25, panel.heightMm + 0.4);
+            const seamMesh = new THREE.Mesh(seamGeom, seamMat);
+            seamMesh.position.set(seam.frontWorldCoord, seamY, 0);
+            group.add(seamMesh);
+          }
+        }
+      }
     }
 
-    scene.add(group);
-
-    const grid = new THREE.GridHelper(600, 24, 0x2a2f38, 0x1e222a);
     grid.position.y = -slabThickness / 2 - 2;
-    scene.add(grid);
+    scene.add(group);
+    runtime.panelGroup = group;
+    runtime.renderNow();
+  }, [panel, filament, layout, isFaceDown, showBack, exaggeration, contextRestoreCount]);
 
-    orbitRef.current.radius = Math.max(panel.widthMm, panel.heightMm) * 1.48;
-
-    const updateCamera = () => {
-      const { theta, phi, radius } = orbitRef.current;
-      camera.position.set(
-        radius * Math.sin(phi) * Math.sin(theta),
-        radius * Math.cos(phi),
-        radius * Math.sin(phi) * Math.cos(theta)
-      );
-      camera.lookAt(0, 0, 0);
-    };
-    updateCamera();
-    renderer.render(scene, camera);
-
-    let rafId = 0;
-    const scheduleRender = () => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        updateCamera();
-        renderer.render(scene, camera);
-      });
-    };
-
-    const dom = renderer.domElement;
-    const onPointerDown = (e: PointerEvent) => {
-      orbitRef.current.isDragging = true;
-      orbitRef.current.lastX = e.clientX;
-      orbitRef.current.lastY = e.clientY;
-      dom.setPointerCapture(e.pointerId);
-    };
-    const onPointerMove = (e: PointerEvent) => {
-      if (!orbitRef.current.isDragging) return;
-      const dx = e.clientX - orbitRef.current.lastX;
-      const dy = e.clientY - orbitRef.current.lastY;
-      orbitRef.current.lastX = e.clientX;
-      orbitRef.current.lastY = e.clientY;
-      orbitRef.current.theta -= dx * 0.008;
-      orbitRef.current.phi = Math.max(0.18, Math.min(Math.PI / 2 - 0.04, orbitRef.current.phi - dy * 0.008));
-      scheduleRender();
-    };
-    const onPointerUp = (e: PointerEvent) => {
-      orbitRef.current.isDragging = false;
-      try {
-        dom.releasePointerCapture(e.pointerId);
-      } catch {
-        // Ignore
-      }
-    };
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      orbitRef.current.radius = Math.max(80, Math.min(1100, orbitRef.current.radius + e.deltaY * 0.45));
-      scheduleRender();
-    };
-
-    dom.addEventListener('pointerdown', onPointerDown);
-    dom.addEventListener('pointermove', onPointerMove);
-    dom.addEventListener('pointerup', onPointerUp);
-    dom.addEventListener('pointercancel', onPointerUp);
-    dom.addEventListener('wheel', onWheel, { passive: false });
-
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.max(100, entry.contentRect.width);
-        const h = Math.max(100, entry.contentRect.height);
-        camera.aspect = w / h;
-        camera.updateProjectionMatrix();
-        renderer.setSize(w, h);
-        scheduleRender();
-      }
-    });
-    ro.observe(container);
-
-    return () => {
-      cancelAnimationFrame(rafId);
-      ro.disconnect();
-      dom.removeEventListener('pointerdown', onPointerDown);
-      dom.removeEventListener('pointermove', onPointerMove);
-      dom.removeEventListener('pointerup', onPointerUp);
-      dom.removeEventListener('pointercancel', onPointerUp);
-      dom.removeEventListener('wheel', onWheel);
-      renderer.dispose();
-    };
-  }, [panel, filament, layout, showBack, exaggeration]);
+  const handleResetView = () => {
+    orbitRef.current.theta = DEFAULT_THETA;
+    orbitRef.current.phi = DEFAULT_PHI;
+    orbitRef.current.radius = getDefaultRadius(panel.widthMm, panel.heightMm);
+    threeRef.current?.renderNow();
+  };
 
   return (
     <div className="relief-stage">
-      <div className="relief-canvas-wrap" ref={containerRef}>
+      <div className="relief-canvas-wrap">
+        <div ref={canvasHostRef} style={{ width: '100%', height: '100%' }} />
         {webglError && (
-          <div style={{ padding: 24, color: '#fca5a5' }}>{webglError}</div>
+          <div
+            role="alert"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 24,
+              color: '#fca5a5',
+              background: 'rgba(20, 23, 28, 0.88)',
+            }}
+          >
+            {webglError}
+          </div>
         )}
       </div>
       <div className="relief-overlay">
         <div className="relief-control tabular">
+          {isFaceDown && (
+            <button
+              type="button"
+              className="btn"
+              style={{ height: 26, padding: '0 10px' }}
+              onClick={() => setShowBack((v) => !v)}
+            >
+              <RotateCcw size={12} />
+              <span>{showBack ? 'Showing back (pockets)' : 'Flip to back'}</span>
+            </button>
+          )}
           <button
             type="button"
             className="btn"
             style={{ height: 26, padding: '0 10px' }}
-            onClick={() => setShowBack((v) => !v)}
+            onClick={handleResetView}
           >
-            <RotateCcw size={12} />
-            <span>{showBack ? 'Showing back (pockets)' : 'Flip to back'}</span>
+            <Focus size={12} />
+            <span>Reset view</span>
           </button>
           <span>{panel.cols}×{panel.rows} px</span>
           <span>{panel.maxZMm.toFixed(2)} mm thick</span>
