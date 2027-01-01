@@ -8,8 +8,10 @@ import type {
   PanelConfig,
   PrintOrientation,
   RampPairKey,
+  StatusNotice,
   ToneConfig,
 } from '../types';
+import { StatusAlert } from './StatusAlert';
 import {
   buildDualBackingPalette,
   FILAMENT_PRESETS,
@@ -47,7 +49,8 @@ interface InspectorProps {
   filament: FilamentConfig;
   tone: ToneConfig;
   isExporting: boolean;
-  exportMessage: string | null;
+  statusNotice: StatusNotice | null;
+  onDismissStatus: () => void;
   onLayoutChange: (patch: Partial<LayoutConfig>) => void;
   onPanelCountChange: (count: number) => void;
   onUpdatePanel: (id: number, patch: Partial<PanelConfig>) => void;
@@ -79,7 +82,8 @@ export function Inspector({
   filament,
   tone,
   isExporting,
-  exportMessage,
+  statusNotice,
+  onDismissStatus,
   onLayoutChange,
   onPanelCountChange,
   onUpdatePanel,
@@ -1330,7 +1334,7 @@ export function Inspector({
             Flat .zip
           </button>
         </div>
-        {exportMessage && <div className="status-ok" style={{ marginTop: 6 }}>{exportMessage}</div>}
+        <StatusAlert status={statusNotice} onDismiss={onDismissStatus} style={{ marginTop: 6 }} />
       </div>
     </aside>
   );

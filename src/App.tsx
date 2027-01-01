@@ -7,6 +7,7 @@ import type {
   LayoutConfig,
   PanelConfig,
   PreviewQuality,
+  StatusNotice,
   ToneConfig,
   ViewMode,
   WallOverlayMode,
@@ -14,6 +15,7 @@ import type {
 import {
   buildProjectConfigJson,
   loadImageFromDataUrl,
+  mergeImportedFilament,
   parseProjectConfig,
 } from './lib/projectConfig';
 import { getTotalDetailLayers, loadCalibrationProfile } from './lib/calibration';
@@ -42,7 +44,15 @@ import { TopBar } from './components/TopBar';
 import { WallCanvas } from './components/WallCanvas';
 import { Inspector, type StaggerPresetId } from './components/Inspector';
 import { CalibrationModal } from './components/CalibrationModal';
+import { ErrorBoundary, ErrorFallbackCard } from './components/ErrorBoundary';
 import './App.css';
+
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return err.message;
+  }
+  return fallback;
+}
 
 const REFERENCE_6_OFFSETS = [0, 45, -35, 15, 45, 0];
 
@@ -176,7 +186,10 @@ export function App() {
   );
   const [usingSampleArt, setUsingSampleArt] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
-  const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
+
+  const filamentRef = useRef(filament);
+  filamentRef.current = filament;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const configInputRef = useRef<HTMLInputElement>(null);
@@ -186,9 +199,13 @@ export function App() {
       const json = buildProjectConfigJson(sourceCanvas, layout, panels, filament, tone);
       const blob = new Blob([json], { type: 'application/json' });
       downloadBlob(blob, `panelforge_config_${panels.length}_panels.json`);
-      setExportMessage('Saved project config (.json)');
+      setStatusNotice({ severity: 'success', message: 'Saved project config (.json)' });
     } catch (err) {
-      setExportMessage(`Config save failed: ${(err as Error).message}`);
+      setStatusNotice({
+        severity: 'error',
+        message: `Config save failed: ${getErrorMessage(err, 'Could not export the project config.')}`,
+        onRetry: () => handleSaveConfig(),
+      });
     }
   }, [sourceCanvas, layout, panels, filament, tone]);
 
@@ -196,64 +213,38 @@ export function App() {
     try {
       const text = await file.text();
       const cfg = parseProjectConfig(text);
-      if (cfg.imageDataUrl) {
-        const img = await loadImageFromDataUrl(cfg.imageDataUrl);
-        setSourceCanvas(img);
+      const decodedImg = cfg.imageDataUrl ? await loadImageFromDataUrl(cfg.imageDataUrl) : null;
+      const { nextFilament, keptPaletteName } = mergeImportedFilament(
+        filamentRef.current,
+        cfg.filament
+      );
+
+      if (decodedImg) {
+        setSourceCanvas(decodedImg);
         setUsingSampleArt(false);
       }
       setLayout(cfg.layout);
       setPanels(cfg.panels);
-      const importedHasCalibration =
-        cfg.filament.calibrationMode === 'measured' &&
-        ((cfg.filament.measuredSteps?.length ?? 0) >= 2 ||
-          Object.keys(cfg.filament.calibratedRamps ?? {}).length > 0);
-      let keptPaletteName: string | null = null;
-      setFilament((prev) => {
-        if (importedHasCalibration) {
-          return {
-            ...cfg.filament,
-            useGrayFilament:
-              cfg.filament.useGrayFilament ||
-              Boolean(cfg.filament.activeRamps?.some((k) => k.includes('gray'))),
-          };
-        }
-        if (prev.calibrationMode === 'measured') {
-          keptPaletteName = prev.profileName;
-          return {
-            ...cfg.filament,
-            calibrationMode: prev.calibrationMode,
-            measuredSteps: prev.measuredSteps,
-            measuredGraySteps: prev.measuredGraySteps,
-            measuredGrayOnBlackSteps: prev.measuredGrayOnBlackSteps,
-            calibratedRamps: prev.calibratedRamps,
-            activeRamps: prev.activeRamps,
-            useGrayFilament: prev.useGrayFilament,
-            layerHeightMm: prev.layerHeightMm,
-            initialLayerHeightMm: prev.initialLayerHeightMm,
-            variableLayerHeights: prev.variableLayerHeights,
-            earlyLayerHeightMm: prev.earlyLayerHeightMm,
-            backingLayerHeightMm: prev.backingLayerHeightMm,
-            whiteLayers: prev.whiteLayers,
-            profileName: prev.profileName,
-          };
-        }
-        return cfg.filament;
-      });
+      setFilament(nextFilament);
       setTone(cfg.tone);
       setSelectedPanelId(cfg.panels[0]?.id ?? 1);
       setViewMode(cfg.layout.mappingMode === 'boxes' ? 'crop' : 'wall');
-      setExportMessage(
-        keptPaletteName
+      setStatusNotice({
+        severity: 'success',
+        message: keptPaletteName
           ? `Imported config (${cfg.panels.length} panels) · kept active palette "${keptPaletteName}"`
-          : `Imported config (${cfg.panels.length} panels)`
-      );
+          : `Imported config (${cfg.panels.length} panels)`,
+      });
     } catch (err) {
-      setExportMessage(`Import failed: ${(err as Error).message}`);
+      setStatusNotice({
+        severity: 'error',
+        message: `Import failed: ${getErrorMessage(err, 'Could not read that project config file.')}`,
+      });
     }
   }, []);
 
   const loadImageFile = useCallback(
-    (file: File) => {
+    (file: File, options?: { switchToWall?: boolean }) => {
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
@@ -266,12 +257,34 @@ export function App() {
           }
           return prev.map((p) => ({ ...p, cropBox: null }));
         });
+        if (options?.switchToWall) {
+          setViewMode('wall');
+        }
+        setStatusNotice(null);
         URL.revokeObjectURL(url);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        setStatusNotice({
+          severity: 'error',
+          message:
+            'Could not load that image. Please choose a valid PNG, JPEG, WebP, or GIF image file.',
+        });
       };
       img.src = url;
     },
     [layout, viewMode]
   );
+
+  const handleUnsupportedFile = useCallback((file: File) => {
+    const ext = file.name.includes('.')
+      ? `.${file.name.split('.').pop()?.toLowerCase()}`
+      : 'this file type';
+    setStatusNotice({
+      severity: 'error',
+      message: `Unsupported file (${ext}). Drop a .json project config or an image file (PNG, JPEG, WebP, GIF).`,
+    });
+  }, []);
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -281,8 +294,7 @@ export function App() {
         if (item.type.startsWith('image/')) {
           const file = item.getAsFile();
           if (file) {
-            loadImageFile(file);
-            setViewMode('wall');
+            loadImageFile(file, { switchToWall: true });
             break;
           }
         }
@@ -542,11 +554,13 @@ export function App() {
 
   const exportMultiPlate3mf = async () => {
     setIsExporting(true);
-    setExportMessage(
-      panels.length === 1
-        ? 'Building multi-plate .3MF...'
-        : `Building ${panels.length} character .3MF files...`
-    );
+    setStatusNotice({
+      severity: 'info',
+      message:
+        panels.length === 1
+          ? 'Building multi-plate .3MF...'
+          : `Building ${panels.length} character .3MF files...`,
+    });
     try {
       await new Promise((r) => setTimeout(r, 20));
       if (panels.length === 1) {
@@ -558,15 +572,25 @@ export function App() {
           proj.keyCount
         );
         downloadBlob(blob, `${proj.name}_${plateCount}plates.3mf`);
-        setExportMessage(`Exported ${proj.name}.3mf (${plateCount} plates)`);
+        setStatusNotice({
+          severity: 'success',
+          message: `Exported ${proj.name}.3mf (${plateCount} plates)`,
+        });
       } else {
         const panelProjects = panels.map((_, i) => buildPanelProject(i));
         const zipBlob = await exportPerPanelMultiPlateZip(panelProjects, panels, layout, filament);
         downloadBlob(zipBlob, `panelforge_${panels.length}_characters.zip`);
-        setExportMessage(`Exported ${panels.length}× multi-plate .3MF files (.zip)`);
+        setStatusNotice({
+          severity: 'success',
+          message: `Exported ${panels.length}× multi-plate .3MF files (.zip)`,
+        });
       }
     } catch (err) {
-      setExportMessage(`Export failed: ${(err as Error).message}`);
+      setStatusNotice({
+        severity: 'error',
+        message: `Export failed: ${getErrorMessage(err, 'Could not generate the .3MF export.')}`,
+        onRetry: () => void exportMultiPlate3mf(),
+      });
     } finally {
       setIsExporting(false);
     }
@@ -574,17 +598,22 @@ export function App() {
 
   const exportAllZip = async () => {
     setIsExporting(true);
-    setExportMessage('Generating multi-color .3MF files...');
+    setStatusNotice({ severity: 'info', message: 'Generating multi-color .3MF files...' });
     try {
       await new Promise((r) => setTimeout(r, 20));
       const { fileGroups, totalKeys } = buildAllSegmentGroups();
       const blob = await generateAllPanelsZip(fileGroups, panels, layout, filament, totalKeys);
       downloadBlob(blob, `panelforge_${panels.length}_panels_${filament.orientation}.zip`);
-      setExportMessage(
-        `Exported ${fileGroups.length} file${fileGroups.length === 1 ? '' : 's'}${totalKeys > 0 ? ` + ${totalKeys} keys` : ''}`
-      );
+      setStatusNotice({
+        severity: 'success',
+        message: `Exported ${fileGroups.length} file${fileGroups.length === 1 ? '' : 's'}${totalKeys > 0 ? ` + ${totalKeys} keys` : ''}`,
+      });
     } catch (err) {
-      setExportMessage(`Export failed: ${(err as Error).message}`);
+      setStatusNotice({
+        severity: 'error',
+        message: `Export failed: ${getErrorMessage(err, 'Could not generate the .zip export.')}`,
+        onRetry: () => void exportAllZip(),
+      });
     } finally {
       setIsExporting(false);
     }
@@ -593,7 +622,7 @@ export function App() {
   const exportSelectedPanel = async () => {
     const idx = Math.max(0, panels.findIndex((p) => p.id === selectedPanelId));
     setIsExporting(true);
-    setExportMessage(`Building multi-plate P${idx + 1}.3mf...`);
+    setStatusNotice({ severity: 'info', message: `Building multi-plate P${idx + 1}.3mf...` });
     try {
       await new Promise((r) => setTimeout(r, 20));
       const proj = buildPanelProject(idx);
@@ -604,9 +633,16 @@ export function App() {
         proj.keyCount
       );
       downloadBlob(blob, `${proj.name}_${plateCount}plates.3mf`);
-      setExportMessage(`Downloaded P${idx + 1}.3mf (${plateCount} plates)`);
+      setStatusNotice({
+        severity: 'success',
+        message: `Downloaded P${idx + 1}.3mf (${plateCount} plates)`,
+      });
     } catch (err) {
-      setExportMessage(`Export failed: ${(err as Error).message}`);
+      setStatusNotice({
+        severity: 'error',
+        message: `Export failed: ${getErrorMessage(err, 'Could not export the selected panel.')}`,
+        onRetry: () => void exportSelectedPanel(),
+      });
     } finally {
       setIsExporting(false);
     }
@@ -614,14 +650,21 @@ export function App() {
 
   const exportConnectorCoupon = async () => {
     setIsExporting(true);
-    setExportMessage('Building connector test coupon .3MF...');
+    setStatusNotice({ severity: 'info', message: 'Building connector test coupon .3MF...' });
     try {
       await new Promise((r) => setTimeout(r, 20));
       const { blob, filename, plateCount } = await buildConnectorTestCoupon3mf(layout, filament);
       downloadBlob(blob, filename);
-      setExportMessage(`Exported ${filename} (${plateCount} plate${plateCount === 1 ? '' : 's'})`);
+      setStatusNotice({
+        severity: 'success',
+        message: `Exported ${filename} (${plateCount} plate${plateCount === 1 ? '' : 's'})`,
+      });
     } catch (err) {
-      setExportMessage(`Coupon export failed: ${(err as Error).message}`);
+      setStatusNotice({
+        severity: 'error',
+        message: `Coupon export failed: ${getErrorMessage(err, 'Could not generate the connector test coupon.')}`,
+        onRetry: () => void exportConnectorCoupon(),
+      });
     } finally {
       setIsExporting(false);
     }
@@ -631,7 +674,7 @@ export function App() {
     const idx = panels.findIndex((p) => p.id === selectedPanelId);
     const panel = panels[idx] ?? panels[0];
     setIsExporting(true);
-    setExportMessage(`Vectorizing P${idx + 1}.svg...`);
+    setStatusNotice({ severity: 'info', message: `Vectorizing P${idx + 1}.svg...` });
     try {
       await new Promise((r) => setTimeout(r, 15));
       const processed = processPanel(sourceCanvas, panel, panels, layout, filament, tone, {
@@ -640,9 +683,16 @@ export function App() {
       const svg = buildLayeredSvgString(processed, filament);
       const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
       downloadBlob(blob, `panel_${String(idx + 1).padStart(2, '0')}.svg`);
-      setExportMessage(`Downloaded P${idx + 1}.svg (smoothed vectors)`);
+      setStatusNotice({
+        severity: 'success',
+        message: `Downloaded P${idx + 1}.svg (smoothed vectors)`,
+      });
     } catch (err) {
-      setExportMessage(`SVG export failed: ${(err as Error).message}`);
+      setStatusNotice({
+        severity: 'error',
+        message: `SVG export failed: ${getErrorMessage(err, 'Could not generate the SVG export.')}`,
+        onRetry: () => void exportSelectedSvg(),
+      });
     } finally {
       setIsExporting(false);
     }
@@ -658,8 +708,7 @@ export function App() {
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) {
-            loadImageFile(f);
-            setViewMode('wall');
+            loadImageFile(f, { switchToWall: true });
           }
           e.target.value = '';
         }}
@@ -708,6 +757,7 @@ export function App() {
           onPreviewQualityChange={setPreviewQuality}
           onImageFile={loadImageFile}
           onConfigFile={(file) => void handleImportConfigFile(file)}
+          onUnsupportedFile={handleUnsupportedFile}
         />
 
         <Inspector
@@ -719,7 +769,8 @@ export function App() {
           filament={filament}
           tone={tone}
           isExporting={isExporting}
-          exportMessage={exportMessage}
+          statusNotice={statusNotice}
+          onDismissStatus={() => setStatusNotice(null)}
           onLayoutChange={handleLayoutChange}
           onPanelCountChange={handlePanelCountChange}
           onUpdatePanel={handleUpdatePanel}
@@ -738,11 +789,29 @@ export function App() {
       </div>
 
       {calibrationOpen && (
-        <CalibrationModal
-          filament={filament}
-          onFilamentChange={(patch) => setFilament((prev) => ({ ...prev, ...patch }))}
-          onClose={() => setCalibrationOpen(false)}
-        />
+        <ErrorBoundary
+          resetKeys={[calibrationOpen]}
+          fallback={({ reset }) => (
+            <ErrorFallbackCard
+              variant="modal"
+              title="Calibration window encountered an error"
+              description="Your loaded artwork and layout settings are safe. Close the calibration window or retry."
+              primaryLabel="Close Calibration"
+              onPrimary={() => {
+                reset();
+                setCalibrationOpen(false);
+              }}
+              secondaryLabel="Retry"
+              onSecondary={reset}
+            />
+          )}
+        >
+          <CalibrationModal
+            filament={filament}
+            onFilamentChange={(patch) => setFilament((prev) => ({ ...prev, ...patch }))}
+            onClose={() => setCalibrationOpen(false)}
+          />
+        </ErrorBoundary>
       )}
     </div>
   );

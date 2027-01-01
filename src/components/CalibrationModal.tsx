@@ -1,6 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileJson, RotateCcw, Save, Trash2, Upload, X } from 'lucide-react';
-import type { CalibrationProfile, FilamentColorId, FilamentConfig, RampPairKey } from '../types';
+import type {
+  CalibrationProfile,
+  FilamentColorId,
+  FilamentConfig,
+  RampPairKey,
+  StatusNotice,
+} from '../types';
+import { StatusAlert } from './StatusAlert';
 import {
   buildDualBackingPalette,
   buildPaletteJson,
@@ -106,7 +113,7 @@ export function CalibrationModal({
     filament.calibrationMode === 'measured' ? filament.profileName : 'My White PLA'
   );
   const [savedPalettes, setSavedPalettes] = useState<CalibrationProfile[]>(() => loadSavedPalettes());
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
 
   const photoCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -145,7 +152,7 @@ export function CalibrationModal({
       setBackground(foreground);
     }
     setForeground(nextFg);
-    setStatusMsg(null);
+    setStatusNotice(null);
   };
 
   const selectBackground = (nextBg: FilamentColorId) => {
@@ -153,7 +160,7 @@ export function CalibrationModal({
       setForeground(background);
     }
     setBackground(nextBg);
-    setStatusMsg(null);
+    setStatusNotice(null);
   };
 
   // Capture Ctrl+V directly inside the calibration modal so pasted swatch photos
@@ -259,7 +266,7 @@ export function CalibrationModal({
 
   const handleDownloadSwatch = async () => {
     setIsGenerating(true);
-    setStatusMsg(null);
+    setStatusNotice({ severity: 'info', message: 'Generating calibration swatch .3MF...' });
     try {
       const { parts, widthMm, heightMm } = buildCalibrationSwatchParts(filament, {
         foreground,
@@ -300,9 +307,20 @@ export function CalibrationModal({
         blob,
         `panelforge_calibration_${foreground}-on-${background}_${filament.orientation}_${filament.initialLayerHeightMm}mm${filament.variableLayerHeights ? '_var' : ''}.3mf`
       );
-      setStatusMsg(
-        `Downloaded ${fgMeta.label} (Slot ${fgMeta.slot}) on ${bgMeta.label} (Slot ${bgMeta.slot}) · ${widthMm.toFixed(0)} × ${heightMm.toFixed(0)} mm${filament.variableLayerHeights ? ' · variable layers embedded' : ''}.`
-      );
+      setStatusNotice({
+        severity: 'success',
+        message: `Downloaded ${fgMeta.label} (Slot ${fgMeta.slot}) on ${bgMeta.label} (Slot ${bgMeta.slot}) · ${widthMm.toFixed(0)} × ${heightMm.toFixed(0)} mm${filament.variableLayerHeights ? ' · variable layers embedded' : ''}.`,
+      });
+    } catch (err) {
+      const detail =
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : 'Could not generate the calibration swatch.';
+      setStatusNotice({
+        severity: 'error',
+        message: `Swatch export failed: ${detail}`,
+        onRetry: () => void handleDownloadSwatch(),
+      });
     } finally {
       setIsGenerating(false);
     }
@@ -313,7 +331,16 @@ export function CalibrationModal({
     const img = new Image();
     img.onload = () => {
       setPhotoImg(img);
+      setStatusNotice(null);
       URL.revokeObjectURL(url);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      setStatusNotice({
+        severity: 'error',
+        message:
+          'Could not load that photo. Please upload or paste a valid PNG, JPEG, WebP, or GIF image.',
+      });
     };
     img.src = url;
   };
@@ -371,9 +398,10 @@ export function CalibrationModal({
         a4OffsetFrac
       );
       setActiveDraft(res.curve, true);
-      setStatusMsg(
-        `A4-calibrated ${fgLabel} on ${bgLabel}! Compensated ${res.lightingDriftPct}% drift · Max: ${res.maxReflectancePct}%.`
-      );
+      setStatusNotice({
+        severity: 'success',
+        message: `A4-calibrated ${fgLabel} on ${bgLabel}! Compensated ${res.lightingDriftPct}% drift · Max: ${res.maxReflectancePct}%.`,
+      });
     } else {
       const sampled = samplePhotoAlongLine(
         imgData,
@@ -384,7 +412,10 @@ export function CalibrationModal({
         stepCount
       );
       setActiveDraft(sampled, true);
-      setStatusMsg(`Sampled ${fgLabel} on ${bgLabel}. Click Save & apply when ready.`);
+      setStatusNotice({
+        severity: 'success',
+        message: `Sampled ${fgLabel} on ${bgLabel}. Click Save & apply when ready.`,
+      });
     }
   };
 
@@ -482,15 +513,33 @@ export function CalibrationModal({
       backingLayerHeightMm: profile.backingLayerHeightMm ?? filament.backingLayerHeightMm,
       whiteLayers: profile.whiteLayers || filament.whiteLayers,
     });
-    setStatusMsg(`Loaded palette "${profile.name}". Click Save & apply to use it on your panels.`);
+    setStatusNotice({
+      severity: 'success',
+      message: `Loaded palette "${profile.name}". Click Save & apply to use it on your panels.`,
+    });
   };
 
   const handleExportPaletteJson = () => {
-    const profile = buildCurrentProfile();
-    const json = buildPaletteJson(profile);
-    const safeName = profile.name.toLowerCase().replace(/[^a-z0-9-_]+/g, '_') || 'palette';
-    downloadBlob(new Blob([json], { type: 'application/json;charset=utf-8' }), `panelforge_palette_${safeName}.json`);
-    setStatusMsg(`Exported "${profile.name}" to JSON.`);
+    try {
+      const profile = buildCurrentProfile();
+      const json = buildPaletteJson(profile);
+      const safeName = profile.name.toLowerCase().replace(/[^a-z0-9-_]+/g, '_') || 'palette';
+      downloadBlob(
+        new Blob([json], { type: 'application/json;charset=utf-8' }),
+        `panelforge_palette_${safeName}.json`
+      );
+      setStatusNotice({ severity: 'success', message: `Exported "${profile.name}" to JSON.` });
+    } catch (err) {
+      const detail =
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : 'Could not export the calibration palette.';
+      setStatusNotice({
+        severity: 'error',
+        message: `Export failed: ${detail}`,
+        onRetry: handleExportPaletteJson,
+      });
+    }
   };
 
   const handleImportPaletteFile = async (file: File) => {
@@ -500,7 +549,11 @@ export function CalibrationModal({
       applyLoadedProfile(loaded);
       setSavedPalettes(upsertSavedPalette(loaded));
     } catch (err) {
-      setStatusMsg(`Import failed: ${(err as Error).message}`);
+      const detail =
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : 'Could not read that calibration palette file.';
+      setStatusNotice({ severity: 'error', message: `Import failed: ${detail}` });
     }
   };
 
@@ -543,7 +596,10 @@ export function CalibrationModal({
       useGrayFilament: false,
       profileName: `TD ${filament.whiteTDMm.toFixed(1)} mm`,
     });
-    setStatusMsg('Reset all ramps to default Beer-Lambert curves.');
+    setStatusNotice({
+      severity: 'success',
+      message: 'Reset all ramps to default Beer-Lambert curves.',
+    });
   };
 
   const fgMeta = COLOR_META[foreground];
@@ -766,6 +822,7 @@ export function CalibrationModal({
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) loadPhotoFile(f);
+                e.target.value = '';
               }}
             />
             <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -920,7 +977,10 @@ export function CalibrationModal({
                     onClick={() => {
                       const next = deleteSavedPalette(profileName);
                       setSavedPalettes(next);
-                      setStatusMsg(`Deleted saved palette "${profileName}".`);
+                      setStatusNotice({
+                        severity: 'success',
+                        message: `Deleted saved palette "${profileName}".`,
+                      });
                     }}
                   >
                     <Trash2 size={14} />
@@ -959,7 +1019,11 @@ export function CalibrationModal({
                 <span>Import .json</span>
               </button>
             </div>
-            {statusMsg && <div className="status-ok" style={{ marginTop: 10 }}>{statusMsg}</div>}
+            <StatusAlert
+              status={statusNotice}
+              onDismiss={() => setStatusNotice(null)}
+              style={{ marginTop: 10 }}
+            />
           </section>
         </div>
       </div>
