@@ -1,0 +1,343 @@
+namespace panels_wasm.image
+
+// Normalized 4x4 Bayer threshold matrix centered around 0 (-0.5..+0.5)
+fn bayer_4x4(idx: u64) -> f64 {
+    match idx & 15 {
+        0 => (0.5 / 16.0) - 0.5
+        1 => (8.5 / 16.0) - 0.5
+        2 => (2.5 / 16.0) - 0.5
+        3 => (10.5 / 16.0) - 0.5
+        4 => (12.5 / 16.0) - 0.5
+        5 => (4.5 / 16.0) - 0.5
+        6 => (14.5 / 16.0) - 0.5
+        7 => (6.5 / 16.0) - 0.5
+        8 => (3.5 / 16.0) - 0.5
+        9 => (11.5 / 16.0) - 0.5
+        10 => (1.5 / 16.0) - 0.5
+        11 => (9.5 / 16.0) - 0.5
+        12 => (15.5 / 16.0) - 0.5
+        13 => (7.5 / 16.0) - 0.5
+        14 => (13.5 / 16.0) - 0.5
+        _ => (5.5 / 16.0) - 0.5
+    }
+}
+
+fn clamp01(v: f64) -> f64 {
+    if v < 0.0 {
+        0.0
+    } else if v > 1.0 {
+        1.0
+    } else {
+        v
+    }
+}
+
+fn js_round_u8(v: f64) -> u8 {
+    let clamped = if v < 0.0 {
+        0.0
+    } else if v > 255.0 {
+        255.0
+    } else {
+        v
+    }
+    std.f64.floor(clamped + 0.5).to_u8()
+}
+
+// Binary search for nearest entry in a sorted ascending brightness array.
+// Matches JS linear scan tie-breaking (strict `<`, so smaller index wins on ties).
+fn find_nearest_index(arr: [f64], target: f64) -> u64 {
+    let n = arr.len()
+    if n <= 1 {
+        return 0
+    }
+    let lo: u64 = 0
+    let hi: u64 = n
+    while lo < hi {
+        let mid = lo + ((hi - lo) >> 1)
+        if arr[mid] < target {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    let best: u64 = if lo == 0 {
+        0
+    } else if lo >= n {
+        n - 1
+    } else {
+        let d_left = std.f64.abs(arr[lo - 1] - target)
+        let d_right = std.f64.abs(arr[lo] - target)
+        if d_left <= d_right {
+            lo - 1
+        } else {
+            lo
+        }
+    }
+    // Preserve first-index tie-break when duplicate brightness entries exist
+    let best_val = arr[best]
+    while best > 0 && arr[best - 1] == best_val {
+        best -= 1
+    }
+    best
+}
+
+// Continuous inverse lookup matching luminanceToContinuousLayer in calibration.ts.
+fn luminance_to_continuous(clamped: f64, curve: [f64], min_c: f64, span_c: f64) -> f64 {
+    let n = curve.len()
+    if n <= 1 || span_c < 1e-6 || clamped <= 0.0 {
+        return 0.0
+    }
+    if clamped >= 1.0 {
+        return (n - 1).to_f64()
+    }
+    let target = min_c + clamped * span_c
+    // Binary search for smallest i in 0..n-2 such that curve[i + 1] >= target
+    let lo: u64 = 0
+    let hi: u64 = n - 1
+    while lo < hi {
+        let mid = lo + ((hi - lo) >> 1)
+        if curve[mid + 1] < target {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    if lo >= n - 1 {
+        return (n - 1).to_f64()
+    }
+    let c_lo = curve[lo]
+    let c_hi = curve[lo + 1]
+    if target >= c_lo && target <= c_hi {
+        let span = c_hi - c_lo
+        if span < 1e-6 {
+            return lo.to_f64()
+        }
+        return lo.to_f64() + (target - c_lo) / span
+    }
+    (n - 1).to_f64()
+}
+
+pub fn process_panel_pixels_impl(
+    src_rgba: [u8],
+    cols: u32,
+    rows: u32,
+    invert: u32,
+    brightness: f64,
+    contrast: f64,
+    gamma: f64,
+    black_crush: f64,
+    white_clip: f64,
+    dither_strength: f64,
+    use_multi_palette: u32,
+    curve_or_pal_b: [f64],
+    pal_layers: [u8],
+    pal_fg: [u8],
+    pal_bg: [u8],
+    map_rgb_lut: [u8],
+    mut out_layer_grid: [u8],
+    mut out_float_grid: [f32],
+    mut out_sim_rgba: [u32],
+    mut out_map_rgba: [u32],
+    mut out_backing_grid: [u8],
+    mut out_fg_grid: [u8],
+    mut out_bg_grid: [u8],
+) -> u32 {
+    let cols_u64 = cols.to_u64()
+    let rows_u64 = rows.to_u64()
+    let n = cols_u64 * rows_u64
+    let n4 = n * 4
+    let pal_len = curve_or_pal_b.len()
+
+    if n == 0 || pal_len == 0 {
+        return 0
+    }
+    if src_rgba.len() < n4
+        || out_layer_grid.len() < n
+        || out_float_grid.len() < n
+        || out_sim_rgba.len() < n
+        || out_map_rgba.len() < n
+    {
+        return 1
+    }
+
+    let is_multi = use_multi_palette != 0
+    if is_multi {
+        if pal_layers.len() < pal_len
+            || pal_fg.len() < pal_len
+            || pal_bg.len() < pal_len
+            || out_backing_grid.len() < n
+            || out_fg_grid.len() < n
+            || out_bg_grid.len() < n
+        {
+            return 2
+        }
+    }
+
+    // Hoist all tone curve invariants into a 1025-entry linearly interpolated LUT
+    let do_invert = invert != 0
+    let b_shift = (brightness / 100.0) * 0.45
+    let c_factor = std.f64.pow((contrast + 100.0) / 100.0, 1.4)
+    let has_gamma = gamma != 1.0
+    let inv_gamma = 1.0 / std.f64.max(0.2, gamma)
+    let b_min = (black_crush / 100.0) * 0.48
+    let w_max = 1.0 - (white_clip / 100.0) * 0.48
+    let has_range = w_max > b_min + 0.01
+    let inv_range = if has_range { 1.0 / (w_max - b_min) } else { 0.0 }
+    let has_dither = dither_strength > 0.0
+
+    let tone_lut: Vec<f64> = Vec.with_capacity(1025)
+    for i in 0..=1024 {
+        let v = i.to_f64() / 1024.0
+        if do_invert {
+            v = 1.0 - v
+        }
+        v += b_shift
+        v = clamp01((v - 0.5) * c_factor + 0.5)
+        if has_gamma {
+            v = std.f64.pow(v, inv_gamma)
+        }
+        if has_range {
+            v = (v - b_min) * inv_range
+        } else {
+            v = if v >= b_min { 1.0 } else { 0.0 }
+        }
+        tone_lut.push(clamp01(v))
+    }
+
+    let min_b = curve_or_pal_b[0]
+    let max_b = curve_or_pal_b[pal_len - 1]
+    let span_b = max_b - min_b
+    let map_lut_entries = map_rgb_lut.len() / 3
+
+    // Precompute packed little-endian RGBA u32 for layer map (256 entries)
+    let map_rgba_lut: Vec<u32> = Vec.with_capacity(256)
+    for s in 0..256 {
+        let safe_idx = if map_lut_entries == 0 {
+            0
+        } else if s < map_lut_entries {
+            s
+        } else {
+            map_lut_entries - 1
+        }
+        let packed: u32 = if map_lut_entries > 0 {
+            let m = safe_idx * 3
+            let mr = map_rgb_lut[m].to_u32()
+            let mg = map_rgb_lut[m + 1].to_u32()
+            let mb = map_rgb_lut[m + 2].to_u32()
+            (255 << 24) | (mb << 16) | (mg << 8) | mr
+        } else {
+            (255 << 24) | (29 << 16) | (22 << 8) | 18
+        }
+        map_rgba_lut.push(packed)
+    }
+
+    // Precompute scaled Bayer 4x4 offsets
+    let bayer_scaled: Vec<f64> = Vec.with_capacity(16)
+    for k in 0..16 {
+        bayer_scaled.push(bayer_4x4(k) * dither_strength)
+    }
+
+    // Precompute packed little-endian RGBA u32 for simulated print brightness
+    let sim_rgba_lut: Vec<u32> = Vec.with_capacity(pal_len)
+    for i in 0..pal_len {
+        let sv = js_round_u8(curve_or_pal_b[i] * 255.0).to_u32()
+        sim_rgba_lut.push((255 << 24) | (sv << 16) | (sv << 8) | sv)
+    }
+
+    // Precompute 100%-exact 256-bucket O(1) lookup table for nearest curve/palette index.
+    let use_bucket_lut = pal_len > 1 && pal_len <= 255 && span_b >= 1e-6
+    let bucket_lo: Vec<u8> = if use_bucket_lut { Vec.with_capacity(256) } else { [] }
+    let bucket_hi: Vec<u8> = if use_bucket_lut { Vec.with_capacity(256) } else { [] }
+    if use_bucket_lut {
+        for b in 0..256 {
+            let t0 = min_b + (b.to_f64() / 256.0) * span_b
+            let t1 = min_b + ((b + 1).to_f64() / 256.0) * span_b
+            bucket_lo.push(find_nearest_index(curve_or_pal_b, t0).to_u8())
+            bucket_hi.push(find_nearest_index(curve_or_pal_b, t1).to_u8())
+        }
+    }
+
+    // Scale coefficients by 1024 / 255 directly for tone_lut indexing
+    let r_coeff = (0.2126 * 1024.0) / 255.0
+    let g_coeff = (0.7152 * 1024.0) / 255.0
+    let b_coeff = (0.0722 * 1024.0) / 255.0
+
+    for r in 0..rows_u64 {
+        let row_base = r * cols_u64
+        let bayer_row = (r & 3) * 4
+        for c in 0..cols_u64 {
+            let idx = row_base + c
+            let p = idx * 4
+
+            let scaled = src_rgba[p].to_f64() * r_coeff
+                + src_rgba[p + 1].to_f64() * g_coeff
+                + src_rgba[p + 2].to_f64() * b_coeff
+            let tidx = scaled.to_u64()
+            let lum: f64 = if tidx >= 1024 {
+                tone_lut[1024]
+            } else {
+                let frac = scaled - tidx.to_f64()
+                let t0 = tone_lut[tidx]
+                t0 + (tone_lut[tidx + 1] - t0) * frac
+            }
+
+            if has_dither {
+                lum = clamp01(lum + bayer_scaled[bayer_row + (c & 3)])
+            }
+
+            let step_u8: u8 = 0
+            let f_step: f64 = 0.0
+            let sim_rgba: u32 = 0
+
+            if is_multi {
+                let entry_idx: u64 = if pal_len == 1 {
+                    0
+                } else if use_bucket_lut {
+                    let bi = (lum * 255.999999).to_u64()
+                    let lo_b = bucket_lo[bi]
+                    if lo_b == bucket_hi[bi] {
+                        lo_b.to_u64()
+                    } else {
+                        find_nearest_index(curve_or_pal_b, min_b + lum * span_b)
+                    }
+                } else {
+                    find_nearest_index(curve_or_pal_b, min_b + lum * span_b)
+                }
+                step_u8 = pal_layers[entry_idx]
+                f_step = step_u8.to_f64()
+                let fg_code = pal_fg[entry_idx]
+                let bg_code = pal_bg[entry_idx]
+                out_fg_grid[idx] = fg_code
+                out_bg_grid[idx] = bg_code
+                out_backing_grid[idx] = if bg_code == 1 { 1 } else { 0 }
+                sim_rgba = sim_rgba_lut[entry_idx]
+            } else {
+                f_step = luminance_to_continuous(lum, curve_or_pal_b, min_b, span_b)
+                let step_idx: u64 = if pal_len <= 1 || span_b < 1e-6 || lum <= 0.0 {
+                    0
+                } else if lum >= 1.0 {
+                    pal_len - 1
+                } else if use_bucket_lut {
+                    let bi = (lum * 255.999999).to_u64()
+                    let lo_b = bucket_lo[bi]
+                    if lo_b == bucket_hi[bi] {
+                        lo_b.to_u64()
+                    } else {
+                        find_nearest_index(curve_or_pal_b, min_b + lum * span_b)
+                    }
+                } else {
+                    find_nearest_index(curve_or_pal_b, min_b + lum * span_b)
+                }
+                step_u8 = step_idx.to_u8()
+                sim_rgba = sim_rgba_lut[step_idx]
+            }
+
+            out_float_grid[idx] = f_step.to_f32()
+            out_layer_grid[idx] = step_u8
+            out_sim_rgba[idx] = sim_rgba
+            out_map_rgba[idx] = map_rgba_lut[step_u8.to_u64()]
+        }
+    }
+
+    0
+}

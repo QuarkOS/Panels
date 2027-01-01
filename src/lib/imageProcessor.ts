@@ -15,7 +15,9 @@ import {
   luminanceToContinuousLayer,
   luminanceToLayer,
   luminanceToPaletteEntry,
+  type DualBackingEntry,
 } from './calibration';
+import { runProcessPanelWasm } from './wasm/panelsWasm';
 
 // Normalized 4x4 Bayer threshold matrix centered around 0 (-0.5..+0.5)
 const BAYER_4X4 = [
@@ -207,17 +209,6 @@ export function computeDefaultCropBoxes(
   }));
 }
 
-const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
-
-function packRgba(r: number, g: number, b: number, a = 255): number {
-  return IS_LITTLE_ENDIAN
-    ? ((a << 24) | (b << 16) | (g << 8) | r) >>> 0
-    : ((r << 24) | (g << 16) | (b << 8) | a) >>> 0;
-}
-
-const LUT_SIZE = 4096;
-const LUT_MAX = LUT_SIZE - 1;
-
 let sharedOffscreenCanvas: HTMLCanvasElement | null = null;
 let sharedOffscreenCtx: CanvasRenderingContext2D | null = null;
 
@@ -265,31 +256,6 @@ function applyTone(rawLum: number, tone: ToneConfig): number {
   return Math.max(0, Math.min(1, v));
 }
 
-function buildToneLut(tone: ToneConfig): Float32Array {
-  const lut = new Float32Array(LUT_SIZE);
-  const invert = tone.invert;
-  const brightShift = (tone.brightness / 100) * 0.45;
-  const cFactor = Math.pow((tone.contrast + 100) / 100, 1.4);
-  const useGamma = tone.gamma !== 1;
-  const invGamma = useGamma ? 1 / Math.max(0.2, tone.gamma) : 1;
-  const bMin = (tone.blackCrush / 100) * 0.48;
-  const wMax = 1 - (tone.whiteClip / 100) * 0.48;
-  const hasRange = wMax > bMin + 0.01;
-  const invRange = hasRange ? 1 / (wMax - bMin) : 0;
-
-  for (let i = 0; i < LUT_SIZE; i++) {
-    let v = i / LUT_MAX;
-    if (invert) v = 1 - v;
-    v = (v + brightShift - 0.5) * cFactor + 0.5;
-    if (v <= 0) v = 0;
-    else if (v >= 1) v = 1;
-    if (useGamma) v = Math.pow(v, invGamma);
-    v = hasRange ? (v - bMin) * invRange : v >= bMin ? 1 : 0;
-    lut[i] = v <= 0 ? 0 : v >= 1 ? 1 : v;
-  }
-  return lut;
-}
-
 /**
  * Color ramp for the "Layer map" preview mode: deep slate-black -> cool blue -> cyan -> bright white.
  */
@@ -318,6 +284,158 @@ export function layerStepToMapColor(step: number, maxStep: number): [number, num
     Math.round(197 + u * 55),
     Math.round(232 + u * 20),
   ];
+}
+
+export interface ProcessPanelPixelsOutput {
+  layerGrid: Uint8Array;
+  floatLayerGrid: Float32Array;
+  fgGrid?: Uint8Array;
+  bgGrid?: Uint8Array;
+  simBytes: Uint8ClampedArray<ArrayBuffer>;
+  mapBytes: Uint8ClampedArray<ArrayBuffer>;
+}
+
+/**
+ * Pure pixel-processing kernel for `processPanel`: luminance, tone curve,
+ * Bayer 4x4 dithering, curve/palette quantization, and preview RGBA synthesis.
+ * Uses the freestanding Blood WASM kernel when available, with a TypeScript fallback.
+ */
+export function processPanelPixels(
+  srcBytes: Uint8ClampedArray,
+  cols: number,
+  rows: number,
+  tone: ToneConfig,
+  ditherStrength: number,
+  totalSteps: number,
+  curve: number[],
+  palette: DualBackingEntry[] | null
+): ProcessPanelPixelsOutput {
+  const pixelCount = cols * rows;
+  const useMultiPalette = palette !== null;
+  const layerGrid = new Uint8Array(pixelCount);
+  const floatLayerGrid = new Float32Array(pixelCount);
+  const fgGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
+  const bgGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
+  const simBytes = new Uint8ClampedArray(pixelCount * 4);
+  const mapBytes = new Uint8ClampedArray(pixelCount * 4);
+  const colorCode = (id: 'black' | 'gray' | 'white') => (id === 'black' ? 0 : id === 'gray' ? 1 : 2);
+
+  // Precompute layer-map RGB LUT (totalSteps + 1 entries)
+  const lutCount = Math.max(1, totalSteps + 1);
+  const mapRgbLut = new Uint8Array(lutCount * 3);
+  for (let s = 0; s < lutCount; s++) {
+    const [mr, mg, mb] = layerStepToMapColor(s, totalSteps);
+    mapRgbLut[s * 3] = mr;
+    mapRgbLut[s * 3 + 1] = mg;
+    mapRgbLut[s * 3 + 2] = mb;
+  }
+
+  let curveOrPalBrightness: number[];
+  let palLayers: Uint8Array;
+  let palFg: Uint8Array;
+  let palBg: Uint8Array;
+
+  if (palette) {
+    const n = palette.length;
+    curveOrPalBrightness = new Array<number>(n);
+    palLayers = new Uint8Array(n);
+    palFg = new Uint8Array(n);
+    palBg = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const e = palette[i];
+      curveOrPalBrightness[i] = e.brightness;
+      palLayers[i] = e.layers;
+      palFg[i] = colorCode(e.foreground);
+      palBg[i] = colorCode(e.background);
+    }
+  } else {
+    curveOrPalBrightness = curve;
+    palLayers = new Uint8Array(0);
+    palFg = new Uint8Array(0);
+    palBg = new Uint8Array(0);
+  }
+
+  const wasmOk = runProcessPanelWasm({
+    srcRgba: srcBytes,
+    cols,
+    rows,
+    invert: tone.invert,
+    brightness: tone.brightness,
+    contrast: tone.contrast,
+    gamma: tone.gamma,
+    blackCrush: tone.blackCrush,
+    whiteClip: tone.whiteClip,
+    ditherStrength,
+    useMultiPalette,
+    curveOrPalBrightness,
+    palLayers,
+    palFg,
+    palBg,
+    mapRgbLut,
+    outLayerGrid: layerGrid,
+    outFloatLayerGrid: floatLayerGrid,
+    outSimRgba: simBytes,
+    outMapRgba: mapBytes,
+    outFgGrid: fgGrid,
+    outBgGrid: bgGrid,
+  });
+
+  if (!wasmOk) {
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c;
+        const p = idx * 4;
+        const lumRaw = (0.2126 * srcBytes[p] + 0.7152 * srcBytes[p + 1] + 0.0722 * srcBytes[p + 2]) / 255;
+        let lum = applyTone(lumRaw, tone);
+
+        if (ditherStrength > 0) {
+          const b = BAYER_4X4[(r & 3) * 4 + (c & 3)];
+          lum = Math.max(0, Math.min(1, lum + b * ditherStrength));
+        }
+
+        let step: number;
+        let fStep: number;
+        let simBrightness: number;
+
+        if (palette && fgGrid && bgGrid) {
+          const entry = luminanceToPaletteEntry(lum, palette);
+          step = entry.layers;
+          fStep = entry.layers;
+          fgGrid[idx] = colorCode(entry.foreground);
+          bgGrid[idx] = colorCode(entry.background);
+          simBrightness = entry.brightness;
+        } else {
+          fStep = luminanceToContinuousLayer(lum, curve);
+          step = luminanceToLayer(lum, curve);
+          simBrightness = curve[step];
+        }
+
+        floatLayerGrid[idx] = fStep;
+        layerGrid[idx] = step;
+
+        const simVal = Math.round(simBrightness * 255);
+        simBytes[p] = simVal;
+        simBytes[p + 1] = simVal;
+        simBytes[p + 2] = simVal;
+        simBytes[p + 3] = 255;
+
+        const safeLut = Math.min(lutCount - 1, step);
+        mapBytes[p] = mapRgbLut[safeLut * 3];
+        mapBytes[p + 1] = mapRgbLut[safeLut * 3 + 1];
+        mapBytes[p + 2] = mapRgbLut[safeLut * 3 + 2];
+        mapBytes[p + 3] = 255;
+      }
+    }
+  }
+
+  return {
+    layerGrid,
+    floatLayerGrid,
+    fgGrid,
+    bgGrid,
+    simBytes,
+    mapBytes,
+  };
 }
 
 function makeEmptyImageData(): ImageData {
@@ -396,138 +514,25 @@ export function processPanelRgba(
   tone: ToneConfig,
   options: { forExport?: boolean; sourceData?: ImageData } = {}
 ): ProcessedPanel {
-  const pixelCount = cols * rows;
   const curve = getActiveCurve(filament);
   const activeKeys = getActiveRampKeys(filament);
   const useMultiPalette = activeKeys.length > 1 || activeKeys[0] !== 'white-on-black';
   const palette = useMultiPalette ? buildDualBackingPalette(filament) : null;
   const totalSteps = getTotalDetailLayers(filament);
+  const ditherStrength = filament.dithering === 'bayer' ? 1 / Math.max(4, totalSteps * 1.1) : 0;
 
-  const layerGrid = new Uint8Array(pixelCount);
-  const floatLayerGrid = new Float32Array(pixelCount);
-  const fgGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
-  const bgGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
-  const colorCode = (id: 'black' | 'gray' | 'white') => (id === 'black' ? 0 : id === 'gray' ? 1 : 2);
+  const {
+    layerGrid,
+    floatLayerGrid,
+    fgGrid,
+    bgGrid,
+    simBytes,
+    mapBytes,
+  } = processPanelPixels(srcBytes, cols, rows, tone, ditherStrength, totalSteps, curve, palette);
 
   const buildPreview = !options.forExport;
-  const simulatedData = buildPreview ? createImageDataBuffer(cols, rows) : makeEmptyImageData();
-  const layerMapData = buildPreview ? createImageDataBuffer(cols, rows) : makeEmptyImageData();
-  const simU32 = buildPreview ? new Uint32Array(simulatedData.data.buffer) : null;
-  const mapU32 = buildPreview ? new Uint32Array(layerMapData.data.buffer) : null;
-
-  const mapColorU32 = new Uint32Array(totalSteps + 1);
-  for (let s = 0; s <= totalSteps; s++) {
-    const [mr, mg, mb] = layerStepToMapColor(s, totalSteps);
-    mapColorU32[s] = packRgba(mr, mg, mb);
-  }
-
-  const toneLut = buildToneLut(tone);
-  const ditherStrength = filament.dithering === 'bayer' ? 1 / Math.max(4, totalSteps * 1.1) : 0;
-  // Scale factor mapping 0.2126*R + 0.7152*G + 0.0722*B (in 0..255) -> 0..LUT_MAX
-  const lumScale = LUT_MAX / 255;
-
-  if (palette && fgGrid && bgGrid) {
-    const stepLut = new Uint8Array(LUT_SIZE);
-    const fgLut = new Uint8Array(LUT_SIZE);
-    const bgLut = new Uint8Array(LUT_SIZE);
-    const simLutU32 = new Uint32Array(LUT_SIZE);
-
-    for (let i = 0; i < LUT_SIZE; i++) {
-      const entry = luminanceToPaletteEntry(i / LUT_MAX, palette);
-      stepLut[i] = entry.layers;
-      fgLut[i] = colorCode(entry.foreground);
-      bgLut[i] = colorCode(entry.background);
-      const sv = Math.round(entry.brightness * 255);
-      simLutU32[i] = packRgba(sv, sv, sv);
-    }
-
-    if (ditherStrength === 0) {
-      for (let idx = 0, p = 0; idx < pixelCount; idx++, p += 4) {
-        const rawIdx = ((0.2126 * srcBytes[p] + 0.7152 * srcBytes[p + 1] + 0.0722 * srcBytes[p + 2]) * lumScale + 0.5) | 0;
-        const tIdx = (toneLut[rawIdx] * LUT_MAX + 0.5) | 0;
-        const step = stepLut[tIdx];
-        layerGrid[idx] = step;
-        floatLayerGrid[idx] = step;
-        fgGrid[idx] = fgLut[tIdx];
-        bgGrid[idx] = bgLut[tIdx];
-        if (simU32 && mapU32) {
-          simU32[idx] = simLutU32[tIdx];
-          mapU32[idx] = mapColorU32[step];
-        }
-      }
-    } else {
-      for (let r = 0; r < rows; r++) {
-        const bRow = (r & 3) * 4;
-        const rowOff = r * cols;
-        for (let c = 0; c < cols; c++) {
-          const idx = rowOff + c;
-          const p = idx * 4;
-          const rawIdx = ((0.2126 * srcBytes[p] + 0.7152 * srcBytes[p + 1] + 0.0722 * srcBytes[p + 2]) * lumScale + 0.5) | 0;
-          let lum = toneLut[rawIdx] + BAYER_4X4[bRow + (c & 3)] * ditherStrength;
-          if (lum < 0) lum = 0;
-          else if (lum > 1) lum = 1;
-          const tIdx = (lum * LUT_MAX + 0.5) | 0;
-          const step = stepLut[tIdx];
-          layerGrid[idx] = step;
-          floatLayerGrid[idx] = step;
-          fgGrid[idx] = fgLut[tIdx];
-          bgGrid[idx] = bgLut[tIdx];
-          if (simU32 && mapU32) {
-            simU32[idx] = simLutU32[tIdx];
-            mapU32[idx] = mapColorU32[step];
-          }
-        }
-      }
-    }
-  } else {
-    const stepLut = new Uint8Array(LUT_SIZE);
-    const fStepLut = new Float32Array(LUT_SIZE);
-    const curveSimU32 = new Uint32Array(curve.length);
-    for (let s = 0; s < curve.length; s++) {
-      const sv = Math.round(curve[s] * 255);
-      curveSimU32[s] = packRgba(sv, sv, sv);
-    }
-    for (let i = 0; i < LUT_SIZE; i++) {
-      const lum = i / LUT_MAX;
-      fStepLut[i] = luminanceToContinuousLayer(lum, curve);
-      stepLut[i] = luminanceToLayer(lum, curve);
-    }
-
-    if (ditherStrength === 0) {
-      for (let idx = 0, p = 0; idx < pixelCount; idx++, p += 4) {
-        const rawIdx = ((0.2126 * srcBytes[p] + 0.7152 * srcBytes[p + 1] + 0.0722 * srcBytes[p + 2]) * lumScale + 0.5) | 0;
-        const tIdx = (toneLut[rawIdx] * LUT_MAX + 0.5) | 0;
-        const step = stepLut[tIdx];
-        floatLayerGrid[idx] = fStepLut[tIdx];
-        layerGrid[idx] = step;
-        if (simU32 && mapU32) {
-          simU32[idx] = curveSimU32[step];
-          mapU32[idx] = mapColorU32[step];
-        }
-      }
-    } else {
-      for (let r = 0; r < rows; r++) {
-        const bRow = (r & 3) * 4;
-        const rowOff = r * cols;
-        for (let c = 0; c < cols; c++) {
-          const idx = rowOff + c;
-          const p = idx * 4;
-          const rawIdx = ((0.2126 * srcBytes[p] + 0.7152 * srcBytes[p + 1] + 0.0722 * srcBytes[p + 2]) * lumScale + 0.5) | 0;
-          let lum = toneLut[rawIdx] + BAYER_4X4[bRow + (c & 3)] * ditherStrength;
-          if (lum < 0) lum = 0;
-          else if (lum > 1) lum = 1;
-          const tIdx = (lum * LUT_MAX + 0.5) | 0;
-          const step = stepLut[tIdx];
-          floatLayerGrid[idx] = fStepLut[tIdx];
-          layerGrid[idx] = step;
-          if (simU32 && mapU32) {
-            simU32[idx] = curveSimU32[step];
-            mapU32[idx] = mapColorU32[step];
-          }
-        }
-      }
-    }
-  }
+  const simulatedData = buildPreview ? createImageDataBuffer(cols, rows, simBytes) : makeEmptyImageData();
+  const layerMapData = buildPreview ? createImageDataBuffer(cols, rows, mapBytes) : makeEmptyImageData();
 
   const schedule = getLayerHeightSchedule(filament);
   const baseZMm = schedule.backingZMm;

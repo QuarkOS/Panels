@@ -13,6 +13,7 @@ import {
   isConnectorEnabled,
 } from '../lib/mesh3mf';
 import { buildLayeredSvgString } from '../lib/vectorize';
+import { initPanelsWasm } from '../lib/wasm/panelsWasm';
 import type { ExportWorkerRequest, ExportWorkerResponse } from './exportProtocol';
 
 export interface ExportJobResult {
@@ -203,6 +204,7 @@ export async function runExportJob(
   req: ExportWorkerRequest,
   emitProgress: (progress: ExportProgress) => void
 ): Promise<ExportJobResult> {
+  await initPanelsWasm();
   try {
     if (req.kind === 'connector-coupon') {
       emitProgress({
@@ -408,6 +410,7 @@ const isWorkerRuntime =
   typeof (self as unknown as { postMessage?: unknown }).postMessage === 'function';
 
 if (isWorkerRuntime) {
+  void initPanelsWasm();
   const workerSelf = self as unknown as DedicatedWorkerLike;
   workerSelf.onmessage = async (event: MessageEvent<ExportWorkerRequest>) => {
     const req = event.data;

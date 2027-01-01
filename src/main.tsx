@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary, ErrorFallbackCard } from './components/ErrorBoundary';
 import { clearCalibrationProfile } from './lib/calibration';
+import { initPanelsWasm } from './lib/wasm/panelsWasm';
 import './index.css';
 
 function Root() {
@@ -36,8 +37,12 @@ function Root() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Root />
-  </StrictMode>
-);
+const mount = () => {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <Root />
+    </StrictMode>
+  );
+};
+
+initPanelsWasm().catch(() => false).finally(mount);

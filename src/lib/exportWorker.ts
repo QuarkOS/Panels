@@ -15,6 +15,7 @@ import {
   isConnectorEnabled,
 } from './mesh3mf';
 import { buildLayeredSvgString } from './vectorize';
+import { initPanelsWasm } from './wasm/panelsWasm';
 
 export interface PanelSamplePayload {
   panelIndex: number;
@@ -196,9 +197,11 @@ const workerScope = self as unknown as {
 };
 
 if (typeof window === 'undefined' && typeof workerScope?.postMessage === 'function') {
+  void initPanelsWasm();
   workerScope.onmessage = async (ev: MessageEvent<ExportWorkerRequest>) => {
     const req = ev.data;
     try {
+      await initPanelsWasm();
       if (req.type === 'panel-multiplate-3mf') {
         const res = await runPanelMultiPlate3mfJob(
           req.sample,

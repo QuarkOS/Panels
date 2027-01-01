@@ -1,0 +1,18 @@
+Package {
+    name: "panels_wasm"
+    version: "0.1.0"
+    caps: []
+    ffi: Ffi {
+        symbols: [
+            "process_panel_pixels"
+            "extract_contours_at_threshold"
+            "contour_result_counts"
+            "contour_result_copy"
+            "contour_result_free"
+            "build_voxel_column_mesh"
+            "mesh_result_counts"
+            "mesh_result_copy"
+            "mesh_result_free"
+        ]
+    }
+}
