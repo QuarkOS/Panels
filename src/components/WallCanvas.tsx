@@ -3,13 +3,15 @@ import type {
   CropBox,
   FilamentConfig,
   LayoutConfig,
+  MappingMode,
   PanelConfig,
   PreviewQuality,
   ProcessedPanel,
   ViewMode,
   WallOverlayMode,
 } from '../types';
-import { computeWallBounds } from '../lib/imageProcessor';
+import { getTotalDetailLayers } from '../lib/calibration';
+import { computeWallBounds, getLayerMapGradientCss } from '../lib/imageProcessor';
 import { computePanelSections } from '../lib/mesh3mf';
 import { Preview3D } from './Preview3D';
 import { CropCanvas } from './CropCanvas';
@@ -26,12 +28,16 @@ interface WallCanvasProps {
   wallOverlay: WallOverlayMode;
   previewQuality: PreviewQuality;
   usingSampleArt: boolean;
+  pendingBoxesPrompt: boolean;
   onSelectPanel: (id: number) => void;
   onUpdatePanelOffset: (id: number, yOffsetMm: number) => void;
   onUpdateCropBox: (id: number, box: CropBox) => void;
   onMatchAllSizes: () => void;
   onSyncWallStagger: () => void;
   onResetBoxes: () => void;
+  onMappingModeChange: (mode: MappingMode) => void;
+  onApplyBoxesMode: () => void;
+  onDismissBoxesPrompt: () => void;
   onViewModeChange: (mode: ViewMode) => void;
   onWallOverlayChange: (overlay: WallOverlayMode) => void;
   onPreviewQualityChange: (q: PreviewQuality) => void;
@@ -50,12 +56,16 @@ export function WallCanvas({
   wallOverlay,
   previewQuality,
   usingSampleArt,
+  pendingBoxesPrompt,
   onSelectPanel,
   onUpdatePanelOffset,
   onUpdateCropBox,
   onMatchAllSizes,
   onSyncWallStagger,
   onResetBoxes,
+  onMappingModeChange,
+  onApplyBoxesMode,
+  onDismissBoxesPrompt,
   onViewModeChange,
   onWallOverlayChange,
   onPreviewQualityChange,
@@ -119,7 +129,7 @@ export function WallCanvas({
 
   const bounds = computeWallBounds(panels, layout);
   const padX = 56;
-  const padY = 64;
+  const padY = 80;
   const availW = Math.max(120, viewportSize.w - padX);
   const availH = Math.max(120, viewportSize.h - padY);
   const pxPerMm = Math.min(availW / Math.max(1, bounds.totalWidthMm), availH / Math.max(1, bounds.totalHeightMm));
@@ -127,6 +137,7 @@ export function WallCanvas({
   const frameW = bounds.totalWidthMm * pxPerMm;
   const frameH = bounds.totalHeightMm * pxPerMm;
   const centerLineY = (0 - bounds.minYMm) * pxPerMm;
+  const maxDetailLayers = getTotalDetailLayers(filament);
 
   const selectedProcessed =
     processedPanels.find((p) => p.id === selectedPanelId) ?? processedPanels[0];
@@ -231,6 +242,17 @@ export function WallCanvas({
         </div>
 
         <div className="stage-meta tabular">
+          <select
+            aria-label="Mapping mode"
+            className="stage-mapping-select"
+            value={layout.mappingMode}
+            onChange={(e) => onMappingModeChange(e.target.value as MappingMode)}
+            title="Image-to-panel mapping mode"
+          >
+            <option value="wall">Wall-locked</option>
+            <option value="boxes">Custom character boxes</option>
+            <option value="panel">Panel-locked</option>
+          </select>
           {viewMode === 'wall' && (
             <div className="segmented light" role="tablist" aria-label="Wall overlay">
               <button
@@ -274,11 +296,14 @@ export function WallCanvas({
           panels={panels}
           layout={layout}
           selectedPanelId={selectedPanelId}
+          pendingBoxesPrompt={pendingBoxesPrompt}
           onSelectPanel={onSelectPanel}
           onUpdateCropBox={onUpdateCropBox}
           onMatchAllSizes={onMatchAllSizes}
           onSyncWallStagger={onSyncWallStagger}
           onResetBoxes={onResetBoxes}
+          onApplyBoxesMode={onApplyBoxesMode}
+          onDismissBoxesPrompt={onDismissBoxesPrompt}
         />
       ) : viewMode === 'plates' && selectedProcessed ? (
         <PlatesPreview
@@ -291,10 +316,13 @@ export function WallCanvas({
         />
       ) : viewMode === '3d' && selectedProcessed ? (
         <Preview3D
+          panels={panels}
+          selectedPanelId={selectedPanelId}
           panel={selectedProcessed}
           filament={filament}
           layout={layout}
           previewQuality={previewQuality}
+          onSelectPanel={onSelectPanel}
           onPreviewQualityChange={onPreviewQualityChange}
         />
       ) : (
@@ -338,30 +366,32 @@ export function WallCanvas({
                   onPointerCancel={handlePanelPointerUp}
                   title={`Panel ${i + 1}: drag vertically to stagger (Shift for 1 mm)`}
                 >
-                  <canvas
-                    ref={(el) => {
-                      if (el) canvasRefs.current.set(rect.id, el);
-                      else canvasRefs.current.delete(rect.id);
-                    }}
-                  />
-                  {secPlan.segRows > 1 &&
-                    Array.from({ length: secPlan.segRows - 1 }, (_, sIdx) => (
-                      <div
-                        key={`h-${sIdx}`}
-                        className="section-seam-line"
-                        style={{ top: `${((sIdx + 1) / secPlan.segRows) * 100}%` }}
-                        title="Horizontal segment seam (back bowtie connector)"
-                      />
-                    ))}
-                  {secPlan.segCols > 1 &&
-                    Array.from({ length: secPlan.segCols - 1 }, (_, sIdx) => (
-                      <div
-                        key={`v-${sIdx}`}
-                        className="section-seam-line vertical"
-                        style={{ left: `${((sIdx + 1) / secPlan.segCols) * 100}%` }}
-                        title="Vertical segment seam (back bowtie connector)"
-                      />
-                    ))}
+                  <div className="wall-panel-surface">
+                    <canvas
+                      ref={(el) => {
+                        if (el) canvasRefs.current.set(rect.id, el);
+                        else canvasRefs.current.delete(rect.id);
+                      }}
+                    />
+                    {secPlan.segRows > 1 &&
+                      Array.from({ length: secPlan.segRows - 1 }, (_, sIdx) => (
+                        <div
+                          key={`h-${sIdx}`}
+                          className="section-seam-line"
+                          style={{ top: `${((sIdx + 1) / secPlan.segRows) * 100}%` }}
+                          title="Horizontal segment seam (back bowtie connector)"
+                        />
+                      ))}
+                    {secPlan.segCols > 1 &&
+                      Array.from({ length: secPlan.segCols - 1 }, (_, sIdx) => (
+                        <div
+                          key={`v-${sIdx}`}
+                          className="section-seam-line vertical"
+                          style={{ left: `${((sIdx + 1) / secPlan.segCols) * 100}%` }}
+                          title="Vertical segment seam (back bowtie connector)"
+                        />
+                      ))}
+                  </div>
                   <div className={`panel-caption tabular ${isSelected ? 'selected' : ''}`}>
                     P{i + 1} · {sign}
                     {Math.round(rect.yOffsetMm)} mm
@@ -370,6 +400,19 @@ export function WallCanvas({
               );
             })}
           </div>
+        </div>
+      )}
+
+      {viewMode === 'wall' && wallOverlay === 'layers' && (
+        <div className="layers-legend tabular" role="region" aria-label="Layers color scale">
+          <span className="layers-legend-title">Layer depth</span>
+          <span className="layers-legend-stop">0 (backing)</span>
+          <span
+            className="layers-legend-bar"
+            style={{ background: getLayerMapGradientCss() }}
+            aria-hidden="true"
+          />
+          <span className="layers-legend-stop">{maxDetailLayers} layers (peak)</span>
         </div>
       )}
 

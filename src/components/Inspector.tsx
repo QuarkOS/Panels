@@ -29,6 +29,7 @@ import {
   resolveConnectorGeometry,
   TAB_PLATE_SHRINKAGE_PER_SIDE_MM,
 } from '../lib/mesh3mf';
+import { PanelSwitcher } from './PanelSwitcher';
 
 export type StaggerPresetId =
   | 'reference6'
@@ -50,6 +51,7 @@ interface InspectorProps {
   exportMessage: string | null;
   onLayoutChange: (patch: Partial<LayoutConfig>) => void;
   onPanelCountChange: (count: number) => void;
+  onSelectPanel: (id: number) => void;
   onUpdatePanel: (id: number, patch: Partial<PanelConfig>) => void;
   onApplyStaggerPreset: (preset: StaggerPresetId) => void;
   onFilamentChange: (patch: Partial<FilamentConfig>) => void;
@@ -82,6 +84,7 @@ export function Inspector({
   exportMessage,
   onLayoutChange,
   onPanelCountChange,
+  onSelectPanel,
   onUpdatePanel,
   onApplyStaggerPreset,
   onFilamentChange,
@@ -384,6 +387,14 @@ export function Inspector({
                   <button type="button" className="link-inline" onClick={onOpenBoxCharacters}>
                     Box characters
                   </button>
+                </div>
+                <div className="field">
+                  <PanelSwitcher
+                    panels={panels}
+                    selectedPanelId={selectedPanelId}
+                    onSelectPanel={onSelectPanel}
+                    compact
+                  />
                 </div>
                 <div className="field">
                   <div className="field-row">
@@ -1309,26 +1320,57 @@ export function Inspector({
           className="btn btn-primary btn-full"
           onClick={onExportMultiPlate3mf}
           disabled={isExporting}
+          title={
+            panels.length === 1
+              ? 'Single multi-plate .3MF project with all plates and connectors'
+              : `ZIP containing ${panels.length} per-panel multi-plate .3MF projects`
+          }
         >
           <Download size={14} />
           <span>
             {isExporting
-              ? 'Generating .3MF...'
+              ? 'Generating...'
               : panels.length === 1
                 ? `Export .3MF (${firstPlates} plates)`
-                : `Export ${panels.length}× .3MF (1 per panel)`}
+                : `Export ${panels.length}× .3MF bundle (.zip)`}
           </span>
         </button>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginTop: 8 }}>
-          <button type="button" className="btn" onClick={onExportSelectedPanel} disabled={isExporting} style={{ padding: '0 6px' }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={onExportSelectedPanel}
+            disabled={isExporting}
+            style={{ padding: '0 6px' }}
+            title={`Multi-plate .3MF project for Panel ${selectedIndex + 1} only`}
+          >
             P{selectedIndex + 1} .3mf
           </button>
-          <button type="button" className="btn" onClick={onExportSelectedSvg} disabled={isExporting} style={{ padding: '0 6px' }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={onExportSelectedSvg}
+            disabled={isExporting}
+            style={{ padding: '0 6px' }}
+            title={`Smoothed 2D layered vector SVG for Panel ${selectedIndex + 1}`}
+          >
             P{selectedIndex + 1} .svg
           </button>
-          <button type="button" className="btn" onClick={onExportAllZip} disabled={isExporting} style={{ padding: '0 6px' }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={onExportAllZip}
+            disabled={isExporting}
+            style={{ padding: '0 6px' }}
+            title="Flat ZIP of individual per-segment .3MF files for manual slicer layout"
+          >
             Flat .zip
           </button>
+        </div>
+        <div className="export-format-note">
+          {panels.length > 1
+            ? 'Bundle .zip = 1 multi-plate .3MF/panel · Flat .zip = unbundled segment files'
+            : '.3MF = all plates in 1 project · Flat .zip = unbundled segment files'}
         </div>
         {exportMessage && <div className="status-ok" style={{ marginTop: 6 }}>{exportMessage}</div>}
       </div>

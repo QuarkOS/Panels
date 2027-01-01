@@ -194,7 +194,7 @@ function applyTone(rawLum: number, tone: ToneConfig): number {
 /**
  * Color ramp for the "Layer map" preview mode: deep slate-black -> cool blue -> cyan -> bright white.
  */
-function layerStepToMapColor(step: number, maxStep: number): [number, number, number] {
+export function layerStepToMapColor(step: number, maxStep: number): [number, number, number] {
   const t = maxStep > 0 ? step / maxStep : 0;
   if (t <= 0) return [18, 22, 29];
   if (t < 0.33) {
@@ -219,6 +219,17 @@ function layerStepToMapColor(step: number, maxStep: number): [number, number, nu
     Math.round(197 + u * 55),
     Math.round(232 + u * 20),
   ];
+}
+
+/**
+ * Builds a CSS linear-gradient matching `layerStepToMapColor` from backing (0) to peak detail layers.
+ */
+export function getLayerMapGradientCss(): string {
+  const stops = [0, 0.33, 0.66, 1].map((t) => {
+    const [r, g, b] = layerStepToMapColor(t * 100, 100);
+    return `rgb(${r}, ${g}, ${b}) ${Math.round(t * 100)}%`;
+  });
+  return `linear-gradient(90deg, ${stops.join(', ')})`;
 }
 
 /**

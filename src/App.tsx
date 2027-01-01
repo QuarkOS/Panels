@@ -175,6 +175,7 @@ export function App() {
     createSampleArtworkCanvas()
   );
   const [usingSampleArt, setUsingSampleArt] = useState(true);
+  const [pendingBoxesPrompt, setPendingBoxesPrompt] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
 
@@ -241,6 +242,7 @@ export function App() {
       });
       setTone(cfg.tone);
       setSelectedPanelId(cfg.panels[0]?.id ?? 1);
+      setPendingBoxesPrompt(false);
       setViewMode(cfg.layout.mappingMode === 'boxes' ? 'crop' : 'wall');
       setExportMessage(
         keptPaletteName
@@ -331,9 +333,6 @@ export function App() {
     setViewMode(mode);
     if (mode === 'crop') {
       setPanels((prev) => ensureBoxesInitialized(prev, layout));
-      setLayout((prev) =>
-        prev.mappingMode === 'boxes' ? prev : { ...prev, mappingMode: 'boxes' }
-      );
     }
   };
 
@@ -341,6 +340,7 @@ export function App() {
     const nextLayout: LayoutConfig = { ...layout, ...patch };
     setLayout(nextLayout);
     if (patch.mappingMode === 'boxes') {
+      setPendingBoxesPrompt(false);
       setPanels((prev) => ensureBoxesInitialized(prev, nextLayout));
     } else if (patch.panelWidthMm !== undefined || patch.panelHeightMm !== undefined) {
       const { w: srcW, h: srcH } = getImageDims(sourceCanvas);
@@ -406,8 +406,17 @@ export function App() {
   const handleUpdateCropBox = (id: number, box: CropBox) => {
     setPanels((prev) => prev.map((p) => (p.id === id ? { ...p, cropBox: box } : p)));
     if (layout.mappingMode !== 'boxes') {
-      setLayout((prev) => ({ ...prev, mappingMode: 'boxes' }));
+      setPendingBoxesPrompt(true);
     }
+  };
+
+  const handleApplyBoxesMode = () => {
+    setPendingBoxesPrompt(false);
+    handleLayoutChange({ mappingMode: 'boxes' });
+  };
+
+  const handleDismissBoxesPrompt = () => {
+    setPendingBoxesPrompt(false);
   };
 
   const handleMatchAllSizes = () => {
@@ -431,6 +440,9 @@ export function App() {
           : p
       )
     );
+    if (layout.mappingMode !== 'boxes') {
+      setPendingBoxesPrompt(true);
+    }
   };
 
   const handleSyncWallStagger = () => {
@@ -457,6 +469,9 @@ export function App() {
   const handleResetBoxes = () => {
     const defaults = computeDefaultCropBoxes(sourceCanvas, panels, layout);
     setPanels((prev) => prev.map((p, i) => ({ ...p, cropBox: defaults[i] ?? null })));
+    if (layout.mappingMode !== 'boxes') {
+      setPendingBoxesPrompt(true);
+    }
   };
 
   const buildPanelProject = (panelIndex: number) => {
@@ -648,6 +663,27 @@ export function App() {
     }
   };
 
+  const selectedPanelNumber =
+    Math.max(0, panels.findIndex((p) => p.id === selectedPanelId)) + 1;
+
+  const firstPlates = useMemo(() => {
+    const firstPanel = panels[0];
+    if (!firstPanel) return 1;
+    const h = getPanelHeightMm(firstPanel, layout);
+    const plan = computePanelSections(
+      h,
+      layout.plateWidthMm,
+      layout.plateHeightMm,
+      layout.panelWidthMm,
+      layout.sectionsPerPanel
+    );
+    const keys =
+      filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)
+        ? countKeysForSectionPlan(plan, layout.panelWidthMm, h)
+        : 0;
+    return plan.sectionCount + (keys > 0 ? 1 : 0);
+  }, [panels, layout, filament.orientation]);
+
   return (
     <div className="app-shell">
       <input
@@ -681,7 +717,13 @@ export function App() {
         onUploadClick={() => fileInputRef.current?.click()}
         onSaveConfig={handleSaveConfig}
         onImportConfigClick={() => configInputRef.current?.click()}
-        onQuickExport={() => void exportMultiPlate3mf()}
+        panelCount={panels.length}
+        selectedPanelNumber={selectedPanelNumber}
+        firstPlates={firstPlates}
+        onExportMultiPlate3mf={() => void exportMultiPlate3mf()}
+        onExportSelectedPanel={() => void exportSelectedPanel()}
+        onExportAllZip={() => void exportAllZip()}
+        onExportSelectedSvg={() => void exportSelectedSvg()}
         isExporting={isExporting}
       />
 
@@ -697,12 +739,16 @@ export function App() {
           wallOverlay={wallOverlay}
           previewQuality={previewQuality}
           usingSampleArt={usingSampleArt}
+          pendingBoxesPrompt={pendingBoxesPrompt}
           onSelectPanel={setSelectedPanelId}
           onUpdatePanelOffset={(id, yOffsetMm) => handleUpdatePanel(id, { yOffsetMm })}
           onUpdateCropBox={handleUpdateCropBox}
           onMatchAllSizes={handleMatchAllSizes}
           onSyncWallStagger={handleSyncWallStagger}
           onResetBoxes={handleResetBoxes}
+          onMappingModeChange={(mappingMode) => handleLayoutChange({ mappingMode })}
+          onApplyBoxesMode={handleApplyBoxesMode}
+          onDismissBoxesPrompt={handleDismissBoxesPrompt}
           onViewModeChange={handleViewModeChange}
           onWallOverlayChange={setWallOverlay}
           onPreviewQualityChange={setPreviewQuality}
@@ -722,6 +768,7 @@ export function App() {
           exportMessage={exportMessage}
           onLayoutChange={handleLayoutChange}
           onPanelCountChange={handlePanelCountChange}
+          onSelectPanel={setSelectedPanelId}
           onUpdatePanel={handleUpdatePanel}
           onApplyStaggerPreset={handleApplyStaggerPreset}
           onFilamentChange={(patch) => setFilament((prev) => ({ ...prev, ...patch }))}
