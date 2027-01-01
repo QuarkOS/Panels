@@ -21,6 +21,7 @@ import {
   type Point2D,
   type PolyWithHoles,
 } from './vectorize';
+import { runBuildVoxelColumnMeshWasm } from './wasm/panelsWasm';
 
 export const FILAMENT_COLORS = {
   black: '#18181BFF',
@@ -1167,6 +1168,23 @@ export function buildVoxelColumnMesh(
   const cellCount = cols * rows;
   if (cols < 1 || rows < 1 || loLayers.length !== cellCount || hiLayers.length !== cellCount) {
     return { vertices: new Float32Array(0), triangles: new Uint32Array(0) };
+  }
+
+  const wasmMesh = runBuildVoxelColumnMeshWasm(
+    widthMm,
+    heightMm,
+    cols,
+    rows,
+    layerHeightMm,
+    loLayers,
+    hiLayers,
+    zLevels ?? [],
+    0,
+    0,
+    { top: false, bot: false, left: false, right: false }
+  );
+  if (wasmMesh) {
+    return wasmMesh;
   }
 
   const cellW = widthMm / cols;
@@ -2894,6 +2912,26 @@ function buildSeamChamferedVoxelColumnMesh(
   if (cols < 1 || rows < 1 || loLayers.length !== cellCount || hiLayers.length !== cellCount) {
     return { vertices: new Float32Array(0), triangles: new Uint32Array(0) };
   }
+
+  const wasmMesh = runBuildVoxelColumnMeshWasm(
+    widthMm,
+    heightMm,
+    cols,
+    rows,
+    layerHeightMm,
+    loLayers,
+    hiLayers,
+    zLevels,
+    efMm,
+    efZ,
+    seams,
+    xEdges,
+    yEdges
+  );
+  if (wasmMesh) {
+    return wasmMesh;
+  }
+
   const cellW = widthMm / cols;
   const cellH = heightMm / rows;
   const zAt = (layerIdx: number): number =>

@@ -1,0 +1,237 @@
+namespace panels_wasm
+
+pub fn root() {}
+
+// ============================================================================
+// Hotspot 1: Interactive Wall Preview Image Processing
+// ============================================================================
+
+@export("process_panel_pixels")
+pub fn process_panel_pixels(
+    src_rgba: [u8],
+    cols: u32,
+    rows: u32,
+    invert: u32,
+    brightness: f64,
+    contrast: f64,
+    gamma: f64,
+    black_crush: f64,
+    white_clip: f64,
+    dither_strength: f64,
+    use_multi_palette: u32,
+    curve_or_pal_b: [f64],
+    pal_layers: [u8],
+    pal_fg: [u8],
+    pal_bg: [u8],
+    map_rgb_lut: [u8],
+    mut out_layer_grid: [u8],
+    mut out_float_grid: [f32],
+    mut out_sim_rgba: [u32],
+    mut out_map_rgba: [u32],
+    mut out_backing_grid: [u8],
+    mut out_fg_grid: [u8],
+    mut out_bg_grid: [u8],
+) -> u32 {
+    panels_wasm.image.process_panel_pixels_impl(
+        src_rgba,
+        cols,
+        rows,
+        invert,
+        brightness,
+        contrast,
+        gamma,
+        black_crush,
+        white_clip,
+        dither_strength,
+        use_multi_palette,
+        curve_or_pal_b,
+        pal_layers,
+        pal_fg,
+        pal_bg,
+        map_rgb_lut,
+        mut out_layer_grid,
+        mut out_float_grid,
+        mut out_sim_rgba,
+        mut out_map_rgba,
+        mut out_backing_grid,
+        mut out_fg_grid,
+        mut out_bg_grid,
+    )
+}
+
+// ============================================================================
+// Hotspot 2: Vector Contour Extraction & Nesting
+// ============================================================================
+
+@export("extract_contours_at_threshold")
+pub fn extract_contours_at_threshold(
+    field: [f32],
+    cols: u32,
+    rows: u32,
+    width_mm: f64,
+    height_mm: f64,
+    threshold: f64,
+    smooth_iterations: u32,
+    simplify_tol: f64,
+    custom_x: [f64],
+    custom_y: [f64],
+) -> u64 {
+    let res = panels_wasm.contours.extract_contours_impl(
+        field,
+        cols,
+        rows,
+        width_mm,
+        height_mm,
+        threshold,
+        smooth_iterations,
+        simplify_tol,
+        custom_x,
+        custom_y,
+    )
+    match std.hot.try_box_new(move res) {
+        .Ok(h) => h
+        .Err(_) => 0
+    }
+}
+
+@export("contour_result_counts")
+pub fn contour_result_counts(handle: u64, mut out_counts: [u32]) -> u32 {
+    if out_counts.len() < 2 {
+        return 1
+    }
+    let ok: Option<u32> = std.hot.try_with_box(handle) { r: panels_wasm.contours.ContourResult =>
+        out_counts[0] = (r.points.len() / 2).to_u32()
+        out_counts[1] = r.parent_idx.len().to_u32()
+        0
+    }
+    ok ?? 1
+}
+
+@export("contour_result_copy")
+pub fn contour_result_copy(
+    handle: u64,
+    mut out_points: [f64],
+    mut out_offsets: [u32],
+    mut out_parent_idx: [i32],
+    mut out_depth: [i32],
+) -> u32 {
+    let ok: Option<u32> = std.hot.try_with_box(handle) { r: panels_wasm.contours.ContourResult =>
+        let pts_len = r.points.len()
+        let off_len = r.loop_offsets.len()
+        let loops_len = r.parent_idx.len()
+        if out_points.len() < pts_len
+            || out_offsets.len() < off_len
+            || out_parent_idx.len() < loops_len
+            || out_depth.len() < loops_len
+        {
+            return 1
+        }
+        for i in 0..pts_len {
+            out_points[i] = r.points[i]
+        }
+        for i in 0..off_len {
+            out_offsets[i] = r.loop_offsets[i]
+        }
+        for i in 0..loops_len {
+            out_parent_idx[i] = r.parent_idx[i]
+            out_depth[i] = r.depth[i]
+        }
+        0
+    }
+    ok ?? 1
+}
+
+@export("contour_result_free")
+pub fn contour_result_free(handle: u64) -> u32 {
+    if std.hot.try_box_drop<panels_wasm.contours.ContourResult>(handle) {
+        0
+    } else {
+        1
+    }
+}
+
+// ============================================================================
+// Hotspot 3: 3-Color Seam-Chamfered Voxel Column Mesh Generation
+// ============================================================================
+
+@export("build_voxel_column_mesh")
+pub fn build_voxel_column_mesh(
+    width_mm: f64,
+    height_mm: f64,
+    cols: u32,
+    rows: u32,
+    layer_height_mm: f64,
+    lo_layers: [u8],
+    hi_layers: [u8],
+    z_levels: [f64],
+    ef_mm: f64,
+    ef_z: f64,
+    seam_mask: u32,
+    x_edges: [f64],
+    y_edges: [f64],
+) -> u64 {
+    let res = panels_wasm.voxel_mesh.build_voxel_column_mesh_impl(
+        width_mm,
+        height_mm,
+        cols,
+        rows,
+        layer_height_mm,
+        lo_layers,
+        hi_layers,
+        z_levels,
+        ef_mm,
+        ef_z,
+        seam_mask,
+        x_edges,
+        y_edges,
+    )
+    match std.hot.try_box_new(move res) {
+        .Ok(h) => h
+        .Err(_) => 0
+    }
+}
+
+@export("mesh_result_counts")
+pub fn mesh_result_counts(handle: u64, mut out_counts: [u32]) -> u32 {
+    if out_counts.len() < 2 {
+        return 1
+    }
+    let ok: Option<u32> = std.hot.try_with_box(handle) { r: panels_wasm.voxel_mesh.VoxelMeshResult =>
+        out_counts[0] = r.vertices.len().to_u32()
+        out_counts[1] = r.triangles.len().to_u32()
+        0
+    }
+    ok ?? 1
+}
+
+@export("mesh_result_copy")
+pub fn mesh_result_copy(
+    handle: u64,
+    mut out_vertices: [f32],
+    mut out_triangles: [u32],
+) -> u32 {
+    let ok: Option<u32> = std.hot.try_with_box(handle) { r: panels_wasm.voxel_mesh.VoxelMeshResult =>
+        let v_len = r.vertices.len()
+        let t_len = r.triangles.len()
+        if out_vertices.len() < v_len || out_triangles.len() < t_len {
+            return 1
+        }
+        for i in 0..v_len {
+            out_vertices[i] = r.vertices[i]
+        }
+        for i in 0..t_len {
+            out_triangles[i] = r.triangles[i]
+        }
+        0
+    }
+    ok ?? 1
+}
+
+@export("mesh_result_free")
+pub fn mesh_result_free(handle: u64) -> u32 {
+    if std.hot.try_box_drop<panels_wasm.voxel_mesh.VoxelMeshResult>(handle) {
+        0
+    } else {
+        1
+    }
+}

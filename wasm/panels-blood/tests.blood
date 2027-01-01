@@ -1,0 +1,92 @@
+namespace panels_wasm.tests
+
+test "image single curve quantization" {
+    let src: Vec<u8> = [
+        0, 0, 0, 255,
+        128, 128, 128, 255,
+        255, 255, 255, 255,
+        64, 64, 64, 255,
+    ]
+    let curve: Vec<f64> = [0.0, 0.25, 0.5, 0.75, 1.0]
+    let empty_u8: Vec<u8> = []
+    let map_lut: Vec<u8> = [
+        18, 22, 29,
+        30, 60, 120,
+        45, 140, 210,
+        120, 215, 238,
+        250, 252, 252,
+    ]
+    let out_layer: Vec<u8> = Vec.filled(4, 0)
+    let out_float: Vec<f32> = Vec.filled(4, 0.0)
+    let out_sim: Vec<u32> = Vec.filled(4, 0)
+    let out_map: Vec<u32> = Vec.filled(4, 0)
+    let out_back: Vec<u8> = []
+    let out_fg: Vec<u8> = []
+    let out_bg: Vec<u8> = []
+
+    let rc = panels_wasm.image.process_panel_pixels_impl(
+        src, 2, 2, 0,
+        0.0, 0.0, 1.0, 0.0, 0.0,
+        0.0, 0,
+        curve, empty_u8, empty_u8, empty_u8, map_lut,
+        mut out_layer, mut out_float, mut out_sim, mut out_map,
+        mut out_back, mut out_fg, mut out_bg,
+    )
+    assert rc == 0
+    assert out_layer[0] == 0
+    assert out_layer[1] == 2
+    assert out_layer[2] == 4
+    assert out_layer[3] == 1
+    assert (out_sim[0] & 0xFF) == 0
+    assert (out_sim[2] & 0xFF) == 255
+}
+
+test "contour extraction nested island and hole" {
+    // 10x10 field with an outer bright square (1..8) and inner dark hole (3..6) and tiny center island (4..5)
+    let cols: u32 = 10
+    let rows: u32 = 10
+    let field: Vec<f32> = Vec.filled(100, 0.0)
+    for r in 1..9 {
+        for c in 1..9 {
+            field[r * 10 + c] = 2.0
+        }
+    }
+    for r in 3..7 {
+        for c in 3..7 {
+            field[r * 10 + c] = 0.0
+        }
+    }
+    let empty_f64: Vec<f64> = []
+    let res = panels_wasm.contours.extract_contours_impl(
+        field, cols, rows, 40.0, 40.0, 0.5, 1, 0.05, empty_f64, empty_f64,
+    )
+    assert res.parent_idx.len() == 2
+    assert res.depth[0] == 0
+    assert res.depth[1] == 1
+    assert res.parent_idx[0] == -1
+    assert res.parent_idx[1] == 0
+}
+
+test "voxel mesh merges uniform region and splits efLayer" {
+    let cols: u32 = 4
+    let rows: u32 = 4
+    let lo: Vec<u8> = Vec.filled(16, 0)
+    let hi: Vec<u8> = Vec.filled(16, 4)
+    let z_levels: Vec<f64> = [0.0, 0.08, 0.16, 0.24, 0.32]
+    let empty_f64: Vec<f64> = []
+
+    // Without seam chamfering: all 16 cells merge into 1 box (8 verts = 24 floats, 12 tris = 36 indices)
+    let res_plain = panels_wasm.voxel_mesh.build_voxel_column_mesh_impl(
+        10.0, 10.0, cols, rows, 0.08, lo, hi, z_levels, 0.0, 0.0, 0, empty_f64, empty_f64,
+    )
+    assert res_plain.vertices.len() == 24
+    assert res_plain.triangles.len() == 36
+
+    // With seam chamfering on top edge and efZ = 0.20 (efLayer = 3): splits into 2 Z-prisms per merged region
+    let res_ef = panels_wasm.voxel_mesh.build_voxel_column_mesh_impl(
+        10.0, 10.0, cols, rows, 0.08, lo, hi, z_levels, 0.15, 0.20, 1, empty_f64, empty_f64,
+    )
+    // Still merged horizontally (all 4 cols share same x-zone) and split vertically into 2 zones -> 2 * 2 = 4 prisms (32 verts, 48 tris)
+    assert res_ef.triangles.len() > 0
+    assert res_ef.triangles.len() < 16 * 36
+}

@@ -1,6 +1,7 @@
 import earcut from 'earcut';
 import type { FilamentConfig, ProcessedPanel } from '../types';
 import { getActiveCurve, getTotalDetailLayers } from './calibration';
+import { runExtractContoursWasm } from './wasm/panelsWasm';
 
 export interface Point2D {
   x: number;
@@ -169,6 +170,73 @@ export function extractContoursAtThreshold(
 ): VectorLayerContours {
   const smoothIterations = options.smoothIterations ?? 2;
   const simplifyTol = options.simplifyToleranceMm ?? 0.08;
+  const customX = options.xCoords && options.xCoords.length === cols ? options.xCoords : null;
+  const customY = options.yCoords && options.yCoords.length === rows ? options.yCoords : null;
+
+  const wasmOut = runExtractContoursWasm(
+    field,
+    cols,
+    rows,
+    widthMm,
+    heightMm,
+    threshold,
+    smoothIterations,
+    simplifyTol,
+    customX,
+    customY
+  );
+  if (wasmOut) {
+    const { points, loopOffsets, parentIdx, depth } = wasmOut;
+    const numLoops = parentIdx.length;
+    const loops: Point2D[][] = new Array(numLoops);
+    for (let i = 0; i < numLoops; i++) {
+      const start = loopOffsets[i];
+      const end = loopOffsets[i + 1];
+      const loop: Point2D[] = new Array(end - start);
+      for (let p = start; p < end; p++) {
+        loop[p - start] = { x: points[p * 2], y: points[p * 2 + 1] };
+      }
+      loops[i] = loop;
+    }
+
+    const children: number[][] = Array.from({ length: numLoops }, () => []);
+    for (let i = 0; i < numLoops; i++) {
+      if (parentIdx[i] !== -1) children[parentIdx[i]].push(i);
+    }
+
+    const whitePolys: PolyWithHoles[] = [];
+    const blackPolys: PolyWithHoles[] = [];
+    for (let i = 0; i < numLoops; i++) {
+      if (depth[i] % 2 === 0) {
+        whitePolys.push({
+          outer: loops[i],
+          holes: children[i].map((ci) => [...loops[ci]].reverse()),
+        });
+      } else {
+        blackPolys.push({
+          outer: loops[i],
+          holes: children[i].map((ci) => [...loops[ci]].reverse()),
+        });
+      }
+    }
+
+    const panelRect: Point2D[] = [
+      { x: 0, y: 0 },
+      { x: widthMm, y: 0 },
+      { x: widthMm, y: heightMm },
+      { x: 0, y: heightMm },
+    ];
+    const topLevelHoles: Point2D[][] = [];
+    for (let i = 0; i < numLoops; i++) {
+      if (depth[i] === 0) {
+        topLevelHoles.push([...loops[i]].reverse());
+      }
+    }
+    blackPolys.unshift({ outer: panelRect, holes: topLevelHoles });
+
+    return { whitePolys, blackPolys, loops };
+  }
+
   const cellW = widthMm / Math.max(1, cols - 1);
   const cellH = heightMm / Math.max(1, rows - 1);
 
@@ -180,9 +248,6 @@ export function extractContoursAtThreshold(
       padded[(r + 1) * pCols + (c + 1)] = field[r * cols + c];
     }
   }
-
-  const customX = options.xCoords && options.xCoords.length === cols ? options.xCoords : null;
-  const customY = options.yCoords && options.yCoords.length === rows ? options.yCoords : null;
   const clampX = (pc: number) =>
     customX ? customX[Math.max(0, Math.min(cols - 1, pc - 1))] : Math.max(0, Math.min(widthMm, (pc - 1) * cellW));
   const clampY = (pr: number) =>

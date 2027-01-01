@@ -15,7 +15,9 @@ import {
   luminanceToContinuousLayer,
   luminanceToLayer,
   luminanceToPaletteEntry,
+  type DualBackingEntry,
 } from './calibration';
+import { runProcessPanelWasm } from './wasm/panelsWasm';
 
 // Normalized 4x4 Bayer threshold matrix centered around 0 (-0.5..+0.5)
 const BAYER_4X4 = [
@@ -221,6 +223,163 @@ function layerStepToMapColor(step: number, maxStep: number): [number, number, nu
   ];
 }
 
+export interface ProcessPanelPixelsOutput {
+  layerGrid: Uint8Array;
+  floatLayerGrid: Float32Array;
+  backingGrid?: Uint8Array;
+  fgGrid?: Uint8Array;
+  bgGrid?: Uint8Array;
+  simBytes: Uint8ClampedArray<ArrayBuffer>;
+  mapBytes: Uint8ClampedArray<ArrayBuffer>;
+}
+
+/**
+ * Pure pixel-processing kernel for `processPanel`: luminance, tone curve,
+ * Bayer 4x4 dithering, curve/palette quantization, and preview RGBA synthesis.
+ * Uses the freestanding Blood WASM kernel when available, with a TypeScript fallback.
+ */
+export function processPanelPixels(
+  srcBytes: Uint8ClampedArray,
+  cols: number,
+  rows: number,
+  tone: ToneConfig,
+  ditherStrength: number,
+  totalSteps: number,
+  curve: number[],
+  palette: DualBackingEntry[] | null
+): ProcessPanelPixelsOutput {
+  const pixelCount = cols * rows;
+  const useMultiPalette = palette !== null;
+  const layerGrid = new Uint8Array(pixelCount);
+  const floatLayerGrid = new Float32Array(pixelCount);
+  const backingGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
+  const fgGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
+  const bgGrid = useMultiPalette ? new Uint8Array(pixelCount) : undefined;
+  const simBytes = new Uint8ClampedArray(pixelCount * 4);
+  const mapBytes = new Uint8ClampedArray(pixelCount * 4);
+  const colorCode = (id: 'black' | 'gray' | 'white') => (id === 'black' ? 0 : id === 'gray' ? 1 : 2);
+
+  // Precompute layer-map RGB LUT (totalSteps + 1 entries)
+  const lutCount = Math.max(1, totalSteps + 1);
+  const mapRgbLut = new Uint8Array(lutCount * 3);
+  for (let s = 0; s < lutCount; s++) {
+    const [mr, mg, mb] = layerStepToMapColor(s, totalSteps);
+    mapRgbLut[s * 3] = mr;
+    mapRgbLut[s * 3 + 1] = mg;
+    mapRgbLut[s * 3 + 2] = mb;
+  }
+
+  let curveOrPalBrightness: number[];
+  let palLayers: Uint8Array;
+  let palFg: Uint8Array;
+  let palBg: Uint8Array;
+
+  if (palette) {
+    const n = palette.length;
+    curveOrPalBrightness = new Array<number>(n);
+    palLayers = new Uint8Array(n);
+    palFg = new Uint8Array(n);
+    palBg = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const e = palette[i];
+      curveOrPalBrightness[i] = e.brightness;
+      palLayers[i] = e.layers;
+      palFg[i] = colorCode(e.foreground);
+      palBg[i] = colorCode(e.background);
+    }
+  } else {
+    curveOrPalBrightness = curve;
+    palLayers = new Uint8Array(0);
+    palFg = new Uint8Array(0);
+    palBg = new Uint8Array(0);
+  }
+
+  const wasmOk = runProcessPanelWasm({
+    srcRgba: srcBytes,
+    cols,
+    rows,
+    invert: tone.invert,
+    brightness: tone.brightness,
+    contrast: tone.contrast,
+    gamma: tone.gamma,
+    blackCrush: tone.blackCrush,
+    whiteClip: tone.whiteClip,
+    ditherStrength,
+    useMultiPalette,
+    curveOrPalBrightness,
+    palLayers,
+    palFg,
+    palBg,
+    mapRgbLut,
+    outLayerGrid: layerGrid,
+    outFloatLayerGrid: floatLayerGrid,
+    outSimRgba: simBytes,
+    outMapRgba: mapBytes,
+    outBackingGrid: backingGrid,
+    outFgGrid: fgGrid,
+    outBgGrid: bgGrid,
+  });
+
+  if (!wasmOk) {
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c;
+        const p = idx * 4;
+        const lumRaw = (0.2126 * srcBytes[p] + 0.7152 * srcBytes[p + 1] + 0.0722 * srcBytes[p + 2]) / 255;
+        let lum = applyTone(lumRaw, tone);
+
+        if (ditherStrength > 0) {
+          const b = BAYER_4X4[(r & 3) * 4 + (c & 3)];
+          lum = Math.max(0, Math.min(1, lum + b * ditherStrength));
+        }
+
+        let step: number;
+        let fStep: number;
+        let simBrightness: number;
+
+        if (palette && backingGrid && fgGrid && bgGrid) {
+          const entry = luminanceToPaletteEntry(lum, palette);
+          step = entry.layers;
+          fStep = entry.layers;
+          fgGrid[idx] = colorCode(entry.foreground);
+          bgGrid[idx] = colorCode(entry.background);
+          backingGrid[idx] = entry.background === 'gray' ? 1 : 0;
+          simBrightness = entry.brightness;
+        } else {
+          fStep = luminanceToContinuousLayer(lum, curve);
+          step = luminanceToLayer(lum, curve);
+          simBrightness = curve[step];
+        }
+
+        floatLayerGrid[idx] = fStep;
+        layerGrid[idx] = step;
+
+        const simVal = Math.round(simBrightness * 255);
+        simBytes[p] = simVal;
+        simBytes[p + 1] = simVal;
+        simBytes[p + 2] = simVal;
+        simBytes[p + 3] = 255;
+
+        const safeLut = Math.min(lutCount - 1, step);
+        mapBytes[p] = mapRgbLut[safeLut * 3];
+        mapBytes[p + 1] = mapRgbLut[safeLut * 3 + 1];
+        mapBytes[p + 2] = mapRgbLut[safeLut * 3 + 2];
+        mapBytes[p + 3] = 255;
+      }
+    }
+  }
+
+  return {
+    layerGrid,
+    floatLayerGrid,
+    backingGrid,
+    fgGrid,
+    bgGrid,
+    simBytes,
+    mapBytes,
+  };
+}
+
 /**
  * Process a single panel into a discrete layer grid and 3 preview ImageDatas.
  * When `forExport` is true, uses exact mesh resolution (`panelWidth / resolutionMm`).
@@ -355,67 +514,20 @@ export function processPanel(
   const useMultiPalette = activeKeys.length > 1 || activeKeys[0] !== 'white-on-black';
   const palette = useMultiPalette ? buildDualBackingPalette(filament) : null;
   const totalSteps = getTotalDetailLayers(filament);
-  const layerGrid = new Uint8Array(cols * rows);
-  const floatLayerGrid = new Float32Array(cols * rows);
-  const backingGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
-  const fgGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
-  const bgGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
-  const colorCode = (id: 'black' | 'gray' | 'white') => (id === 'black' ? 0 : id === 'gray' ? 1 : 2);
-  const simulatedData = new ImageData(cols, rows);
-  const layerMapData = new ImageData(cols, rows);
-  const simBytes = simulatedData.data;
-  const mapBytes = layerMapData.data;
-
   const ditherStrength = filament.dithering === 'bayer' ? 1 / Math.max(4, totalSteps * 1.1) : 0;
 
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const idx = r * cols + c;
-      const p = idx * 4;
-      const lumRaw = (0.2126 * srcBytes[p] + 0.7152 * srcBytes[p + 1] + 0.0722 * srcBytes[p + 2]) / 255;
-      let lum = applyTone(lumRaw, tone);
+  const {
+    layerGrid,
+    floatLayerGrid,
+    backingGrid,
+    fgGrid,
+    bgGrid,
+    simBytes,
+    mapBytes,
+  } = processPanelPixels(srcBytes, cols, rows, tone, ditherStrength, totalSteps, curve, palette);
 
-      if (ditherStrength > 0) {
-        const b = BAYER_4X4[(r & 3) * 4 + (c & 3)];
-        lum = Math.max(0, Math.min(1, lum + b * ditherStrength));
-      }
-
-      let step: number;
-      let fStep: number;
-      let simBrightness: number;
-
-      if (palette && backingGrid && fgGrid && bgGrid) {
-        const entry = luminanceToPaletteEntry(lum, palette);
-        step = entry.layers;
-        fStep = entry.layers;
-        fgGrid[idx] = colorCode(entry.foreground);
-        bgGrid[idx] = colorCode(entry.background);
-        backingGrid[idx] = entry.background === 'gray' ? 1 : 0;
-        simBrightness = entry.brightness;
-      } else {
-        fStep = luminanceToContinuousLayer(lum, curve);
-        step = luminanceToLayer(lum, curve);
-        simBrightness = curve[step];
-      }
-
-      floatLayerGrid[idx] = fStep;
-      layerGrid[idx] = step;
-
-      // Simulated print uses the exact calibrated curve brightness for that tone
-      const simVal = Math.round(simBrightness * 255);
-      simBytes[p] = simVal;
-      simBytes[p + 1] = simVal;
-      simBytes[p + 2] = simVal;
-      simBytes[p + 3] = 255;
-
-      // Layer map tint
-      const [mr, mg, mb] = layerStepToMapColor(step, totalSteps);
-      mapBytes[p] = mr;
-      mapBytes[p + 1] = mg;
-      mapBytes[p + 2] = mb;
-      mapBytes[p + 3] = 255;
-    }
-  }
+  const simulatedData = new ImageData(simBytes, cols, rows);
+  const layerMapData = new ImageData(mapBytes, cols, rows);
 
   const schedule = getLayerHeightSchedule(filament);
   const baseZMm = schedule.backingZMm;

@@ -1,0 +1,445 @@
+namespace panels_wasm.voxel_mesh
+
+pub struct VoxelMeshResult {
+    pub vertices: Vec<f32>
+    pub triangles: Vec<u32>
+}
+
+fn z_at(layer_idx: u32, z_levels: [f64], layer_height_mm: f64) -> f64 {
+    let idx = layer_idx.to_u64()
+    if idx < z_levels.len() {
+        z_levels[idx]
+    } else {
+        layer_idx.to_f64() * layer_height_mm
+    }
+}
+
+fn inset_at(z: f64, ef_mm: f64, ef_z: f64) -> f64 {
+    if ef_mm > 1e-6 && ef_z > 1e-6 && z < ef_z - 1e-6 {
+        ef_mm * (1.0 - z / ef_z)
+    } else {
+        0.0
+    }
+}
+
+fn seam_band(w: f64, h: f64, inset: f64) -> f64 {
+    std.f64.min(std.f64.min(w, h) * 0.25, std.f64.max(0.8, inset * 3.0))
+}
+
+fn inset_coord(v: f64, span: f64, inset: f64, band: f64, has_lo: bool, has_hi: bool) -> f64 {
+    if inset <= 1e-6 {
+        return v
+    }
+    let out = v
+    if has_lo && out < band {
+        out = inset + (out / band) * (band - inset)
+    }
+    if has_hi && out > span - band {
+        out = span - band + ((out - (span - band)) / band) * (band - inset)
+    }
+    out
+}
+
+// Classify an interval [a0, a1] (a0 <= a1) into a piecewise-linear zone of inset_coord.
+// Returns a unique negative ID if the interval straddles a breakpoint so it is never merged across it.
+fn axis_zone(a0: f64, a1: f64, span: f64, band: f64, has_lo: bool, has_hi: bool, idx: i32) -> i32 {
+    if has_lo && a0 < band && a1 > band {
+        return -1 - idx
+    }
+    if has_hi {
+        let hi_b = span - band
+        if a0 < hi_b && a1 > hi_b {
+            return -1 - idx
+        }
+    }
+    if has_lo && a1 <= band {
+        0
+    } else if has_hi && a0 >= span - band {
+        2
+    } else {
+        1
+    }
+}
+
+fn emit_prism(
+    mut vertices: Vec<f32>,
+    mut triangles: Vec<u32>,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    z0: f64,
+    z1: f64,
+    width_mm: f64,
+    height_mm: f64,
+    ef_mm: f64,
+    ef_z: f64,
+    has_top: bool,
+    has_bot: bool,
+    has_left: bool,
+    has_right: bool,
+) {
+    let i0 = inset_at(z0, ef_mm, ef_z)
+    let i1 = inset_at(z1, ef_mm, ef_z)
+
+    let bx0 = if i0 > 1e-6 {
+        let b0 = seam_band(width_mm, height_mm, i0)
+        inset_coord(x0, width_mm, i0, b0, has_left, has_right)
+    } else {
+        x0
+    }
+    let bx1 = if i0 > 1e-6 {
+        let b0 = seam_band(width_mm, height_mm, i0)
+        inset_coord(x1, width_mm, i0, b0, has_left, has_right)
+    } else {
+        x1
+    }
+    let by0 = if i0 > 1e-6 {
+        let b0 = seam_band(width_mm, height_mm, i0)
+        inset_coord(y0, height_mm, i0, b0, has_bot, has_top)
+    } else {
+        y0
+    }
+    let by1 = if i0 > 1e-6 {
+        let b0 = seam_band(width_mm, height_mm, i0)
+        inset_coord(y1, height_mm, i0, b0, has_bot, has_top)
+    } else {
+        y1
+    }
+
+    let tx0 = if i1 > 1e-6 {
+        let b1 = seam_band(width_mm, height_mm, i1)
+        inset_coord(x0, width_mm, i1, b1, has_left, has_right)
+    } else {
+        x0
+    }
+    let tx1 = if i1 > 1e-6 {
+        let b1 = seam_band(width_mm, height_mm, i1)
+        inset_coord(x1, width_mm, i1, b1, has_left, has_right)
+    } else {
+        x1
+    }
+    let ty0 = if i1 > 1e-6 {
+        let b1 = seam_band(width_mm, height_mm, i1)
+        inset_coord(y0, height_mm, i1, b1, has_bot, has_top)
+    } else {
+        y0
+    }
+    let ty1 = if i1 > 1e-6 {
+        let b1 = seam_band(width_mm, height_mm, i1)
+        inset_coord(y1, height_mm, i1, b1, has_bot, has_top)
+    } else {
+        y1
+    }
+
+    let base = (vertices.len() / 3).to_u32()
+    let z0f = z0.to_f32()
+    let z1f = z1.to_f32()
+    let bx0f = bx0.to_f32()
+    let bx1f = bx1.to_f32()
+    let by0f = by0.to_f32()
+    let by1f = by1.to_f32()
+    let tx0f = tx0.to_f32()
+    let tx1f = tx1.to_f32()
+    let ty0f = ty0.to_f32()
+    let ty1f = ty1.to_f32()
+
+    // b00, b10, b11, b01
+    vertices.push(bx0f)
+    vertices.push(by0f)
+    vertices.push(z0f)
+    vertices.push(bx1f)
+    vertices.push(by0f)
+    vertices.push(z0f)
+    vertices.push(bx1f)
+    vertices.push(by1f)
+    vertices.push(z0f)
+    vertices.push(bx0f)
+    vertices.push(by1f)
+    vertices.push(z0f)
+    // t00, t10, t11, t01
+    vertices.push(tx0f)
+    vertices.push(ty0f)
+    vertices.push(z1f)
+    vertices.push(tx1f)
+    vertices.push(ty0f)
+    vertices.push(z1f)
+    vertices.push(tx1f)
+    vertices.push(ty1f)
+    vertices.push(z1f)
+    vertices.push(tx0f)
+    vertices.push(ty1f)
+    vertices.push(z1f)
+
+    let v000 = base
+    let v100 = base + 1
+    let v110 = base + 2
+    let v010 = base + 3
+    let v001 = base + 4
+    let v101 = base + 5
+    let v111 = base + 6
+    let v011 = base + 7
+
+    // Top (+Z)
+    triangles.push(v001)
+    triangles.push(v101)
+    triangles.push(v111)
+    triangles.push(v001)
+    triangles.push(v111)
+    triangles.push(v011)
+    // Bottom (-Z)
+    triangles.push(v000)
+    triangles.push(v010)
+    triangles.push(v110)
+    triangles.push(v000)
+    triangles.push(v110)
+    triangles.push(v100)
+    // Left (-X)
+    triangles.push(v010)
+    triangles.push(v000)
+    triangles.push(v001)
+    triangles.push(v010)
+    triangles.push(v001)
+    triangles.push(v011)
+    // Right (+X)
+    triangles.push(v100)
+    triangles.push(v110)
+    triangles.push(v111)
+    triangles.push(v100)
+    triangles.push(v111)
+    triangles.push(v101)
+    // North (+Y)
+    triangles.push(v110)
+    triangles.push(v010)
+    triangles.push(v011)
+    triangles.push(v110)
+    triangles.push(v011)
+    triangles.push(v111)
+    // South (-Y)
+    triangles.push(v000)
+    triangles.push(v100)
+    triangles.push(v101)
+    triangles.push(v000)
+    triangles.push(v101)
+    triangles.push(v001)
+}
+
+pub fn build_voxel_column_mesh_impl(
+    width_mm: f64,
+    height_mm: f64,
+    cols: u32,
+    rows: u32,
+    layer_height_mm: f64,
+    lo_layers: [u8],
+    hi_layers: [u8],
+    z_levels: [f64],
+    ef_mm: f64,
+    ef_z: f64,
+    seam_mask: u32,
+    x_edges: [f64],
+    y_edges: [f64],
+) -> VoxelMeshResult {
+    let cols_u64 = cols.to_u64()
+    let rows_u64 = rows.to_u64()
+    let cell_count = cols_u64 * rows_u64
+    if cols == 0 || rows == 0 || lo_layers.len() != cell_count || hi_layers.len() != cell_count {
+        return VoxelMeshResult {
+            vertices: []
+            triangles: []
+        }
+    }
+
+    let has_top = (seam_mask & 1) != 0
+    let has_bot = (seam_mask & 2) != 0
+    let has_left = (seam_mask & 4) != 0
+    let has_right = (seam_mask & 8) != 0
+    let any_seam = has_top || has_bot || has_left || has_right
+
+    let ef_layer: u32 = 0
+    if ef_mm > 1e-6 && ef_z > 1e-6 {
+        for i in 0..z_levels.len() {
+            if z_levels[i] >= ef_z - 1e-5 {
+                ef_layer = i.to_u32()
+                break
+            }
+        }
+    }
+
+    let use_x_edges = x_edges.len() == cols_u64 + 1
+    let use_y_edges = y_edges.len() == rows_u64 + 1
+    let cell_w = width_mm / cols_u64.to_f64()
+    let cell_h = height_mm / rows_u64.to_f64()
+
+    let x_stops: Vec<f64> = Vec.with_capacity(cols_u64 + 1)
+    for c in 0..=cols_u64 {
+        if use_x_edges {
+            x_stops.push(x_edges[c])
+        } else {
+            x_stops.push(c.to_f64() * cell_w)
+        }
+    }
+    let y_stops: Vec<f64> = Vec.with_capacity(rows_u64 + 1)
+    for r in 0..=rows_u64 {
+        if use_y_edges {
+            y_stops.push(y_edges[r])
+        } else {
+            y_stops.push((rows_u64 - r).to_f64() * cell_h)
+        }
+    }
+
+    let visited: Vec<u8> = Vec.filled(cell_count, 0)
+    let vertices: Vec<f32> = Vec.with_capacity(1024)
+    let triangles: Vec<u32> = Vec.with_capacity(1536)
+
+    for r in 0..rows_u64 {
+        for c in 0..cols_u64 {
+            let idx = r * cols_u64 + c
+            if visited[idx] != 0 {
+                continue
+            }
+            let lo = lo_layers[idx]
+            let hi = hi_layers[idx]
+            if hi <= lo {
+                continue
+            }
+
+            let lo_u32 = lo.to_u32()
+            let hi_u32 = hi.to_u32()
+            let z_lo = z_at(lo_u32, z_levels, layer_height_mm)
+            let split_ef = ef_layer > lo_u32 && ef_layer < hi_u32
+            let z_top = if split_ef {
+                z_at(ef_layer, z_levels, layer_height_mm)
+            } else {
+                z_at(hi_u32, z_levels, layer_height_mm)
+            }
+            let i_lo = inset_at(z_lo, ef_mm, ef_z)
+            let i_top = inset_at(z_top, ef_mm, ef_z)
+            let check_x_zones = any_seam && (has_left || has_right) && (i_lo > 1e-6 || i_top > 1e-6)
+            let check_y_zones = any_seam && (has_top || has_bot) && (i_lo > 1e-6 || i_top > 1e-6)
+
+            let band_lo = if i_lo > 1e-6 { seam_band(width_mm, height_mm, i_lo) } else { 0.0 }
+            let band_top = if i_top > 1e-6 { seam_band(width_mm, height_mm, i_top) } else { 0.0 }
+
+            let xz_lo0 = if check_x_zones && i_lo > 1e-6 {
+                axis_zone(x_stops[c], x_stops[c + 1], width_mm, band_lo, has_left, has_right, c.to_i32())
+            } else {
+                1
+            }
+            let xz_top0 = if check_x_zones && i_top > 1e-6 {
+                axis_zone(x_stops[c], x_stops[c + 1], width_mm, band_top, has_left, has_right, c.to_i32())
+            } else {
+                1
+            }
+
+            // Grow maximal rectangle width along row r
+            let w: u64 = 1
+            while c + w < cols_u64 {
+                let nc = c + w
+                let n_idx = idx + w
+                if visited[n_idx] != 0 || lo_layers[n_idx] != lo || hi_layers[n_idx] != hi {
+                    break
+                }
+                if check_x_zones {
+                    if i_lo > 1e-6 {
+                        let xz = axis_zone(x_stops[nc], x_stops[nc + 1], width_mm, band_lo, has_left, has_right, nc.to_i32())
+                        if xz != xz_lo0 {
+                            break
+                        }
+                    }
+                    if i_top > 1e-6 {
+                        let xz = axis_zone(x_stops[nc], x_stops[nc + 1], width_mm, band_top, has_left, has_right, nc.to_i32())
+                        if xz != xz_top0 {
+                            break
+                        }
+                    }
+                }
+                w += 1
+            }
+
+            let yz_lo0 = if check_y_zones && i_lo > 1e-6 {
+                axis_zone(y_stops[r + 1], y_stops[r], height_mm, band_lo, has_bot, has_top, r.to_i32())
+            } else {
+                1
+            }
+            let yz_top0 = if check_y_zones && i_top > 1e-6 {
+                axis_zone(y_stops[r + 1], y_stops[r], height_mm, band_top, has_bot, has_top, r.to_i32())
+            } else {
+                1
+            }
+
+            // Grow maximal rectangle height across rows r + h
+            let h: u64 = 1
+            while r + h < rows_u64 {
+                let nr = r + h
+                if check_y_zones {
+                    if i_lo > 1e-6 {
+                        let yz = axis_zone(y_stops[nr + 1], y_stops[nr], height_mm, band_lo, has_bot, has_top, nr.to_i32())
+                        if yz != yz_lo0 {
+                            break
+                        }
+                    }
+                    if i_top > 1e-6 {
+                        let yz = axis_zone(y_stops[nr + 1], y_stops[nr], height_mm, band_top, has_bot, has_top, nr.to_i32())
+                        if yz != yz_top0 {
+                            break
+                        }
+                    }
+                }
+                let row_base = nr * cols_u64 + c
+                let matched = true
+                for dc in 0..w {
+                    let n_idx = row_base + dc
+                    if visited[n_idx] != 0 || lo_layers[n_idx] != lo || hi_layers[n_idx] != hi {
+                        matched = false
+                        break
+                    }
+                }
+                if !matched {
+                    break
+                }
+                h += 1
+            }
+
+            for dr in 0..h {
+                let row_base = (r + dr) * cols_u64 + c
+                for dc in 0..w {
+                    visited[row_base + dc] = 1
+                }
+            }
+
+            let x0 = x_stops[c]
+            let x1 = x_stops[c + w]
+            let y1 = y_stops[r]
+            let y0 = y_stops[r + h]
+            let z_hi = z_at(hi_u32, z_levels, layer_height_mm)
+
+            if split_ef {
+                let z_ef = z_at(ef_layer, z_levels, layer_height_mm)
+                emit_prism(
+                    mut vertices, mut triangles,
+                    x0, y0, x1, y1, z_lo, z_ef,
+                    width_mm, height_mm, ef_mm, ef_z,
+                    has_top, has_bot, has_left, has_right,
+                )
+                emit_prism(
+                    mut vertices, mut triangles,
+                    x0, y0, x1, y1, z_ef, z_hi,
+                    width_mm, height_mm, ef_mm, ef_z,
+                    has_top, has_bot, has_left, has_right,
+                )
+            } else {
+                emit_prism(
+                    mut vertices, mut triangles,
+                    x0, y0, x1, y1, z_lo, z_hi,
+                    width_mm, height_mm, ef_mm, ef_z,
+                    has_top, has_bot, has_left, has_right,
+                )
+            }
+        }
+    }
+
+    VoxelMeshResult {
+        vertices
+        triangles
+    }
+}

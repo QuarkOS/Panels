@@ -1,0 +1,724 @@
+namespace panels_wasm.contours
+
+pub struct ContourResult {
+    pub points: Vec<f64>
+    pub loop_offsets: Vec<u32>
+    pub parent_idx: Vec<i32>
+    pub depth: Vec<i32>
+}
+
+fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
+}
+
+fn interp_coord(a: f64, b: f64, v1: f64, v2: f64, threshold: f64) -> f64 {
+    let dv = v2 - v1
+    let t = if std.f64.abs(dv) < 1e-7 {
+        0.5
+    } else {
+        clamp_f64((threshold - v1) / dv, 0.0, 1.0)
+    }
+    a + (b - a) * t
+}
+
+fn snap_key(x: f64, y: f64) -> u64 {
+    let rx = std.f64.floor(x * 10000.0 + 0.5).to_i64()
+    let ry = std.f64.floor(y * 10000.0 + 0.5).to_i64()
+    let ux = (rx.to_u64()) & 0xFFFFFFFF
+    let uy = (ry.to_u64()) & 0xFFFFFFFF
+    (ux << 32) | uy
+}
+
+@overflow(wrap)
+fn hash_u64(k: u64) -> u64 {
+    let x = k ^ (k >> 33)
+    x = x * 0xff51afd7ed558ccd
+    x = x ^ (x >> 33)
+    x = x * 0xc4ceb9fe1a85ec53
+    x ^ (x >> 33)
+}
+
+fn signed_area(xs: [f64], ys: [f64]) -> f64 {
+    let n = xs.len()
+    if n < 3 {
+        return 0.0
+    }
+    let sum: f64 = 0.0
+    for i in 0..n {
+        let j = if i + 1 < n { i + 1 } else { 0 }
+        sum += xs[i] * ys[j] - xs[j] * ys[i]
+    }
+    sum * 0.5
+}
+
+fn is_pinned(x: f64, y: f64, width_mm: f64, height_mm: f64) -> bool {
+    let eps = 1e-3
+    x <= eps || x >= width_mm - eps || y <= eps || y >= height_mm - eps
+}
+
+fn smooth_closed(
+    in_xs: [f64],
+    in_ys: [f64],
+    iterations: u32,
+    width_mm: f64,
+    height_mm: f64,
+) -> (Vec<f64>, Vec<f64>) {
+    let cur_xs = in_xs.to_vec()
+    let cur_ys = in_ys.to_vec()
+    if iterations == 0 || cur_xs.len() < 3 {
+        return (cur_xs, cur_ys)
+    }
+    for _it in 0..iterations {
+        let n = cur_xs.len()
+        let next_xs: Vec<f64> = Vec.with_capacity(n * 2)
+        let next_ys: Vec<f64> = Vec.with_capacity(n * 2)
+        for i in 0..n {
+            let j = if i + 1 < n { i + 1 } else { 0 }
+            let ax = cur_xs[i]
+            let ay = cur_ys[i]
+            let bx = cur_xs[j]
+            let by = cur_ys[j]
+            let a_pin = is_pinned(ax, ay, width_mm, height_mm)
+            let b_pin = is_pinned(bx, by, width_mm, height_mm)
+            if a_pin && b_pin {
+                next_xs.push(ax)
+                next_ys.push(ay)
+            } else if a_pin {
+                next_xs.push(ax)
+                next_ys.push(ay)
+                next_xs.push(0.25 * ax + 0.75 * bx)
+                next_ys.push(0.25 * ay + 0.75 * by)
+            } else if b_pin {
+                next_xs.push(0.75 * ax + 0.25 * bx)
+                next_ys.push(0.75 * ay + 0.25 * by)
+            } else {
+                next_xs.push(0.75 * ax + 0.25 * bx)
+                next_ys.push(0.75 * ay + 0.25 * by)
+                next_xs.push(0.25 * ax + 0.75 * bx)
+                next_ys.push(0.25 * ay + 0.75 * by)
+            }
+        }
+        cur_xs = next_xs
+        cur_ys = next_ys
+    }
+    (cur_xs, cur_ys)
+}
+
+fn perp_dist_sq(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    let dx = bx - ax
+    let dy = by - ay
+    let len_sq = dx * dx + dy * dy
+    if len_sq < 1e-12 {
+        let ex = px - ax
+        let ey = py - ay
+        return ex * ex + ey * ey
+    }
+    let t = clamp_f64(((px - ax) * dx + (py - ay) * dy) / len_sq, 0.0, 1.0)
+    let ex = px - (ax + t * dx)
+    let ey = py - (ay + t * dy)
+    ex * ex + ey * ey
+}
+
+// Iterative Ramer-Douglas-Peucker on an open chain [0..len-1], marking kept indices in `keep`.
+fn rdp_open_mark(xs: [f64], ys: [f64], tol: f64, mut keep: Vec<u8>) {
+    let n = xs.len()
+    if n <= 2 {
+        for i in 0..n {
+            keep[i] = 1
+        }
+        return
+    }
+    keep[0] = 1
+    keep[n - 1] = 1
+    let tol_sq = tol * tol
+    let stack_lo: Vec<u64> = Vec.with_capacity(64)
+    let stack_hi: Vec<u64> = Vec.with_capacity(64)
+    stack_lo.push(0)
+    stack_hi.push(n - 1)
+
+    while !stack_lo.is_empty() {
+        let lo = stack_lo.pop() ?? 0
+        let hi = stack_hi.pop() ?? 0
+        if hi <= lo + 1 {
+            continue
+        }
+        let ax = xs[lo]
+        let ay = ys[lo]
+        let bx = xs[hi]
+        let by = ys[hi]
+        let max_d_sq: f64 = 0.0
+        let split_idx: u64 = lo
+        for i in (lo + 1)..hi {
+            let d_sq = perp_dist_sq(xs[i], ys[i], ax, ay, bx, by)
+            if d_sq > max_d_sq {
+                max_d_sq = d_sq
+                split_idx = i
+            }
+        }
+        if max_d_sq > tol_sq {
+            keep[split_idx] = 1
+            stack_lo.push(lo)
+            stack_hi.push(split_idx)
+            stack_lo.push(split_idx)
+            stack_hi.push(hi)
+        }
+    }
+}
+
+fn simplify_closed(xs: [f64], ys: [f64], tol: f64) -> (Vec<f64>, Vec<f64>) {
+    let n = xs.len()
+    if tol <= 0.0 || n <= 6 {
+        return (xs.to_vec(), ys.to_vec())
+    }
+    let idx_b: u64 = 1
+    let max_d_sq: f64 = 0.0
+    let x0 = xs[0]
+    let y0 = ys[0]
+    for i in 1..n {
+        let dx = xs[i] - x0
+        let dy = ys[i] - y0
+        let d_sq = dx * dx + dy * dy
+        if d_sq > max_d_sq {
+            max_d_sq = d_sq
+            idx_b = i
+        }
+    }
+
+    // Chain 1: 0..=idx_b
+    let c1_len = idx_b + 1
+    let c1x: Vec<f64> = Vec.with_capacity(c1_len)
+    let c1y: Vec<f64> = Vec.with_capacity(c1_len)
+    for i in 0..=idx_b {
+        c1x.push(xs[i])
+        c1y.push(ys[i])
+    }
+    let keep1: Vec<u8> = Vec.filled(c1_len, 0)
+    rdp_open_mark(c1x, c1y, tol, mut keep1)
+
+    // Chain 2: idx_b..n plus [0]
+    let c2_len = (n - idx_b) + 1
+    let c2x: Vec<f64> = Vec.with_capacity(c2_len)
+    let c2y: Vec<f64> = Vec.with_capacity(c2_len)
+    for i in idx_b..n {
+        c2x.push(xs[i])
+        c2y.push(ys[i])
+    }
+    c2x.push(xs[0])
+    c2y.push(ys[0])
+    let keep2: Vec<u8> = Vec.filled(c2_len, 0)
+    rdp_open_mark(c2x, c2y, tol, mut keep2)
+
+    let out_x: Vec<f64> = Vec.with_capacity(n)
+    let out_y: Vec<f64> = Vec.with_capacity(n)
+    for i in 0..(c1_len - 1) {
+        if keep1[i] != 0 {
+            out_x.push(c1x[i])
+            out_y.push(c1y[i])
+        }
+    }
+    for i in 0..(c2_len - 1) {
+        if keep2[i] != 0 {
+            out_x.push(c2x[i])
+            out_y.push(c2y[i])
+        }
+    }
+    if out_x.len() >= 3 {
+        (out_x, out_y)
+    } else {
+        (xs.to_vec(), ys.to_vec())
+    }
+}
+
+fn point_in_poly_slice(px: f64, py: f64, all_pts: [f64], start_pt: u64, count: u64) -> bool {
+    let inside = false
+    let j = count - 1
+    for i in 0..count {
+        let ii = (start_pt + i) * 2
+        let jj = (start_pt + j) * 2
+        let xi = all_pts[ii]
+        let yi = all_pts[ii + 1]
+        let xj = all_pts[jj]
+        let yj = all_pts[jj + 1]
+        if (yi > py) != (yj > py) {
+            if px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi {
+                inside = !inside
+            }
+        }
+        j = i
+    }
+    inside
+}
+
+fn push_seg(
+    mut seg_ax: Vec<f64>,
+    mut seg_ay: Vec<f64>,
+    mut seg_bx: Vec<f64>,
+    mut seg_by: Vec<f64>,
+    ax: f64,
+    ay: f64,
+    bx: f64,
+    by: f64,
+) {
+    seg_ax.push(ax)
+    seg_ay.push(ay)
+    seg_bx.push(bx)
+    seg_by.push(by)
+}
+
+pub fn extract_contours_impl(
+    field: [f32],
+    cols: u32,
+    rows: u32,
+    width_mm: f64,
+    height_mm: f64,
+    threshold: f64,
+    smooth_iterations: u32,
+    simplify_tol: f64,
+    custom_x: [f64],
+    custom_y: [f64],
+) -> ContourResult {
+    let cols_u64 = cols.to_u64()
+    let rows_u64 = rows.to_u64()
+    if cols == 0 || rows == 0 || field.len() < cols_u64 * rows_u64 {
+        return ContourResult {
+            points: []
+            loop_offsets: [0]
+            parent_idx: []
+            depth: []
+        }
+    }
+
+    let cell_w = width_mm / std.f64.max(1.0, (cols_u64 - 1).to_f64())
+    let cell_h = height_mm / std.f64.max(1.0, (rows_u64 - 1).to_f64())
+
+    let p_cols = cols_u64 + 2
+    let p_rows = rows_u64 + 2
+    let padded: Vec<f64> = Vec.filled(p_cols * p_rows, 0.0)
+    for r in 0..rows_u64 {
+        let src_row = r * cols_u64
+        let dst_row = (r + 1) * p_cols + 1
+        for c in 0..cols_u64 {
+            padded[dst_row + c] = field[src_row + c].to_f64()
+        }
+    }
+
+    let use_cx = custom_x.len() == cols_u64
+    let use_cy = custom_y.len() == rows_u64
+
+    let cx_arr: Vec<f64> = Vec.with_capacity(p_cols)
+    for pc in 0..p_cols {
+        if use_cx {
+            let idx = if pc == 0 {
+                0
+            } else if pc - 1 >= cols_u64 {
+                cols_u64 - 1
+            } else {
+                pc - 1
+            }
+            cx_arr.push(custom_x[idx])
+        } else {
+            let raw = (pc.to_f64() - 1.0) * cell_w
+            cx_arr.push(clamp_f64(raw, 0.0, width_mm))
+        }
+    }
+
+    let cy_arr: Vec<f64> = Vec.with_capacity(p_rows)
+    for pr in 0..p_rows {
+        if use_cy {
+            let idx = if pr == 0 {
+                0
+            } else if pr - 1 >= rows_u64 {
+                rows_u64 - 1
+            } else {
+                pr - 1
+            }
+            cy_arr.push(custom_y[idx])
+        } else {
+            let raw = (rows_u64.to_f64() - pr.to_f64()) * cell_h
+            cy_arr.push(clamp_f64(raw, 0.0, height_mm))
+        }
+    }
+
+    let seg_ax: Vec<f64> = Vec.with_capacity(cols_u64 * 4)
+    let seg_ay: Vec<f64> = Vec.with_capacity(cols_u64 * 4)
+    let seg_bx: Vec<f64> = Vec.with_capacity(cols_u64 * 4)
+    let seg_by: Vec<f64> = Vec.with_capacity(cols_u64 * 4)
+
+    for pr in 0..(p_rows - 1) {
+        let y_top = cy_arr[pr]
+        let y_bot = cy_arr[pr + 1]
+        let row0 = pr * p_cols
+        let row1 = (pr + 1) * p_cols
+        for pc in 0..(p_cols - 1) {
+            let v_tl = padded[row0 + pc]
+            let v_tr = padded[row0 + pc + 1]
+            let v_br = padded[row1 + pc + 1]
+            let v_bl = padded[row1 + pc]
+
+            let m0: u32 = if v_bl >= threshold { 1 } else { 0 }
+            let m1: u32 = if v_br >= threshold { 2 } else { 0 }
+            let m2: u32 = if v_tr >= threshold { 4 } else { 0 }
+            let m3: u32 = if v_tl >= threshold { 8 } else { 0 }
+            let mask = m0 | m1 | m2 | m3
+            if mask == 0 || mask == 15 {
+                continue
+            }
+
+            let x_l = cx_arr[pc]
+            let x_r = cx_arr[pc + 1]
+
+            // Edge midpoints interpolated at threshold
+            let eb_x = interp_coord(x_l, x_r, v_bl, v_br, threshold)
+            let eb_y = y_bot
+            let er_x = x_r
+            let er_y = interp_coord(y_bot, y_top, v_br, v_tr, threshold)
+            let et_x = interp_coord(x_l, x_r, v_tl, v_tr, threshold)
+            let et_y = y_top
+            let el_x = x_l
+            let el_y = interp_coord(y_bot, y_top, v_bl, v_tl, threshold)
+
+            match mask {
+                1 => push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, el_x, el_y, eb_x, eb_y)
+                2 => push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, eb_x, eb_y, er_x, er_y)
+                3 => push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, el_x, el_y, er_x, er_y)
+                4 => push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, er_x, er_y, et_x, et_y)
+                5 => {
+                    let avg = 0.25 * (v_tl + v_tr + v_br + v_bl)
+                    if avg >= threshold {
+                        push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, el_x, el_y, et_x, et_y)
+                        push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, er_x, er_y, eb_x, eb_y)
+                    } else {
+                        push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, el_x, el_y, eb_x, eb_y)
+                        push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, er_x, er_y, et_x, et_y)
+                    }
+                }
+                6 => push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, eb_x, eb_y, et_x, et_y)
+                7 => push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, el_x, el_y, et_x, et_y)
+                8 => push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, et_x, et_y, el_x, el_y)
+                9 => push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, et_x, et_y, eb_x, eb_y)
+                10 => {
+                    let avg = 0.25 * (v_tl + v_tr + v_br + v_bl)
+                    if avg >= threshold {
+                        push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, eb_x, eb_y, el_x, el_y)
+                        push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, et_x, et_y, er_x, er_y)
+                    } else {
+                        push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, eb_x, eb_y, er_x, er_y)
+                        push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, et_x, et_y, el_x, el_y)
+                    }
+                }
+                11 => push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, et_x, et_y, er_x, er_y)
+                12 => push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, er_x, er_y, el_x, el_y)
+                13 => push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, er_x, er_y, eb_x, eb_y)
+                14 => push_seg(mut seg_ax, mut seg_ay, mut seg_bx, mut seg_by, eb_x, eb_y, el_x, el_y)
+                _ => {}
+            }
+        }
+    }
+
+    let num_segs = seg_ax.len()
+    if num_segs == 0 {
+        return ContourResult {
+            points: []
+            loop_offsets: [0]
+            parent_idx: []
+            depth: []
+        }
+    }
+
+    // Open-addressed hash table from snapped endpoint key -> linked list of segment indices
+    let cap: u64 = 16
+    while cap < num_segs * 2 {
+        cap = cap << 1
+    }
+    let mask_cap = cap - 1
+    let ht_keys: Vec<u64> = Vec.filled(cap, 0)
+    let ht_used: Vec<u8> = Vec.filled(cap, 0)
+    let ht_head: Vec<i32> = Vec.filled(cap, -1)
+    let seg_next: Vec<i32> = Vec.filled(num_segs, -1)
+
+    for i in 0..num_segs {
+        let k = snap_key(seg_ax[i], seg_ay[i])
+        let slot = hash_u64(k) & mask_cap
+        while ht_used[slot] != 0 && ht_keys[slot] != k {
+            slot = (slot + 1) & mask_cap
+        }
+        if ht_used[slot] == 0 {
+            ht_used[slot] = 1
+            ht_keys[slot] = k
+        }
+        seg_next[i] = ht_head[slot]
+        ht_head[slot] = i.to_i32()
+    }
+
+    let used_seg: Vec<u8> = Vec.filled(num_segs, 0)
+    let min_area = std.f64.max(0.02, 0.25 * cell_w * cell_h)
+
+    let unsorted_pts: Vec<f64> = Vec.with_capacity(num_segs * 2)
+    let u_starts: Vec<u64> = []
+    let u_lens: Vec<u64> = []
+    let u_areas: Vec<f64> = []
+
+    let raw_x: Vec<f64> = Vec.with_capacity(128)
+    let raw_y: Vec<f64> = Vec.with_capacity(128)
+
+    for i in 0..num_segs {
+        if used_seg[i] != 0 {
+            continue
+        }
+        raw_x.clear()
+        raw_y.clear()
+        let cur: i32 = i.to_i32()
+        let safety: u64 = 0
+        while cur >= 0 && safety < num_segs + 2 {
+            let cu = cur.to_u64()
+            if used_seg[cu] != 0 {
+                break
+            }
+            used_seg[cu] = 1
+            raw_x.push(seg_ax[cu])
+            raw_y.push(seg_ay[cu])
+
+            let kb = snap_key(seg_bx[cu], seg_by[cu])
+            let slot = hash_u64(kb) & mask_cap
+            while ht_used[slot] != 0 && ht_keys[slot] != kb {
+                slot = (slot + 1) & mask_cap
+            }
+            let next_cur: i32 = -1
+            if ht_used[slot] != 0 {
+                let node = ht_head[slot]
+                while node >= 0 {
+                    let nu = node.to_u64()
+                    if used_seg[nu] == 0 {
+                        next_cur = node
+                        break
+                    }
+                    node = seg_next[nu]
+                }
+            }
+            cur = next_cur
+            safety += 1
+        }
+
+        if raw_x.len() < 3 {
+            continue
+        }
+
+        let (sm_x, sm_y) = smooth_closed(raw_x, raw_y, smooth_iterations, width_mm, height_mm)
+        let (sp_x, sp_y) = simplify_closed(sm_x, sm_y, simplify_tol)
+        let area = signed_area(sp_x, sp_y)
+        let abs_area = std.f64.abs(area)
+        let sp_len = sp_x.len()
+        if sp_len >= 3 && abs_area >= min_area {
+            let start_pt = unsorted_pts.len() / 2
+            if area < 0.0 {
+                // Reverse to ensure CCW winding
+                for k in 0..sp_len {
+                    let idx = sp_len - 1 - k
+                    unsorted_pts.push(sp_x[idx])
+                    unsorted_pts.push(sp_y[idx])
+                }
+            } else {
+                for k in 0..sp_len {
+                    unsorted_pts.push(sp_x[k])
+                    unsorted_pts.push(sp_y[k])
+                }
+            }
+            u_starts.push(start_pt)
+            u_lens.push(sp_len)
+            u_areas.push(abs_area)
+        }
+    }
+
+    let num_loops = u_areas.len()
+    if num_loops == 0 {
+        return ContourResult {
+            points: []
+            loop_offsets: [0]
+            parent_idx: []
+            depth: []
+        }
+    }
+
+    // Sort loop indices by descending area
+    let order: Vec<u64> = Vec.with_capacity(num_loops)
+    for i in 0..num_loops {
+        order.push(i)
+    }
+    order.sort_by { a, b =>
+        let aa = u_areas[a]
+        let ab = u_areas[b]
+        if aa > ab {
+            Ordering.Less
+        } else if aa < ab {
+            Ordering.Greater
+        } else {
+            Ordering.Equal
+        }
+    }
+
+    // Pack sorted loops and compute per-loop bounding boxes
+    let points: Vec<f64> = Vec.with_capacity(unsorted_pts.len())
+    let loop_offsets: Vec<u32> = Vec.with_capacity(num_loops + 1)
+    let areas: Vec<f64> = Vec.with_capacity(num_loops)
+    let min_xs: Vec<f64> = Vec.with_capacity(num_loops)
+    let min_ys: Vec<f64> = Vec.with_capacity(num_loops)
+    let max_xs: Vec<f64> = Vec.with_capacity(num_loops)
+    let max_ys: Vec<f64> = Vec.with_capacity(num_loops)
+
+    loop_offsets.push(0)
+    for i in 0..num_loops {
+        let src = order[i]
+        let st = u_starts[src]
+        let ln = u_lens[src]
+        let mn_x = std.f64.INFINITY
+        let mn_y = std.f64.INFINITY
+        let mx_x = std.f64.NEG_INFINITY
+        let mx_y = std.f64.NEG_INFINITY
+        for k in 0..ln {
+            let p_idx = (st + k) * 2
+            let px = unsorted_pts[p_idx]
+            let py = unsorted_pts[p_idx + 1]
+            points.push(px)
+            points.push(py)
+            if px < mn_x { mn_x = px }
+            if py < mn_y { mn_y = py }
+            if px > mx_x { mx_x = px }
+            if py > mx_y { mx_y = py }
+        }
+        loop_offsets.push((points.len() / 2).to_u32())
+        areas.push(u_areas[src])
+        min_xs.push(mn_x)
+        min_ys.push(mn_y)
+        max_xs.push(mx_x)
+        max_ys.push(mx_y)
+    }
+
+    // Spatial-grid + bbox-pruned nesting (O(N) average instead of O(N^2))
+    let grid_dim: u64 = 32
+    let grid_cells = grid_dim * grid_dim
+    let cell_head: Vec<i32> = Vec.filled(grid_cells, -1)
+    let node_loop: Vec<u32> = Vec.with_capacity(num_loops * 2)
+    let node_next: Vec<i32> = Vec.with_capacity(num_loops * 2)
+    let large_loops: Vec<u32> = []
+
+    let inv_w = if width_mm > 1e-9 { grid_dim.to_f64() / width_mm } else { 0.0 }
+    let inv_h = if height_mm > 1e-9 { grid_dim.to_f64() / height_mm } else { 0.0 }
+
+    let parent_idx: Vec<i32> = Vec.filled(num_loops, -1)
+    let depth: Vec<i32> = Vec.filled(num_loops, 0)
+
+    for i in 0..num_loops {
+        let p0 = loop_offsets[i].to_u64() * 2
+        let sx = points[p0]
+        let sy = points[p0 + 1]
+
+        let gx_raw = std.f64.floor(sx * inv_w).to_i64()
+        let gy_raw = std.f64.floor(sy * inv_h).to_i64()
+        let gx: u64 = if gx_raw < 0 {
+            0
+        } else if gx_raw >= grid_dim.to_i64() {
+            grid_dim - 1
+        } else {
+            gx_raw.to_u64()
+        }
+        let gy: u64 = if gy_raw < 0 {
+            0
+        } else if gy_raw >= grid_dim.to_i64() {
+            grid_dim - 1
+        } else {
+            gy_raw.to_u64()
+        }
+
+        let best_parent: i32 = -1
+        let best_area = std.f64.INFINITY
+
+        // Check loops in this grid cell (inserted in ascending order of j, prepended so newest/smallest first)
+        let node = cell_head[gy * grid_dim + gx]
+        while node >= 0 {
+            let nu = node.to_u64()
+            let j = node_loop[nu].to_u64()
+            let aj = areas[j]
+            if aj < best_area
+                && sx >= min_xs[j]
+                && sx <= max_xs[j]
+                && sy >= min_ys[j]
+                && sy <= max_ys[j]
+            {
+                let j_st = loop_offsets[j].to_u64()
+                let j_ln = loop_offsets[j + 1].to_u64() - j_st
+                if point_in_poly_slice(sx, sy, points, j_st, j_ln) {
+                    best_area = aj
+                    best_parent = j.to_i32()
+                }
+            }
+            node = node_next[nu]
+        }
+
+        // Check large loops (reverse order: smallest area first)
+        let ll_len = large_loops.len()
+        for rev in 0..ll_len {
+            let j = large_loops[ll_len - 1 - rev].to_u64()
+            let aj = areas[j]
+            if aj >= best_area {
+                break
+            }
+            if sx >= min_xs[j]
+                && sx <= max_xs[j]
+                && sy >= min_ys[j]
+                && sy <= max_ys[j]
+            {
+                let j_st = loop_offsets[j].to_u64()
+                let j_ln = loop_offsets[j + 1].to_u64() - j_st
+                if point_in_poly_slice(sx, sy, points, j_st, j_ln) {
+                    best_area = aj
+                    best_parent = j.to_i32()
+                    break
+                }
+            }
+        }
+
+        if best_parent >= 0 {
+            parent_idx[i] = best_parent
+            depth[i] = depth[best_parent.to_u64()] + 1
+        }
+
+        // Insert loop i into spatial grid or large_loops
+        let x0_raw = std.f64.floor(min_xs[i] * inv_w).to_i64()
+        let x1_raw = std.f64.floor(max_xs[i] * inv_w).to_i64()
+        let y0_raw = std.f64.floor(min_ys[i] * inv_h).to_i64()
+        let y1_raw = std.f64.floor(max_ys[i] * inv_h).to_i64()
+        let gx0: u64 = if x0_raw < 0 { 0 } else if x0_raw >= grid_dim.to_i64() { grid_dim - 1 } else { x0_raw.to_u64() }
+        let gx1: u64 = if x1_raw < 0 { 0 } else if x1_raw >= grid_dim.to_i64() { grid_dim - 1 } else { x1_raw.to_u64() }
+        let gy0: u64 = if y0_raw < 0 { 0 } else if y0_raw >= grid_dim.to_i64() { grid_dim - 1 } else { y0_raw.to_u64() }
+        let gy1: u64 = if y1_raw < 0 { 0 } else if y1_raw >= grid_dim.to_i64() { grid_dim - 1 } else { y1_raw.to_u64() }
+
+        let span_cells = (gx1 - gx0 + 1) * (gy1 - gy0 + 1)
+        if span_cells > 128 {
+            large_loops.push(i.to_u32())
+        } else {
+            for cy in gy0..=gy1 {
+                let row_off = cy * grid_dim
+                for cx in gx0..=gx1 {
+                    let cell_idx = row_off + cx
+                    let new_node = node_loop.len().to_i32()
+                    node_loop.push(i.to_u32())
+                    node_next.push(cell_head[cell_idx])
+                    cell_head[cell_idx] = new_node
+                }
+            }
+        }
+    }
+
+    ContourResult {
+        points
+        loop_offsets
+        parent_idx
+        depth
+    }
+}
