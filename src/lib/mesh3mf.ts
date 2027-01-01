@@ -104,7 +104,9 @@ export const DEFAULT_CONNECTOR_DRAW_MM = 0.15;
 export const DEFAULT_CONNECTOR_POCKET_DEPTH_MM = 2.2;
 export const DEFAULT_CONNECTOR_PROUD_MM = 0.6;
 export const DEFAULT_CONNECTOR_RIB_HEIGHT_MM = 2.8;
-export const DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM = 0.15;
+export const DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM = 0;
+export const SEAM_REAR_RELIEF_MM = 0.1;
+export const TAB_SLOT_LEAD_IN_MM = 0.3;
 export const CONNECTOR_MIN_BLACK_FLOOR_MM = 0.6;
 export const CONNECTOR_POCKET_LEN_MM = 12.0;
 export const CONNECTOR_KEY_HALF_LEN_MM = 11.5;
@@ -882,66 +884,104 @@ export function computeContentAwareSeamCuts(
 
   const evalRow = (r: number) => {
     let lumSum = 0;
-    let detailSum = 0;
+    let alongSum = 0;
+    let crossSum = 0;
     for (let c = 0; c < processed.cols; c++) {
       const l = lumAt(r, c);
       lumSum += l;
-      const gx = Math.abs(lumAt(r, c + 1) - lumAt(r, c - 1));
-      const gy = Math.abs(l - lumAt(r - 1, c)) + Math.abs(lumAt(r + 1, c) - l);
-      detailSum += (gx + gy) / 3;
+      const gx = Math.abs(lumAt(r, c + 1) - lumAt(r, c - 1)) * 0.5;
+      const gy = Math.abs(lumAt(r + 1, c) - lumAt(r - 1, c));
+      alongSum += gx;
+      crossSum += gy;
     }
+    const meanLum = lumSum / processed.cols;
+    const alongDetail = alongSum / processed.cols;
+    const crossEdge = crossSum / processed.cols;
     return {
-      meanLum: lumSum / processed.cols,
-      detailEnergy: detailSum / processed.cols,
+      meanLum,
+      detailEnergy: alongDetail,
+      crossEdge,
     };
   };
 
   const evalCol = (localC: number) => {
     const srcC = isFaceDown ? processed.cols - 1 - localC : localC;
     let lumSum = 0;
-    let detailSum = 0;
+    let alongSum = 0;
+    let crossSum = 0;
     for (let r = 0; r < processed.rows; r++) {
       const l = lumAt(r, srcC);
       lumSum += l;
-      const gy = Math.abs(lumAt(r + 1, srcC) - lumAt(r - 1, srcC));
-      const gx = Math.abs(l - lumAt(r, srcC - 1)) + Math.abs(lumAt(r, srcC + 1) - l);
-      detailSum += (gx + gy) / 3;
+      const gy = Math.abs(lumAt(r + 1, srcC) - lumAt(r - 1, srcC)) * 0.5;
+      const gx = Math.abs(lumAt(r, srcC + 1) - lumAt(r, srcC - 1));
+      alongSum += gy;
+      crossSum += gx;
     }
+    const meanLum = lumSum / processed.rows;
+    const alongDetail = alongSum / processed.rows;
+    const crossEdge = crossSum / processed.rows;
     return {
-      meanLum: lumSum / processed.rows,
-      detailEnergy: detailSum / processed.rows,
+      meanLum,
+      detailEnergy: alongDetail,
+      crossEdge,
     };
   };
+
+  const scoreLine = (m: { meanLum: number; detailEnergy: number; crossEdge: number }) =>
+    0.68 * m.meanLum + 0.22 * m.detailEnergy + 0.18 * (1 - Math.min(1, m.crossEdge));
 
   const rowCuts: number[] = [0];
   const colCuts: number[] = [0];
   const seams: SeamVisibilityMetric[] = [];
-  const maxPlateSpan =
-    options?.plateWidthMm && options?.plateHeightMm
-      ? Math.max(options.plateWidthMm, options.plateHeightMm) - 16
-      : Infinity;
+  let maxPlateSpanX = Infinity;
+  let maxPlateSpanY = Infinity;
+  if (options?.plateWidthMm && options?.plateHeightMm) {
+    const usableW = Math.max(40, options.plateWidthMm - 16);
+    const usableH = Math.max(40, options.plateHeightMm - 16);
+    const fitsNormal =
+      processed.widthMm / segCols <= usableW + 1e-6 &&
+      processed.heightMm / segRows <= usableH + 1e-6;
+    const fitsRotated =
+      processed.widthMm / segCols <= usableH + 1e-6 &&
+      processed.heightMm / segRows <= usableW + 1e-6;
+    if (fitsNormal && !fitsRotated) {
+      maxPlateSpanX = usableW;
+      maxPlateSpanY = usableH;
+    } else if (fitsRotated && !fitsNormal) {
+      maxPlateSpanX = usableH;
+      maxPlateSpanY = usableW;
+    } else {
+      const maxSpan = Math.max(usableW, usableH);
+      maxPlateSpanX = maxSpan;
+      maxPlateSpanY = maxSpan;
+    }
+  }
 
   const cellMmY = processed.heightMm / totalCellsY;
   const minSegCellsY = Math.max(
     1,
     Math.ceil(Math.min(40, (processed.heightMm / segRows) * 0.6) / cellMmY)
   );
-  const maxSegCellsY = Number.isFinite(maxPlateSpan)
-    ? Math.max(minSegCellsY, Math.floor(maxPlateSpan / cellMmY))
+  const maxSegCellsY = Number.isFinite(maxPlateSpanY)
+    ? Math.max(minSegCellsY, Math.floor(maxPlateSpanY / cellMmY))
     : totalCellsY;
   const winCellsY = Math.round(windowMm / cellMmY);
 
   for (let i = 1; i < segRows; i++) {
     const nom = Math.floor((i * totalCellsY) / segRows);
     const prev = rowCuts[rowCuts.length - 1];
-    const minCut = Math.max(prev + minSegCellsY, nom - winCellsY);
+    const minCut = Math.max(
+      prev + minSegCellsY,
+      totalCellsY - (segRows - i) * maxSegCellsY,
+      nom - winCellsY
+    );
     const maxCut = Math.min(
       totalCellsY - (segRows - i) * minSegCellsY,
       prev + maxSegCellsY,
       nom + winCellsY
     );
     const nomMetrics = evalRow(nom);
-    const nomScore = 0.7 * nomMetrics.meanLum + 0.3 * nomMetrics.detailEnergy;
+    const nomScore = scoreLine(nomMetrics);
 
     let chosen = nom;
     let chosenMetrics = nomMetrics;
@@ -952,14 +992,14 @@ export function computeContentAwareSeamCuts(
       for (let cand = minCut; cand <= maxCut; cand++) {
         const m = evalRow(cand);
         const centerPenalty = 0.002 * (Math.abs(cand - nom) / Math.max(1, winCellsY));
-        const score = 0.7 * m.meanLum + 0.3 * m.detailEnergy + centerPenalty;
+        const score = scoreLine(m) + centerPenalty;
         if (score < chosenScore) {
           chosenScore = score;
           chosen = cand;
           chosenMetrics = m;
         }
       }
-      chosenScore = 0.7 * chosenMetrics.meanLum + 0.3 * chosenMetrics.detailEnergy;
+      chosenScore = scoreLine(chosenMetrics);
     }
 
     rowCuts.push(chosen);
@@ -991,22 +1031,26 @@ export function computeContentAwareSeamCuts(
     1,
     Math.ceil(Math.min(40, (processed.widthMm / segCols) * 0.6) / cellMmX)
   );
-  const maxSegCellsX = Number.isFinite(maxPlateSpan)
-    ? Math.max(minSegCellsX, Math.floor(maxPlateSpan / cellMmX))
+  const maxSegCellsX = Number.isFinite(maxPlateSpanX)
+    ? Math.max(minSegCellsX, Math.floor(maxPlateSpanX / cellMmX))
     : totalCellsX;
   const winCellsX = Math.round(windowMm / cellMmX);
 
   for (let j = 1; j < segCols; j++) {
     const nom = Math.floor((j * totalCellsX) / segCols);
     const prev = colCuts[colCuts.length - 1];
-    const minCut = Math.max(prev + minSegCellsX, nom - winCellsX);
+    const minCut = Math.max(
+      prev + minSegCellsX,
+      totalCellsX - (segCols - j) * maxSegCellsX,
+      nom - winCellsX
+    );
     const maxCut = Math.min(
       totalCellsX - (segCols - j) * minSegCellsX,
       prev + maxSegCellsX,
       nom + winCellsX
     );
     const nomMetrics = evalCol(nom);
-    const nomScore = 0.7 * nomMetrics.meanLum + 0.3 * nomMetrics.detailEnergy;
+    const nomScore = scoreLine(nomMetrics);
 
     let chosen = nom;
     let chosenMetrics = nomMetrics;
@@ -1017,14 +1061,14 @@ export function computeContentAwareSeamCuts(
       for (let cand = minCut; cand <= maxCut; cand++) {
         const m = evalCol(cand);
         const centerPenalty = 0.002 * (Math.abs(cand - nom) / Math.max(1, winCellsX));
-        const score = 0.7 * m.meanLum + 0.3 * m.detailEnergy + centerPenalty;
+        const score = scoreLine(m) + centerPenalty;
         if (score < chosenScore) {
           chosenScore = score;
           chosen = cand;
           chosenMetrics = m;
         }
       }
-      chosenScore = 0.7 * chosenMetrics.meanLum + 0.3 * chosenMetrics.detailEnergy;
+      chosenScore = scoreLine(chosenMetrics);
     }
 
     colCuts.push(chosen);
@@ -1649,10 +1693,19 @@ class MeshAccumulator {
     const zMaleEnd = Math.min(slabTopZ, zMaleStart + lapDepth);
     const zFemaleStart = slabBottomZ;
     const zFemaleEnd = Math.min(slabTopZ, slabBottomZ + lapDepth + lapClearance);
-    const vLugExtra = enableShiplap ? Math.min(0.32, Math.max(0, slabTopZ - zMaleEnd)) : 0;
-    const zLugEnd = Math.min(slabTopZ, zMaleEnd + vLugExtra);
+    const vLugHalf = enableShiplap ? Math.min(0.2, Math.max(0, (slabTopZ - zMaleEnd) * 0.5)) : 0;
+    const zLugPeak = Math.min(slabTopZ, zMaleEnd + vLugHalf);
+    const rearRelief =
+      !enableShiplap && slabThickness >= 0.4
+        ? Math.min(SEAM_REAR_RELIEF_MM, slabThickness * 0.15)
+        : 0;
+    const zRearReliefStart = round4(slabTopZ - rearRelief);
+    const rearReliefAtZ = (z: number): number => {
+      if (rearRelief <= 1e-6 || z <= zRearReliefStart + 1e-6) return 0;
+      return Math.min(rearRelief, z - zRearReliefStart);
+    };
     const lapUAtZ = (z: number, isMale: boolean): number => {
-      if (!enableShiplap || lapDepth <= 1e-5) return 0;
+      if (!enableShiplap || lapDepth <= 1e-5) return rearReliefAtZ(z);
       if (isMale) {
         if (z <= zMaleStart + 1e-6) return 0;
         if (z >= zMaleEnd - 1e-6) return -lapDepth;
@@ -1663,17 +1716,12 @@ class MeshAccumulator {
       return (lapDepth + lapClearance) * ((z - zFemaleStart) / Math.max(1e-6, zFemaleEnd - zFemaleStart));
     };
     const lapLugUAtZ = (z: number, isLug: boolean): number => {
-      if (!enableShiplap || lapDepth <= 1e-5) return vRegUAtZ(z, isLug);
-      if (isLug) {
-        const maxMale = lapDepth + vLugExtra;
-        if (z <= zMaleStart + 1e-6) return 0;
-        if (z >= zLugEnd - 1e-6) return -maxMale;
-        return -maxMale * ((z - zMaleStart) / Math.max(1e-6, zLugEnd - zMaleStart));
-      }
-      const maxFemale = lapDepth + lapClearance + vLugExtra;
-      if (z <= zFemaleStart + 1e-6) return 0;
-      if (z >= zLugEnd - 1e-6) return maxFemale;
-      return maxFemale * ((z - zFemaleStart) / Math.max(1e-6, zLugEnd - zFemaleStart));
+      if (!enableShiplap || lapDepth <= 1e-5) return rearReliefAtZ(z) + vRegUAtZ(z, isLug);
+      const base = lapUAtZ(z, isLug);
+      if (vLugHalf <= 1e-5 || z <= zMaleEnd + 1e-6 || z >= slabTopZ - 1e-6) return base;
+      const tri = 1 - Math.abs(z - zLugPeak) / Math.max(1e-6, vLugHalf);
+      const extra = Math.max(0, tri) * vLugHalf;
+      return isLug ? base - extra : base + extra;
     };
     const hasSeamOnSide = (side: 'bot' | 'right' | 'top' | 'left'): boolean =>
       (side === 'bot' && opts.hasBot) ||
@@ -1681,7 +1729,7 @@ class MeshAccumulator {
       (side === 'left' && opts.hasLeft) ||
       (side === 'right' && opts.hasRight);
     const edgeLapU = (side: 'bot' | 'right' | 'top' | 'left', z: number): number => {
-      if (!enableShiplap || !hasSeamOnSide(side)) return 0;
+      if (!hasSeamOnSide(side)) return 0;
       return lapUAtZ(z, side === 'bot' || side === 'right');
     };
     const cornerAtZ = (ei: number, z: number): Point2D => {
@@ -1891,11 +1939,11 @@ class MeshAccumulator {
             }
           } else if (feat.kind === 'lug' || feat.kind === 'socket') {
             const isLug = feat.kind === 'lug';
-            const wBase = isLug ? 2.6 : 2.75;
+            const wBase = isLug ? 2.6 : 2.78;
             const wTip = enableShiplap
               ? isLug
                 ? 2.15
-                : 2.25
+                : 2.33
               : Math.max(0.8, wBase - (isLug ? pLug : pSocket));
             const uTip = lapLugUAtZ(z, isLug);
             pts.push(
@@ -1935,11 +1983,11 @@ class MeshAccumulator {
             );
           } else if (feat.kind === 'lug' || feat.kind === 'socket') {
             const isLug = feat.kind === 'lug';
-            const wBase = isLug ? 2.6 : 2.75;
+            const wBase = isLug ? 2.6 : 2.78;
             const wTip = enableShiplap
               ? isLug
                 ? 2.15
-                : 2.25
+                : 2.33
               : Math.max(0.8, wBase - (isLug ? pLug : pSocket));
             const uTip = lapLugUAtZ(z, isLug);
             pts.push(
@@ -2052,7 +2100,9 @@ class MeshAccumulator {
 
     const rawSlabZs = [slabBottomZ, slabTopZ, vRegBotZ, vRegMidZ];
     if (enableShiplap) {
-      rawSlabZs.push(zMaleStart, zMaleEnd, zFemaleStart, zFemaleEnd, zLugEnd);
+      rawSlabZs.push(zMaleStart, zMaleEnd, zFemaleStart, zFemaleEnd, zLugPeak);
+    } else if (rearRelief > 1e-5 && zRearReliefStart > slabBottomZ + 1e-4) {
+      rawSlabZs.push(zRearReliefStart);
     }
     if (pocketFloorZ > slabBottomZ + 1e-5 && pocketFloorZ < slabTopZ - 1e-5) {
       rawSlabZs.push(pocketFloorZ);
@@ -2201,10 +2251,19 @@ class MeshAccumulator {
     const zMaleEnd = Math.min(slabTopZ, zMaleStart + lapDepth);
     const zFemaleStart = slabBottomZ;
     const zFemaleEnd = Math.min(slabTopZ, slabBottomZ + lapDepth + lapClearance);
-    const vLugExtra = enableShiplap ? Math.min(0.32, Math.max(0, slabTopZ - zMaleEnd)) : 0;
-    const zLugEnd = Math.min(slabTopZ, zMaleEnd + vLugExtra);
+    const vLugHalf = enableShiplap ? Math.min(0.2, Math.max(0, (slabTopZ - zMaleEnd) * 0.5)) : 0;
+    const zLugPeak = Math.min(slabTopZ, zMaleEnd + vLugHalf);
+    const rearRelief =
+      !enableShiplap && slabThickness >= 0.4
+        ? Math.min(SEAM_REAR_RELIEF_MM, slabThickness * 0.15)
+        : 0;
+    const zRearReliefStart = round4(slabTopZ - rearRelief);
+    const rearReliefAtZ = (z: number): number => {
+      if (rearRelief <= 1e-6 || z <= zRearReliefStart + 1e-6) return 0;
+      return Math.min(rearRelief, z - zRearReliefStart);
+    };
     const lapUAtZ = (z: number, isMale: boolean): number => {
-      if (!enableShiplap || lapDepth <= 1e-5) return 0;
+      if (!enableShiplap || lapDepth <= 1e-5) return rearReliefAtZ(z);
       if (isMale) {
         if (z <= zMaleStart + 1e-6) return 0;
         if (z >= zMaleEnd - 1e-6) return -lapDepth;
@@ -2215,17 +2274,12 @@ class MeshAccumulator {
       return (lapDepth + lapClearance) * ((z - zFemaleStart) / Math.max(1e-6, zFemaleEnd - zFemaleStart));
     };
     const lapLugUAtZ = (z: number, isLug: boolean): number => {
-      if (!enableShiplap || lapDepth <= 1e-5) return vRegUAtZ(z, isLug);
-      if (isLug) {
-        const maxMale = lapDepth + vLugExtra;
-        if (z <= zMaleStart + 1e-6) return 0;
-        if (z >= zLugEnd - 1e-6) return -maxMale;
-        return -maxMale * ((z - zMaleStart) / Math.max(1e-6, zLugEnd - zMaleStart));
-      }
-      const maxFemale = lapDepth + lapClearance + vLugExtra;
-      if (z <= zFemaleStart + 1e-6) return 0;
-      if (z >= zLugEnd - 1e-6) return maxFemale;
-      return maxFemale * ((z - zFemaleStart) / Math.max(1e-6, zLugEnd - zFemaleStart));
+      if (!enableShiplap || lapDepth <= 1e-5) return rearReliefAtZ(z) + vRegUAtZ(z, isLug);
+      const base = lapUAtZ(z, isLug);
+      if (vLugHalf <= 1e-5 || z <= zMaleEnd + 1e-6 || z >= slabTopZ - 1e-6) return base;
+      const tri = 1 - Math.abs(z - zLugPeak) / Math.max(1e-6, vLugHalf);
+      const extra = Math.max(0, tri) * vLugHalf;
+      return isLug ? base - extra : base + extra;
     };
     const hasSeamOnSide = (side: 'bot' | 'right' | 'top' | 'left'): boolean =>
       (side === 'bot' && opts.hasBot) ||
@@ -2233,7 +2287,7 @@ class MeshAccumulator {
       (side === 'left' && opts.hasLeft) ||
       (side === 'right' && opts.hasRight);
     const edgeLapU = (side: 'bot' | 'right' | 'top' | 'left', z: number): number => {
-      if (!enableShiplap || !hasSeamOnSide(side)) return 0;
+      if (!hasSeamOnSide(side)) return 0;
       return lapUAtZ(z, side === 'bot' || side === 'right');
     };
     const cornerAtZ = (ei: number, z: number): Point2D => {
@@ -2254,6 +2308,10 @@ class MeshAccumulator {
     const zLipBot = round4(
       pocketFloorZ + Math.min(rawCavityH, Math.max(0.2, pocketDepthMm - 0.4))
     );
+    const leadInH = round4(
+      Math.min(TAB_SLOT_LEAD_IN_MM, Math.max(0, (effectiveBossTopZ - zLipBot) * 0.4))
+    );
+    const zLeadStart = round4(effectiveBossTopZ - leadInH);
     const clr = Math.max(0.05, Math.min(0.45, slotWallClearanceMm));
 
     type EdgeFeature = {
@@ -2404,16 +2462,21 @@ class MeshAccumulator {
       dir: number,
       feat: EdgeFeature,
       zone: 'lower' | 'upper',
-      uEdge: number
+      uEdge: number,
+      leadIn = 0
     ): Point2D[] => {
       const d = slotDimsFor(feat);
-      const m0 = toXY(side, feat.pos - dir * d.wThroat, uEdge);
-      const m1 = toXY(side, feat.pos + dir * d.wThroat, uEdge);
+      const maxWFlare = Math.max(0, d.bossHalfW - 0.5 - (tabStyle === 'tab-hook' ? d.wThroat : d.wHead));
+      const maxUFlare = Math.max(0, d.bossDepthU - 0.5 - d.uEnd);
+      const fl = zone === 'upper' ? Math.max(0, Math.min(leadIn, maxWFlare, maxUFlare)) : 0;
+      const wThroat = d.wThroat + fl;
+      const m0 = toXY(side, feat.pos - dir * wThroat, uEdge);
+      const m1 = toXY(side, feat.pos + dir * wThroat, uEdge);
       if (tabStyle === 'tab-hook') {
-        const t0 = toXY(side, feat.pos - dir * d.wThroat, d.uThroat);
-        const t1 = toXY(side, feat.pos + dir * d.wThroat, d.uThroat);
-        const c0 = toXY(side, feat.pos - dir * d.wThroat, d.uEnd);
-        const c1 = toXY(side, feat.pos + dir * d.wThroat, d.uEnd);
+        const t0 = toXY(side, feat.pos - dir * wThroat, d.uThroat);
+        const t1 = toXY(side, feat.pos + dir * wThroat, d.uThroat);
+        const c0 = toXY(side, feat.pos - dir * wThroat, d.uEnd + fl);
+        const c1 = toXY(side, feat.pos + dir * wThroat, d.uEnd + fl);
         if (zone === 'upper') {
           return [m0, t0, c0, c1, t1, m1];
         }
@@ -2423,12 +2486,14 @@ class MeshAccumulator {
         const r1 = toXY(side, feat.pos + dir * d.wRecess, d.uThroat);
         return [m0, t0, r0, e0, c0, c1, e1, r1, t1, m1];
       }
-      const n0 = toXY(side, feat.pos - dir * d.wThroat, d.uNeck);
-      const n1 = toXY(side, feat.pos + dir * d.wThroat, d.uNeck);
-      const h0 = toXY(side, feat.pos - dir * d.wHead, d.uEnd);
-      const h1 = toXY(side, feat.pos + dir * d.wHead, d.uEnd);
-      const b0 = toXY(side, feat.pos - dir * d.wBay, d.uEnd);
-      const b1 = toXY(side, feat.pos + dir * d.wBay, d.uEnd);
+      const wHead = d.wHead + fl;
+      const wBay = Math.min(wHead - 0.2, d.wBay + fl);
+      const n0 = toXY(side, feat.pos - dir * wThroat, d.uNeck);
+      const n1 = toXY(side, feat.pos + dir * wThroat, d.uNeck);
+      const h0 = toXY(side, feat.pos - dir * wHead, d.uEnd + fl);
+      const h1 = toXY(side, feat.pos + dir * wHead, d.uEnd + fl);
+      const b0 = toXY(side, feat.pos - dir * wBay, d.uEnd + fl);
+      const b1 = toXY(side, feat.pos + dir * wBay, d.uEnd + fl);
       if (zone === 'upper') {
         return [m0, n0, h0, b0, b1, h1, n1, m1];
       }
@@ -2437,8 +2502,14 @@ class MeshAccumulator {
       return [m0, n0, h0, b0, k0, k1, b1, h1, n1, m1];
     };
 
+    const leadInAtZ = (z: number): number => {
+      if (leadInH <= 1e-4 || z <= zLeadStart + 1e-5) return 0;
+      return Math.min(leadInH, z - zLeadStart);
+    };
+
     const buildLoop = (zone: 'none' | 'lower' | 'upper', z: number): Point2D[] => {
       const pts: Point2D[] = [];
+      const fl = !hasBoss && zone === 'upper' ? leadInAtZ(z) : 0;
       for (let ei = 0; ei < 4; ei++) {
         const side = edges[ei];
         const dir = side === 'bot' || side === 'right' ? 1 : -1;
@@ -2454,16 +2525,16 @@ class MeshAccumulator {
                 toXY(side, feat.pos + dir * d.wThroat, uEdge)
               );
             } else {
-              pts.push(...slotInnerPts(side, dir, feat, zone, uEdge));
+              pts.push(...slotInnerPts(side, dir, feat, zone, uEdge, fl));
             }
             if (hasBoss) pts.push(toXY(side, feat.pos + dir * d.bossHalfW, uEdge));
           } else if (feat.kind === 'lug' || feat.kind === 'socket') {
             const isLug = feat.kind === 'lug';
-            const wBase = isLug ? 2.6 : 2.75;
+            const wBase = isLug ? 2.6 : 2.78;
             const wTip = enableShiplap
               ? isLug
                 ? 2.15
-                : 2.25
+                : 2.33
               : Math.max(0.8, wBase - (isLug ? pLug : pSocket));
             const uTip = lapLugUAtZ(z, isLug);
             pts.push(
@@ -2503,11 +2574,11 @@ class MeshAccumulator {
             );
           } else if (feat.kind === 'lug' || feat.kind === 'socket') {
             const isLug = feat.kind === 'lug';
-            const wBase = isLug ? 2.6 : 2.75;
+            const wBase = isLug ? 2.6 : 2.78;
             const wTip = enableShiplap
               ? isLug
                 ? 2.15
-                : 2.25
+                : 2.33
               : Math.max(0.8, wBase - (isLug ? pLug : pSocket));
             const uTip = lapLugUAtZ(z, isLug);
             pts.push(
@@ -2553,11 +2624,12 @@ class MeshAccumulator {
 
     const buildBossULoop = (
       ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature },
-      zone: 'lower' | 'upper'
+      zone: 'lower' | 'upper',
+      leadIn = 0
     ): Point2D[] => {
       const d = slotDimsFor(ref.feat);
       const uFront = edgeLapU(ref.side, slabTopZ);
-      const inner = slotInnerPts(ref.side, ref.dir, ref.feat, zone, uFront);
+      const inner = slotInnerPts(ref.side, ref.dir, ref.feat, zone, uFront, leadIn);
       return [
         toXY(ref.side, ref.feat.pos - ref.dir * d.bossHalfW, uFront),
         ...inner,
@@ -2625,13 +2697,18 @@ class MeshAccumulator {
 
     const rawSlabZs = [slabBottomZ, slabTopZ, vRegBotZ, vRegMidZ];
     if (enableShiplap) {
-      rawSlabZs.push(zMaleStart, zMaleEnd, zFemaleStart, zFemaleEnd, zLugEnd);
+      rawSlabZs.push(zMaleStart, zMaleEnd, zFemaleStart, zFemaleEnd, zLugPeak);
+    } else if (rearRelief > 1e-5 && zRearReliefStart > slabBottomZ + 1e-4) {
+      rawSlabZs.push(zRearReliefStart);
     }
     if (pocketFloorZ > slabBottomZ + 1e-5 && pocketFloorZ < slabTopZ - 1e-5) {
       rawSlabZs.push(pocketFloorZ);
     }
     if (zLipBot > slabBottomZ + 1e-5 && zLipBot < slabTopZ - 1e-5) {
       rawSlabZs.push(zLipBot);
+    }
+    if (!hasBoss && leadInH > 1e-4 && zLeadStart > zLipBot + 1e-4 && zLeadStart < slabTopZ - 1e-4) {
+      rawSlabZs.push(zLeadStart);
     }
     rawSlabZs.sort((a, b) => a - b);
     const slabZs: number[] = [];
@@ -2653,6 +2730,24 @@ class MeshAccumulator {
       }
     };
 
+    const emitUpperBossWithLeadIn = (
+      ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature },
+      zStart: number,
+      zEnd: number
+    ) => {
+      if (leadInH > 1e-4 && zLeadStart > zStart + 1e-4 && zLeadStart < zEnd - 1e-4) {
+        emitBand(buildBossULoop(ref, 'upper', 0), zStart, buildBossULoop(ref, 'upper', 0), zLeadStart);
+        emitBand(buildBossULoop(ref, 'upper', 0), zLeadStart, buildBossULoop(ref, 'upper', leadInH), zEnd);
+      } else {
+        emitBand(buildBossULoop(ref, 'upper', 0), zStart, buildBossULoop(ref, 'upper', 0), zEnd);
+      }
+    };
+
+    const bossTopLeadIn = (zMin: number): number =>
+      leadInH > 1e-4 && zLeadStart > Math.max(zMin, zLipBot) + 1e-4 && zLeadStart < effectiveBossTopZ - 1e-4
+        ? leadInH
+        : 0;
+
     const emitBossBands = (
       ref: { side: 'bot' | 'right' | 'top' | 'left'; dir: number; feat: EdgeFeature },
       zMin: number,
@@ -2661,9 +2756,9 @@ class MeshAccumulator {
       if (zLipBot > zMin + 1e-5 && zLipBot < zMax - 1e-5) {
         emitBand(buildBossULoop(ref, 'lower'), zMin, buildBossULoop(ref, 'lower'), zLipBot);
         emitCeilingCaps(ref);
-        emitBand(buildBossULoop(ref, 'upper'), zLipBot, buildBossULoop(ref, 'upper'), zMax);
+        emitUpperBossWithLeadIn(ref, zLipBot, zMax);
       } else if (zLipBot <= zMin + 1e-5) {
-        emitBand(buildBossULoop(ref, 'upper'), zMin, buildBossULoop(ref, 'upper'), zMax);
+        emitUpperBossWithLeadIn(ref, zMin, zMax);
       } else {
         emitBand(buildBossULoop(ref, 'lower'), zMin, buildBossULoop(ref, 'lower'), zMax);
       }
@@ -2700,7 +2795,7 @@ class MeshAccumulator {
       emitCap(buildSlabTopCapLoop(slabTopZ), slabTopZ, true);
       for (const ref of slotRefs) {
         emitBossBands(ref, slabTopZ, effectiveBossTopZ);
-        emitCap(buildBossULoop(ref, 'upper'), effectiveBossTopZ, true);
+        emitCap(buildBossULoop(ref, 'upper', bossTopLeadIn(slabTopZ)), effectiveBossTopZ, true);
       }
     } else {
       emitCap(buildLoop('none', slabBottomZ), slabBottomZ, false);
@@ -2713,7 +2808,7 @@ class MeshAccumulator {
         }
         emitCap(buildSlotFloorLoop(ref), pocketFloorZ, true);
         emitBossBands(ref, pocketFloorZ, effectiveBossTopZ);
-        emitCap(buildBossULoop(ref, 'upper'), effectiveBossTopZ, true);
+        emitCap(buildBossULoop(ref, 'upper', bossTopLeadIn(pocketFloorZ)), effectiveBossTopZ, true);
       }
     }
 
@@ -4098,7 +4193,7 @@ function clipSingleShellAtMaxX(mesh: MeshData, maxX: number): MeshData {
             const proj = rx * dx + ry * dy;
             if (proj <= 1e-5 || proj >= lenSq - 1e-5) continue;
             const cross = Math.abs(rx * dy - ry * dx) / len;
-            if (cross <= 1e-3) {
+            if (cross <= 1e-5) {
               mids.push({ idx: m, proj });
             }
           }

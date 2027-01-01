@@ -123,7 +123,7 @@ export function parseProjectConfig(jsonText: string): ProjectConfigFile {
     connectorPocketDepthMm: pocketDepthMm,
     connectorProudMm: proudMm,
     connectorRibHeightMm: rawLayout.connectorRibHeightMm ?? pocketDepthMm + proudMm,
-    connectorElephantFootMm: rawLayout.connectorElephantFootMm ?? 0.15,
+    connectorElephantFootMm: rawLayout.connectorElephantFootMm ?? 0,
     seamContentAware: rawLayout.seamContentAware ?? true,
     seamSearchWindowMm: rawLayout.seamSearchWindowMm ?? 10,
     seamShiplap: rawLayout.seamShiplap ?? true,

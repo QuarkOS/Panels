@@ -129,7 +129,7 @@ export function App() {
     connectorPocketDepthMm: 2.2,
     connectorProudMm: 0.6,
     connectorRibHeightMm: 2.8,
-    connectorElephantFootMm: 0.15,
+    connectorElephantFootMm: 0,
     seamContentAware: true,
     seamSearchWindowMm: 10,
     seamShiplap: true,

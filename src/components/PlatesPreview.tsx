@@ -105,6 +105,8 @@ export function PlatesPreview({
     cEnd: number;
     rStart: number;
     rEnd: number;
+    segWidthMm: number;
+    segHeightMm: number;
     hasTop: boolean;
     hasBot: boolean;
     hasLeft: boolean;
@@ -120,12 +122,17 @@ export function PlatesPreview({
     plateHeightMm: layout.plateHeightMm,
   });
 
+  const totalCellsX = Math.max(1, panel.cols - 1);
+  const totalCellsY = Math.max(1, panel.rows - 1);
+
   for (let sr = 0; sr < plan.segRows; sr++) {
     for (let sc = 0; sc < plan.segCols; sc++) {
       const cStart = seamCuts.colCuts[sc];
       const cEnd = seamCuts.colCuts[sc + 1] + 1;
       const rStart = seamCuts.rowCuts[sr];
       const rEnd = seamCuts.rowCuts[sr + 1] + 1;
+      const segWidthMm = ((seamCuts.colCuts[sc + 1] - seamCuts.colCuts[sc]) / totalCellsX) * panel.widthMm;
+      const segHeightMm = ((seamCuts.rowCuts[sr + 1] - seamCuts.rowCuts[sr]) / totalCellsY) * panel.heightMm;
       const label =
         plan.segCols > 1
           ? `R${sr + 1}C${sc + 1}`
@@ -142,6 +149,8 @@ export function PlatesPreview({
         cEnd,
         rStart,
         rEnd,
+        segWidthMm,
+        segHeightMm,
         hasTop: plan.segRows > 1 && sr > 0,
         hasBot: plan.segRows > 1 && sr < plan.segRows - 1,
         hasLeft: plan.segCols > 1 && sc > 0,
@@ -210,13 +219,13 @@ export function PlatesPreview({
       <div className="plates-scroll">
         <div className="plates-grid">
           {segments.map((seg) => {
-            const wPct = Math.min(100, (plan.sectionWidthMm / Math.max(1, layout.plateWidthMm)) * 100);
-            const hPct = Math.min(100, (plan.sectionHeightMm / Math.max(1, layout.plateHeightMm)) * 100);
-            const hPositions = getPocketPositionsAlongSeam(plan.sectionWidthMm).map(
-              (pos) => (pos / Math.max(1, plan.sectionWidthMm)) * 100
+            const wPct = Math.min(100, (seg.segWidthMm / Math.max(1, layout.plateWidthMm)) * 100);
+            const hPct = Math.min(100, (seg.segHeightMm / Math.max(1, layout.plateHeightMm)) * 100);
+            const hPositions = getPocketPositionsAlongSeam(seg.segWidthMm).map(
+              (pos) => (pos / Math.max(1, seg.segWidthMm)) * 100
             );
-            const vPositions = getPocketPositionsAlongSeam(plan.sectionHeightMm).map(
-              (pos) => (pos / Math.max(1, plan.sectionHeightMm)) * 100
+            const vPositions = getPocketPositionsAlongSeam(seg.segHeightMm).map(
+              (pos) => (pos / Math.max(1, seg.segHeightMm)) * 100
             );
 
             // Mirror seam side indicators when viewing from the print bed
@@ -274,8 +283,8 @@ export function PlatesPreview({
                   </div>
                 </div>
                 <div className="plate-caption tabular">
-                  Plate {seg.plateNum} · {seg.label} · {Math.round(plan.sectionWidthMm)}×
-                  {Math.round(plan.sectionHeightMm)} mm
+                  Plate {seg.plateNum} · {seg.label} · {Math.round(seg.segWidthMm)}×
+                  {Math.round(seg.segHeightMm)} mm
                 </div>
               </div>
             );
