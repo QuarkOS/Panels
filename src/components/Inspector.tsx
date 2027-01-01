@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Download, RotateCcw, X } from 'lucide-react';
+import { Field } from './Field';
 import type {
   ConnectorStyle,
   ExportProgress,
@@ -260,34 +261,34 @@ export function Inspector({
               {sizeMode === 'wall' ? (
                 <>
                   <div className="grid-2 field">
-                    <div>
-                      <div className="field-row">
-                        <span className="field-label">Total width (cm)</span>
-                      </div>
-                      <input
-                        className="input tabular"
-                        type="number"
-                        min={20}
-                        max={400}
-                        step={5}
-                        value={wallWidthCm}
-                        onChange={(e) => setTotalWallWidthCm(Number(e.target.value) || wallWidthCm)}
-                      />
-                    </div>
-                    <div>
-                      <div className="field-row">
-                        <span className="field-label">Total height (cm)</span>
-                      </div>
-                      <input
-                        className="input tabular"
-                        type="number"
-                        min={15}
-                        max={250}
-                        step={5}
-                        value={wallHeightCm}
-                        onChange={(e) => setTotalWallHeightCm(Number(e.target.value) || wallHeightCm)}
-                      />
-                    </div>
+                    <Field label="Total width (cm)" className="">
+                      {(id) => (
+                        <input
+                          id={id}
+                          className="input tabular"
+                          type="number"
+                          min={20}
+                          max={400}
+                          step={5}
+                          value={wallWidthCm}
+                          onChange={(e) => setTotalWallWidthCm(Number(e.target.value) || wallWidthCm)}
+                        />
+                      )}
+                    </Field>
+                    <Field label="Total height (cm)" className="">
+                      {(id) => (
+                        <input
+                          id={id}
+                          className="input tabular"
+                          type="number"
+                          min={15}
+                          max={250}
+                          step={5}
+                          value={wallHeightCm}
+                          onChange={(e) => setTotalWallHeightCm(Number(e.target.value) || wallHeightCm)}
+                        />
+                      )}
+                    </Field>
                   </div>
                   <div className="preset-row field">
                     <button
@@ -333,42 +334,42 @@ export function Inspector({
               ) : (
                 <>
                   <div className="grid-2 field">
-                    <div>
-                      <div className="field-row">
-                        <span className="field-label">Width (mm)</span>
-                      </div>
-                      <input
-                        className="input tabular"
-                        type="number"
-                        min={30}
-                        max={400}
-                        step={5}
-                        value={layout.panelWidthMm}
-                        onChange={(e) =>
-                          onLayoutChange({
-                            panelWidthMm: Math.max(30, Number(e.target.value) || 80),
-                          })
-                        }
-                      />
-                    </div>
-                    <div>
-                      <div className="field-row">
-                        <span className="field-label">Height (mm)</span>
-                      </div>
-                      <input
-                        className="input tabular"
-                        type="number"
-                        min={40}
-                        max={600}
-                        step={5}
-                        value={layout.panelHeightMm}
-                        onChange={(e) =>
-                          onLayoutChange({
-                            panelHeightMm: Math.max(40, Number(e.target.value) || 240),
-                          })
-                        }
-                      />
-                    </div>
+                    <Field label="Width (mm)" className="">
+                      {(id) => (
+                        <input
+                          id={id}
+                          className="input tabular"
+                          type="number"
+                          min={30}
+                          max={400}
+                          step={5}
+                          value={layout.panelWidthMm}
+                          onChange={(e) =>
+                            onLayoutChange({
+                              panelWidthMm: Math.max(30, Number(e.target.value) || 80),
+                            })
+                          }
+                        />
+                      )}
+                    </Field>
+                    <Field label="Height (mm)" className="">
+                      {(id) => (
+                        <input
+                          id={id}
+                          className="input tabular"
+                          type="number"
+                          min={40}
+                          max={600}
+                          step={5}
+                          value={layout.panelHeightMm}
+                          onChange={(e) =>
+                            onLayoutChange({
+                              panelHeightMm: Math.max(40, Number(e.target.value) || 240),
+                            })
+                          }
+                        />
+                      )}
+                    </Field>
                   </div>
                   <div className="preset-row field">
                     {[2, 2.5, 3].map((ratio) => (
@@ -409,35 +410,33 @@ export function Inspector({
                 </>
               )}
 
-              <div className="field">
-                <div className="field-row">
-                  <span className="field-label">Panel count</span>
-                  <span className="field-value tabular">{layout.panelCount}</span>
-                </div>
-                <input
-                  type="range"
-                  min={1}
-                  max={12}
-                  step={1}
-                  value={layout.panelCount}
-                  onChange={(e) => onPanelCountChange(Number(e.target.value))}
-                />
-              </div>
+              <Field label="Panel count" value={layout.panelCount}>
+                {(id) => (
+                  <input
+                    id={id}
+                    type="range"
+                    min={1}
+                    max={12}
+                    step={1}
+                    value={layout.panelCount}
+                    onChange={(e) => onPanelCountChange(Number(e.target.value))}
+                  />
+                )}
+              </Field>
 
-              <div className="field">
-                <div className="field-row">
-                  <span className="field-label">Gap between panels</span>
-                  <span className="field-value tabular">{layout.gapMm} mm</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={40}
-                  step={1}
-                  value={layout.gapMm}
-                  onChange={(e) => onLayoutChange({ gapMm: Number(e.target.value) })}
-                />
-              </div>
+              <Field label="Gap between panels" value={`${layout.gapMm} mm`}>
+                {(id) => (
+                  <input
+                    id={id}
+                    type="range"
+                    min={0}
+                    max={40}
+                    step={1}
+                    value={layout.gapMm}
+                    onChange={(e) => onLayoutChange({ gapMm: Number(e.target.value) })}
+                  />
+                )}
+              </Field>
 
               <div className="preset-row field">
                 <button type="button" className="preset-item" onClick={() => onApplyStaggerPreset('reference6')}>
@@ -479,25 +478,24 @@ export function Inspector({
                     compact
                   />
                 </div>
-                <div className="field">
-                  <div className="field-row">
-                    <span className="field-label">Y offset</span>
-                    <span className="field-value tabular">
-                      {selectedPanel.yOffsetMm > 0 ? '+' : ''}
-                      {selectedPanel.yOffsetMm} mm
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-150}
-                    max={150}
-                    step={5}
-                    value={selectedPanel.yOffsetMm}
-                    onChange={(e) =>
-                      onUpdatePanel(selectedPanel.id, { yOffsetMm: Number(e.target.value) })
-                    }
-                  />
-                </div>
+                <Field
+                  label="Y offset"
+                  value={`${selectedPanel.yOffsetMm > 0 ? '+' : ''}${selectedPanel.yOffsetMm} mm`}
+                >
+                  {(id) => (
+                    <input
+                      id={id}
+                      type="range"
+                      min={-150}
+                      max={150}
+                      step={5}
+                      value={selectedPanel.yOffsetMm}
+                      onChange={(e) =>
+                        onUpdatePanel(selectedPanel.id, { yOffsetMm: Number(e.target.value) })
+                      }
+                    />
+                  )}
+                </Field>
               </div>
             )}
 
@@ -514,30 +512,34 @@ export function Inspector({
 
               {toneOpen && (
                 <div style={{ marginTop: 10 }}>
-                  <div className="field">
-                    <div className="field-row">
-                      <span className="field-label">Mapping mode</span>
-                      {layout.mappingMode !== 'boxes' && (
+                  <Field
+                    label="Mapping mode"
+                    action={
+                      layout.mappingMode !== 'boxes' ? (
                         <button type="button" className="link-inline" onClick={onResetFraming}>
                           <RotateCcw size={11} style={{ verticalAlign: '-1px', marginRight: 3 }} />
                           Reset framing
                         </button>
-                      )}
-                    </div>
-                    <select
-                      className="select"
-                      value={layout.mappingMode}
-                      onChange={(e) =>
-                        onLayoutChange({
-                          mappingMode: e.target.value as 'wall' | 'boxes' | 'panel',
-                        })
-                      }
-                    >
-                      <option value="wall">Wall-locked (continuous)</option>
-                      <option value="boxes">Custom panel boxes</option>
-                      <option value="panel">Panel-locked (repeat)</option>
-                    </select>
-                  </div>
+                      ) : undefined
+                    }
+                  >
+                    {(id) => (
+                      <select
+                        id={id}
+                        className="select"
+                        value={layout.mappingMode}
+                        onChange={(e) =>
+                          onLayoutChange({
+                            mappingMode: e.target.value as 'wall' | 'boxes' | 'panel',
+                          })
+                        }
+                      >
+                        <option value="wall">Wall-locked (continuous)</option>
+                        <option value="boxes">Custom panel boxes</option>
+                        <option value="panel">Panel-locked (repeat)</option>
+                      </select>
+                    )}
+                  </Field>
 
                   {layout.mappingMode === 'boxes' ? (
                     <div className="field">
@@ -551,56 +553,55 @@ export function Inspector({
                     </div>
                   ) : (
                     <>
-                      <div className="field">
-                        <div className="field-row">
-                          <span className="field-label">Zoom scale</span>
-                          <span className="field-value tabular">
-                            {Math.round(layout.imageScale * 100)}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.5}
-                          max={2.5}
-                          step={0.02}
-                          value={layout.imageScale}
-                          onChange={(e) => onLayoutChange({ imageScale: Number(e.target.value) })}
-                        />
-                      </div>
+                      <Field label="Zoom scale" value={`${Math.round(layout.imageScale * 100)}%`}>
+                        {(id) => (
+                          <input
+                            id={id}
+                            type="range"
+                            min={0.5}
+                            max={2.5}
+                            step={0.02}
+                            value={layout.imageScale}
+                            onChange={(e) => onLayoutChange({ imageScale: Number(e.target.value) })}
+                          />
+                        )}
+                      </Field>
 
                       <div className="grid-2 field">
-                        <div>
-                          <div className="field-row">
-                            <span className="field-label">Pan X</span>
-                            <span className="field-value tabular">
-                              {Math.round(layout.imagePanX * 100)}%
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={-1}
-                            max={1}
-                            step={0.02}
-                            value={layout.imagePanX}
-                            onChange={(e) => onLayoutChange({ imagePanX: Number(e.target.value) })}
-                          />
-                        </div>
-                        <div>
-                          <div className="field-row">
-                            <span className="field-label">Pan Y</span>
-                            <span className="field-value tabular">
-                              {Math.round(layout.imagePanY * 100)}%
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={-1}
-                            max={1}
-                            step={0.02}
-                            value={layout.imagePanY}
-                            onChange={(e) => onLayoutChange({ imagePanY: Number(e.target.value) })}
-                          />
-                        </div>
+                        <Field
+                          label="Pan X"
+                          value={`${Math.round(layout.imagePanX * 100)}%`}
+                          className=""
+                        >
+                          {(id) => (
+                            <input
+                              id={id}
+                              type="range"
+                              min={-1}
+                              max={1}
+                              step={0.02}
+                              value={layout.imagePanX}
+                              onChange={(e) => onLayoutChange({ imagePanX: Number(e.target.value) })}
+                            />
+                          )}
+                        </Field>
+                        <Field
+                          label="Pan Y"
+                          value={`${Math.round(layout.imagePanY * 100)}%`}
+                          className=""
+                        >
+                          {(id) => (
+                            <input
+                              id={id}
+                              type="range"
+                              min={-1}
+                              max={1}
+                              step={0.02}
+                              value={layout.imagePanY}
+                              onChange={(e) => onLayoutChange({ imagePanY: Number(e.target.value) })}
+                            />
+                          )}
+                        </Field>
                       </div>
                     </>
                   )}
@@ -616,81 +617,76 @@ export function Inspector({
                       </button>
                     </div>
 
-                    <div className="field">
-                      <div className="field-row">
-                        <span className="field-label">Brightness</span>
-                        <span className="field-value tabular">{tone.brightness}</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-100}
-                        max={100}
-                        step={1}
-                        value={tone.brightness}
-                        onChange={(e) => onToneChange({ brightness: Number(e.target.value) })}
-                      />
-                    </div>
+                    <Field label="Brightness" value={tone.brightness}>
+                      {(id) => (
+                        <input
+                          id={id}
+                          type="range"
+                          min={-100}
+                          max={100}
+                          step={1}
+                          value={tone.brightness}
+                          onChange={(e) => onToneChange({ brightness: Number(e.target.value) })}
+                        />
+                      )}
+                    </Field>
 
-                    <div className="field">
-                      <div className="field-row">
-                        <span className="field-label">Contrast</span>
-                        <span className="field-value tabular">{tone.contrast}</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-100}
-                        max={100}
-                        step={1}
-                        value={tone.contrast}
-                        onChange={(e) => onToneChange({ contrast: Number(e.target.value) })}
-                      />
-                    </div>
+                    <Field label="Contrast" value={tone.contrast}>
+                      {(id) => (
+                        <input
+                          id={id}
+                          type="range"
+                          min={-100}
+                          max={100}
+                          step={1}
+                          value={tone.contrast}
+                          onChange={(e) => onToneChange({ contrast: Number(e.target.value) })}
+                        />
+                      )}
+                    </Field>
 
                     <div className="grid-2 field">
-                      <div>
-                        <div className="field-row">
-                          <span className="field-label">Black crush</span>
-                          <span className="field-value tabular">{tone.blackCrush}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          step={1}
-                          value={tone.blackCrush}
-                          onChange={(e) => onToneChange({ blackCrush: Number(e.target.value) })}
-                        />
-                      </div>
-                      <div>
-                        <div className="field-row">
-                          <span className="field-label">White clip</span>
-                          <span className="field-value tabular">{tone.whiteClip}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          step={1}
-                          value={tone.whiteClip}
-                          onChange={(e) => onToneChange({ whiteClip: Number(e.target.value) })}
-                        />
-                      </div>
+                      <Field label="Black crush" value={`${tone.blackCrush}%`} className="">
+                        {(id) => (
+                          <input
+                            id={id}
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={tone.blackCrush}
+                            onChange={(e) => onToneChange({ blackCrush: Number(e.target.value) })}
+                          />
+                        )}
+                      </Field>
+                      <Field label="White clip" value={`${tone.whiteClip}%`} className="">
+                        {(id) => (
+                          <input
+                            id={id}
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={tone.whiteClip}
+                            onChange={(e) => onToneChange({ whiteClip: Number(e.target.value) })}
+                          />
+                        )}
+                      </Field>
                     </div>
 
-                    <div className="field">
-                      <div className="field-row">
-                        <span className="field-label">Smoothing</span>
-                        <span className="field-value tabular">{tone.smoothing.toFixed(1)} px</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={4}
-                        step={0.5}
-                        value={tone.smoothing}
-                        onChange={(e) => onToneChange({ smoothing: Number(e.target.value) })}
-                      />
-                    </div>
+                    <Field label="Smoothing" value={`${tone.smoothing.toFixed(1)} px`}>
+                      {(id) => (
+                        <input
+                          id={id}
+                          type="range"
+                          min={0}
+                          max={4}
+                          step={0.5}
+                          value={tone.smoothing}
+                          onChange={(e) => onToneChange({ smoothing: Number(e.target.value) })}
+                        />
+                      )}
+                    </Field>
 
                     <label className="checkbox-row">
                       <span>Invert tones</span>
@@ -732,25 +728,25 @@ export function Inspector({
 
               {(hasPanelSplits || plateFitOpen) && (
                 <div style={{ marginTop: hasPanelSplits ? 0 : 10 }}>
-                  <div className="field">
-                    <div className="field-row">
-                      <span className="field-label">Build plate</span>
-                    </div>
-                    <select
-                      className="select"
-                      value={`${layout.plateWidthMm}x${layout.plateHeightMm}`}
-                      onChange={(e) => {
-                        const [w, h] = e.target.value.split('x').map(Number);
-                        onLayoutChange({ plateWidthMm: w, plateHeightMm: h });
-                      }}
-                    >
-                      {PLATE_PRESETS.map((p) => (
-                        <option key={p.label} value={`${p.w}x${p.h}`}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <Field label="Build plate">
+                    {(id) => (
+                      <select
+                        id={id}
+                        className="select"
+                        value={`${layout.plateWidthMm}x${layout.plateHeightMm}`}
+                        onChange={(e) => {
+                          const [w, h] = e.target.value.split('x').map(Number);
+                          onLayoutChange({ plateWidthMm: w, plateHeightMm: h });
+                        }}
+                      >
+                        {PLATE_PRESETS.map((p) => (
+                          <option key={p.label} value={`${p.w}x${p.h}`}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </Field>
 
                   {hasPanelSplits ? (
                     <div className="grid-2 field">
@@ -1176,59 +1172,59 @@ export function Inspector({
           <>
             <div className="section">
               <h3 className="section-title">Orientation &amp; layers</h3>
-              <div className="field">
-                <div className="field-row">
-                  <span className="field-label">Print orientation</span>
-                </div>
-                <select
-                  className="select"
-                  value={filament.orientation}
-                  onChange={(e) =>
-                    onFilamentChange({ orientation: e.target.value as PrintOrientation })
-                  }
-                >
-                  <option value="face-down">Face-down · Smooth PEI (AMS)</option>
-                  <option value="face-up">Face-up · Layered relief</option>
-                </select>
-              </div>
-
-              <div className="grid-2 field">
-                <div>
-                  <div className="field-row">
-                    <span className="field-label">First layer</span>
-                  </div>
+              <Field label="Print orientation">
+                {(id) => (
                   <select
-                    className="select tabular"
-                    value={filament.initialLayerHeightMm}
+                    id={id}
+                    className="select"
+                    value={filament.orientation}
                     onChange={(e) =>
-                      onFilamentChange({ initialLayerHeightMm: Number(e.target.value) })
+                      onFilamentChange({ orientation: e.target.value as PrintOrientation })
                     }
                   >
-                    <option value={0.06}>0.06 mm</option>
-                    <option value={0.08}>0.08 mm</option>
-                    <option value={0.1}>0.10 mm</option>
-                    <option value={0.12}>0.12 mm</option>
-                    <option value={0.16}>0.16 mm</option>
-                    <option value={0.2}>0.20 mm</option>
+                    <option value="face-down">Face-down · Smooth PEI (AMS)</option>
+                    <option value="face-up">Face-up · Layered relief</option>
                   </select>
-                </div>
-                <div>
-                  <div className="field-row">
-                    <span className="field-label">Detail layer</span>
-                  </div>
-                  <select
-                    className="select tabular"
-                    value={filament.layerHeightMm}
-                    onChange={(e) => onFilamentChange({ layerHeightMm: Number(e.target.value) })}
-                  >
-                    <option value={0.06}>0.06 mm</option>
-                    <option value={0.08}>0.08 mm</option>
-                    <option value={0.1}>0.10 mm</option>
-                    <option value={0.12}>0.12 mm</option>
-                    <option value={0.16}>0.16 mm</option>
-                    <option value={0.2}>0.20 mm</option>
-                  </select>
-                </div>
+                )}
+              </Field>
+
+              <div className="grid-2 field">
+                <Field label="First layer" className="">
+                  {(id) => (
+                    <select
+                      id={id}
+                      className="select tabular"
+                      value={filament.initialLayerHeightMm}
+                      onChange={(e) =>
+                        onFilamentChange({ initialLayerHeightMm: Number(e.target.value) })
+                      }
+                    >
+                      <option value={0.06}>0.06 mm</option>
+                      <option value={0.08}>0.08 mm</option>
+                      <option value={0.1}>0.10 mm</option>
+                      <option value={0.12}>0.12 mm</option>
+                      <option value={0.16}>0.16 mm</option>
+                      <option value={0.2}>0.20 mm</option>
+                    </select>
+                  )}
+                </Field>
+                <Field label="Detail layer" className="">
+                  {(id) => (
+                    <select
+                      id={id}
+                      className="select tabular"
+                      value={filament.layerHeightMm}
+                      onChange={(e) => onFilamentChange({ layerHeightMm: Number(e.target.value) })}
+                    >
+                      <option value={0.06}>0.06 mm</option>
+                      <option value={0.08}>0.08 mm</option>
+                      <option value={0.1}>0.10 mm</option>
+                      <option value={0.12}>0.12 mm</option>
+                      <option value={0.16}>0.16 mm</option>
+                      <option value={0.2}>0.20 mm</option>
+                    </select>
+                  )}
+                </Field>
               </div>
 
               <label className="checkbox-row" style={{ marginBottom: filament.variableLayerHeights ? 8 : 10 }}>
@@ -1242,82 +1238,83 @@ export function Inspector({
 
               {filament.variableLayerHeights && (
                 <div className="grid-2 field">
-                  <div>
-                    <div className="field-row">
-                      <span className="field-label label-with-help">
-                        <span>Early layers (L2–4)</span>
-                        <HelpTip
-                          label="Early layers (L2–4)"
-                          text="Uses thinner layers near the front face (layers 2 to 4) for smoother dark-to-light shade transitions where filament translucency changes fastest."
-                        />
-                      </span>
-                    </div>
-                    <select
-                      className="select tabular"
-                      value={filament.earlyLayerHeightMm}
-                      onChange={(e) =>
-                        onFilamentChange({ earlyLayerHeightMm: Number(e.target.value) })
-                      }
-                    >
-                      <option value={0.04}>0.04 mm</option>
-                      <option value={0.06}>0.06 mm</option>
-                      <option value={0.08}>0.08 mm</option>
-                    </select>
-                  </div>
-                  <div>
-                    <div className="field-row">
-                      <span className="field-label">Backing layers</span>
-                    </div>
-                    <select
-                      className="select tabular"
-                      value={filament.backingLayerHeightMm}
-                      onChange={(e) =>
-                        onFilamentChange({ backingLayerHeightMm: Number(e.target.value) })
-                      }
-                    >
-                      <option value={0.12}>0.12 mm</option>
-                      <option value={0.16}>0.16 mm</option>
-                      <option value={0.2}>0.20 mm</option>
-                    </select>
-                  </div>
+                  <Field
+                    label="Early layers (L2–4)"
+                    help={
+                      <HelpTip
+                        label="Early layers (L2–4)"
+                        text="Uses thinner layers near the front face (layers 2 to 4) for smoother dark-to-light shade transitions where filament translucency changes fastest."
+                      />
+                    }
+                    className=""
+                  >
+                    {(id) => (
+                      <select
+                        id={id}
+                        className="select tabular"
+                        value={filament.earlyLayerHeightMm}
+                        onChange={(e) =>
+                          onFilamentChange({ earlyLayerHeightMm: Number(e.target.value) })
+                        }
+                      >
+                        <option value={0.04}>0.04 mm</option>
+                        <option value={0.06}>0.06 mm</option>
+                        <option value={0.08}>0.08 mm</option>
+                      </select>
+                    )}
+                  </Field>
+                  <Field label="Backing layers" className="">
+                    {(id) => (
+                      <select
+                        id={id}
+                        className="select tabular"
+                        value={filament.backingLayerHeightMm}
+                        onChange={(e) =>
+                          onFilamentChange({ backingLayerHeightMm: Number(e.target.value) })
+                        }
+                      >
+                        <option value={0.12}>0.12 mm</option>
+                        <option value={0.16}>0.16 mm</option>
+                        <option value={0.2}>0.20 mm</option>
+                      </select>
+                    )}
+                  </Field>
                 </div>
               )}
 
-              <div className="field">
-                <div className="field-row">
-                  <span className="field-label">
-                    {filament.orientation === 'face-down' ? 'Black backing layers' : 'Base black layers'}
-                  </span>
-                  <span className="field-value tabular">
-                    {filament.baseLayers} ({baseZ.toFixed(2)} mm)
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={3}
-                  max={16}
-                  step={1}
-                  value={filament.baseLayers}
-                  onChange={(e) => onFilamentChange({ baseLayers: Number(e.target.value) })}
-                />
-              </div>
+              <Field
+                label={filament.orientation === 'face-down' ? 'Black backing layers' : 'Base black layers'}
+                value={`${filament.baseLayers} (${baseZ.toFixed(2)} mm)`}
+              >
+                {(id) => (
+                  <input
+                    id={id}
+                    type="range"
+                    min={3}
+                    max={16}
+                    step={1}
+                    value={filament.baseLayers}
+                    onChange={(e) => onFilamentChange({ baseLayers: Number(e.target.value) })}
+                  />
+                )}
+              </Field>
 
-              <div className="field">
-                <div className="field-row">
-                  <span className="field-label">White detail layers</span>
-                  <span className="field-value tabular">
-                    {filament.whiteLayers} ({detailZ.toFixed(2)} mm)
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={3}
-                  max={16}
-                  step={1}
-                  value={filament.whiteLayers}
-                  onChange={(e) => onFilamentChange({ whiteLayers: Number(e.target.value) })}
-                />
-              </div>
+              <Field
+                label="White detail layers"
+                value={`${filament.whiteLayers} (${detailZ.toFixed(2)} mm)`}
+              >
+                {(id) => (
+                  <input
+                    id={id}
+                    type="range"
+                    min={3}
+                    max={16}
+                    step={1}
+                    value={filament.whiteLayers}
+                    onChange={(e) => onFilamentChange({ whiteLayers: Number(e.target.value) })}
+                  />
+                )}
+              </Field>
 
               <label className="checkbox-row">
                 <span>Add mid-gray filament (Slot 3)</span>
@@ -1352,51 +1349,56 @@ export function Inspector({
 
               {filament.calibrationMode === 'td' ? (
                 <>
-                  <div className="field">
-                    <select
-                      className="select"
-                      value={filament.whiteTDMm}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        const match = FILAMENT_PRESETS.find((p) => p.whiteTDMm === val);
-                        onFilamentChange({
-                          whiteTDMm: val,
-                          profileName: match ? match.name : `TD ${val.toFixed(1)}`,
-                        });
-                      }}
-                    >
-                      {FILAMENT_PRESETS.map((p) => (
-                        <option key={p.id} value={p.whiteTDMm}>
-                          {p.name} ({p.whiteTDMm.toFixed(1)} mm TD)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <div className="field-row">
-                      <span className="field-label label-with-help">
-                        <span>White translucency (TD)</span>
-                        <HelpTip
-                          label="White translucency (TD)"
-                          text="Transmission Distance (TD) is how far light passes through white filament before it looks solid. Higher values mean more translucent filament and softer shading."
-                        />
-                      </span>
-                      <span className="field-value tabular">{filament.whiteTDMm.toFixed(1)} mm</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.8}
-                      max={10}
-                      step={0.1}
-                      value={filament.whiteTDMm}
-                      onChange={(e) =>
-                        onFilamentChange({
-                          whiteTDMm: Number(e.target.value),
-                          profileName: `TD ${Number(e.target.value).toFixed(1)} mm`,
-                        })
-                      }
-                    />
-                  </div>
+                  <Field label="Filament preset">
+                    {(id) => (
+                      <select
+                        id={id}
+                        className="select"
+                        value={filament.whiteTDMm}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          const match = FILAMENT_PRESETS.find((p) => p.whiteTDMm === val);
+                          onFilamentChange({
+                            whiteTDMm: val,
+                            profileName: match ? match.name : `TD ${val.toFixed(1)}`,
+                          });
+                        }}
+                      >
+                        {FILAMENT_PRESETS.map((p) => (
+                          <option key={p.id} value={p.whiteTDMm}>
+                            {p.name} ({p.whiteTDMm.toFixed(1)} mm TD)
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </Field>
+                  <Field
+                    label="White translucency (TD)"
+                    help={
+                      <HelpTip
+                        label="White translucency (TD)"
+                        text="Transmission Distance (TD) is how far light passes through white filament before it looks solid. Higher values mean more translucent filament and softer shading."
+                      />
+                    }
+                    value={`${filament.whiteTDMm.toFixed(1)} mm`}
+                  >
+                    {(id) => (
+                      <input
+                        id={id}
+                        type="range"
+                        min={0.8}
+                        max={10}
+                        step={0.1}
+                        value={filament.whiteTDMm}
+                        onChange={(e) =>
+                          onFilamentChange({
+                            whiteTDMm: Number(e.target.value),
+                            profileName: `TD ${Number(e.target.value).toFixed(1)} mm`,
+                          })
+                        }
+                      />
+                    )}
+                  </Field>
                 </>
               ) : (
                 <div className="field" style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>
@@ -1458,83 +1460,90 @@ export function Inspector({
             </div>
 
             <div className="section">
-              <div className="field">
-                <div className="field-row">
-                  <span className="field-label">Export grid (mm)</span>
-                  <span className="field-value tabular">
-                    {filament.resolutionMm.toFixed(2)} mm ·{' '}
-                    {filament.resolutionMm <= 0.25
-                      ? 'Ultra'
-                      : filament.resolutionMm <= 0.45
-                        ? 'Fine'
-                        : filament.resolutionMm <= 0.75
-                          ? 'Standard'
-                          : 'Fast'}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.2}
-                  max={1.2}
-                  step={0.05}
-                  value={filament.resolutionMm}
-                  onChange={(e) => onFilamentChange({ resolutionMm: Number(e.target.value) })}
-                />
-                {selectedPanel && (
-                  <div className="field-row tabular" style={{ marginTop: 4, color: 'var(--text-muted)', fontSize: 11.5 }}>
-                    <span>P{selectedIndex + 1} export mesh</span>
-                    <span>
-                      {Math.max(2, Math.round(layout.panelWidthMm / Math.max(0.2, filament.resolutionMm)) + 1)}×
-                      {Math.max(2, Math.round(getPanelHeightMm(selectedPanel, layout) / Math.max(0.2, filament.resolutionMm)) + 1)} cells
-                    </span>
-                  </div>
+              <Field
+                label="Export grid (mm)"
+                value={`${filament.resolutionMm.toFixed(2)} mm · ${
+                  filament.resolutionMm <= 0.25
+                    ? 'Ultra'
+                    : filament.resolutionMm <= 0.45
+                      ? 'Fine'
+                      : filament.resolutionMm <= 0.75
+                        ? 'Standard'
+                        : 'Fast'
+                }`}
+                footer={
+                  selectedPanel ? (
+                    <div className="field-row tabular" style={{ marginTop: 4, color: 'var(--text-muted)', fontSize: 11.5 }}>
+                      <span>P{selectedIndex + 1} export mesh</span>
+                      <span>
+                        {Math.max(2, Math.round(layout.panelWidthMm / Math.max(0.2, filament.resolutionMm)) + 1)}×
+                        {Math.max(2, Math.round(getPanelHeightMm(selectedPanel, layout) / Math.max(0.2, filament.resolutionMm)) + 1)} cells
+                      </span>
+                    </div>
+                  ) : null
+                }
+              >
+                {(id) => (
+                  <input
+                    id={id}
+                    type="range"
+                    min={0.2}
+                    max={1.2}
+                    step={0.05}
+                    value={filament.resolutionMm}
+                    onChange={(e) => onFilamentChange({ resolutionMm: Number(e.target.value) })}
+                  />
                 )}
-              </div>
+              </Field>
 
-              <div className="field">
-                <div className="field-row">
-                  <span className="field-label">Curve smoothing (SVG)</span>
-                  <span className="field-value tabular">
-                    {filament.curveSmoothing === 0
-                      ? 'Raw'
-                      : filament.curveSmoothing === 1
-                        ? 'Light'
-                        : filament.curveSmoothing === 2
-                          ? 'Smooth'
-                          : 'Ultra'}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={3}
-                  step={1}
-                  value={filament.curveSmoothing}
-                  onChange={(e) => onFilamentChange({ curveSmoothing: Number(e.target.value) })}
-                />
-              </div>
+              <Field
+                label="Curve smoothing (SVG)"
+                value={
+                  filament.curveSmoothing === 0
+                    ? 'Raw'
+                    : filament.curveSmoothing === 1
+                      ? 'Light'
+                      : filament.curveSmoothing === 2
+                        ? 'Smooth'
+                        : 'Ultra'
+                }
+              >
+                {(id) => (
+                  <input
+                    id={id}
+                    type="range"
+                    min={0}
+                    max={3}
+                    step={1}
+                    value={filament.curveSmoothing}
+                    onChange={(e) => onFilamentChange({ curveSmoothing: Number(e.target.value) })}
+                  />
+                )}
+              </Field>
 
-              <div className="field">
-                <div className="field-row">
-                  <span className="field-label label-with-help">
-                    <span>Dithering</span>
-                    <HelpTip
-                      label="Dithering"
-                      text="Clean steps keep crisp flat bands between layers. Ordered pattern dither mixes neighboring layer steps in a fine grid to smooth gradual shading."
-                    />
-                  </span>
-                </div>
-                <select
-                  className="select"
-                  value={filament.dithering}
-                  onChange={(e) =>
-                    onFilamentChange({ dithering: e.target.value as 'none' | 'bayer' })
-                  }
-                >
-                  <option value="none">Clean steps</option>
-                  <option value="bayer">Ordered pattern dither</option>
-                </select>
-              </div>
+              <Field
+                label="Dithering"
+                help={
+                  <HelpTip
+                    label="Dithering"
+                    text="Clean steps keep crisp flat bands between layers. Ordered pattern dither mixes neighboring layer steps in a fine grid to smooth gradual shading."
+                  />
+                }
+              >
+                {(id) => (
+                  <select
+                    id={id}
+                    className="select"
+                    value={filament.dithering}
+                    onChange={(e) =>
+                      onFilamentChange({ dithering: e.target.value as 'none' | 'bayer' })
+                    }
+                  >
+                    <option value="none">Clean steps</option>
+                    <option value="bayer">Ordered pattern dither</option>
+                  </select>
+                )}
+              </Field>
             </div>
 
             <div className="summary-box tabular">

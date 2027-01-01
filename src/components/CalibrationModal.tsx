@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Download, FileJson, RotateCcw, Save, Trash2, Upload, X } from 'lucide-react';
 import type {
   CalibrationProfile,
@@ -8,6 +8,8 @@ import type {
   StatusNotice,
 } from '../types';
 import { StatusAlert } from './StatusAlert';
+import { Field } from './Field';
+import { ModalDialog } from './ModalDialog';
 import {
   buildDualBackingPalette,
   buildPaletteJson,
@@ -68,6 +70,8 @@ export function CalibrationModal({
   onFilamentChange,
   onClose,
 }: CalibrationModalProps) {
+  const titleId = useId();
+  const stepsIdPrefix = useId();
   const totalSteps = getTotalDetailLayers(filament);
   const stepCount = totalSteps + 1;
   const schedule = getLayerHeightSchedule(filament);
@@ -633,11 +637,10 @@ export function CalibrationModal({
   const satZ = schedule.detailZBoundaries[satIdx] ?? 0;
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Calibrate filament">
-      <div className="modal-sheet">
+    <ModalDialog onClose={onClose} ariaLabelledBy={titleId}>
         <div className="modal-header">
           <div>
-            <h2>Calibrate filament</h2>
+            <h2 id={titleId}>Calibrate filament</h2>
             <p>
               Pick foreground and background colors, print the swatch flat on white A4 paper, then paste (<code>Ctrl+V</code>) a photo to auto-calibrate.
             </p>
@@ -657,6 +660,7 @@ export function CalibrationModal({
                   key={opt.id}
                   type="button"
                   className={`cal-chip ${foreground === opt.id ? 'active' : ''}`}
+                  aria-pressed={foreground === opt.id}
                   onClick={() => selectForeground(opt.id)}
                 >
                   <span className="cal-chip-dot" style={{ backgroundColor: opt.dot }} />
@@ -674,6 +678,7 @@ export function CalibrationModal({
                   key={opt.id}
                   type="button"
                   className={`cal-chip ${background === opt.id ? 'active' : ''}`}
+                  aria-pressed={background === opt.id}
                   onClick={() => selectBackground(opt.id)}
                 >
                   <span className="cal-chip-dot" style={{ backgroundColor: opt.dot }} />
@@ -767,6 +772,7 @@ export function CalibrationModal({
                         <input
                           type="checkbox"
                           checked={isChecked}
+                          aria-label={`Include ${COLOR_META[kFg].label} on ${COLOR_META[kBg].label} in active palettes`}
                           onChange={() => toggleRampActive(key)}
                         />
                         <button
@@ -847,29 +853,34 @@ export function CalibrationModal({
             </div>
 
             {photoImg && useA4Ref && (
-              <div className="field" style={{ marginBottom: 10 }}>
-                <div className="field-row">
-                  <span className="field-label label-with-help">
-                    <span>White paper sample offset</span>
-                    <HelpTip
-                      label="White paper sample offset"
-                      text="Controls how far outside the printed swatch the sampler reads the white paper background to balance photo brightness."
-                    />
-                  </span>
-                  <span className="field-value tabular">{Math.round(a4OffsetFrac * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.08}
-                  max={0.38}
-                  step={0.01}
-                  value={a4OffsetFrac}
-                  onChange={(e) => setA4OffsetFrac(Number(e.target.value))}
-                />
-                <div style={{ marginTop: 3, fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  Distance outside the swatch where white background paper is sampled for lighting balance.
-                </div>
-              </div>
+              <Field
+                label="White paper sample offset"
+                help={
+                  <HelpTip
+                    label="White paper sample offset"
+                    text="Controls how far outside the printed swatch the sampler reads the white paper background to balance photo brightness."
+                  />
+                }
+                value={`${Math.round(a4OffsetFrac * 100)}%`}
+                style={{ marginBottom: 10 }}
+                footer={
+                  <div style={{ marginTop: 3, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    Distance outside the swatch where white background paper is sampled for lighting balance.
+                  </div>
+                }
+              >
+                {(id) => (
+                  <input
+                    id={id}
+                    type="range"
+                    min={0.08}
+                    max={0.38}
+                    step={0.01}
+                    value={a4OffsetFrac}
+                    onChange={(e) => setA4OffsetFrac(Number(e.target.value))}
+                  />
+                )}
+              </Field>
             )}
 
             {photoImg && (
@@ -889,17 +900,23 @@ export function CalibrationModal({
               {draftSteps.map((val, i) => {
                 const c = Math.round(val * 255);
                 const zMm = schedule.detailZBoundaries[i] ?? 0;
+                const stepId = `${stepsIdPrefix}-step-${i}`;
                 return (
                   <div key={i} className="step-slider-row tabular">
-                    <span style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                    <label
+                      htmlFor={stepId}
+                      style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap', cursor: 'pointer' }}
+                    >
                       Step {i} · {zMm.toFixed(2)}mm
-                    </span>
+                    </label>
                     <div className="step-chip-color" style={{ backgroundColor: `rgb(${c},${c},${c})` }} />
                     <input
+                      id={stepId}
                       type="range"
                       min={0}
                       max={100}
                       step={1}
+                      aria-label={`Step ${i} (${zMm.toFixed(2)} mm) brightness`}
                       value={Math.round(val * 100)}
                       onChange={(e) => {
                         const next = Number(e.target.value) / 100;
@@ -953,61 +970,70 @@ export function CalibrationModal({
             />
 
             {savedPalettes.length > 0 && (
-              <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
-                <select
-                  className="select"
-                  value={
-                    savedPalettes.some(
-                      (p) => p.name.trim().toLowerCase() === profileName.trim().toLowerCase()
-                    )
-                      ? savedPalettes.find(
+              <Field label="Saved palettes" style={{ marginBottom: 8 }}>
+                {(id) => (
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <select
+                      id={id}
+                      className="select"
+                      value={
+                        savedPalettes.some(
                           (p) => p.name.trim().toLowerCase() === profileName.trim().toLowerCase()
-                        )!.name
-                      : ''
-                  }
-                  onChange={(e) => {
-                    const match = savedPalettes.find((p) => p.name === e.target.value);
-                    if (match) applyLoadedProfile(match);
-                  }}
-                >
-                  <option value="">Load saved palette…</option>
-                  {savedPalettes.map((p) => (
-                    <option key={p.name} value={p.name}>
-                      {p.name} ({p.activeRamps?.length ?? 1} ramp{(p.activeRamps?.length ?? 1) === 1 ? '' : 's'})
-                    </option>
-                  ))}
-                </select>
-                {savedPalettes.some(
-                  (p) => p.name.trim().toLowerCase() === profileName.trim().toLowerCase()
-                ) && (
-                  <button
-                    type="button"
-                    className="btn"
-                    title="Delete saved palette"
-                    onClick={() => {
-                      const next = deleteSavedPalette(profileName);
-                      setSavedPalettes(next);
-                      setStatusNotice({
-                        severity: 'success',
-                        message: `Deleted saved palette "${profileName}".`,
-                      });
-                    }}
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                        )
+                          ? savedPalettes.find(
+                              (p) => p.name.trim().toLowerCase() === profileName.trim().toLowerCase()
+                            )!.name
+                          : ''
+                      }
+                      onChange={(e) => {
+                        const match = savedPalettes.find((p) => p.name === e.target.value);
+                        if (match) applyLoadedProfile(match);
+                      }}
+                    >
+                      <option value="">Load saved palette…</option>
+                      {savedPalettes.map((p) => (
+                        <option key={p.name} value={p.name}>
+                          {p.name} ({p.activeRamps?.length ?? 1} ramp{(p.activeRamps?.length ?? 1) === 1 ? '' : 's'})
+                        </option>
+                      ))}
+                    </select>
+                    {savedPalettes.some(
+                      (p) => p.name.trim().toLowerCase() === profileName.trim().toLowerCase()
+                    ) && (
+                      <button
+                        type="button"
+                        className="btn"
+                        title="Delete saved palette"
+                        aria-label="Delete saved palette"
+                        onClick={() => {
+                          const next = deleteSavedPalette(profileName);
+                          setSavedPalettes(next);
+                          setStatusNotice({
+                            severity: 'success',
+                            message: `Deleted saved palette "${profileName}".`,
+                          });
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
                 )}
-              </div>
+              </Field>
             )}
 
-            <div className="field">
-              <input
-                className="input"
-                type="text"
-                value={profileName}
-                onChange={(e) => setProfileName(e.target.value)}
-                placeholder="Palette name"
-              />
-            </div>
+            <Field label="Palette name">
+              {(id) => (
+                <input
+                  id={id}
+                  className="input"
+                  type="text"
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                  placeholder="Palette name"
+                />
+              )}
+            </Field>
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
               <button type="button" className="btn btn-primary" onClick={handleSave} style={{ flex: 1 }}>
@@ -1036,7 +1062,6 @@ export function CalibrationModal({
             />
           </section>
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

@@ -12,6 +12,7 @@ import type {
 } from '../types';
 import { getTotalDetailLayers } from '../lib/calibration';
 import { computeWallBounds, getLayerMapGradientCss } from '../lib/imageProcessor';
+import { clampPanelOffsetMm, stepPanelOffsetMm } from '../lib/canvasKeyboard';
 import {
   computeContentAwareSeamCuts,
   computePanelSections,
@@ -86,8 +87,10 @@ export function WallCanvas({
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRefs = useRef<Map<number, HTMLCanvasElement>>(new Map());
   const lastDrawnRef = useRef<Map<number, { canvas: HTMLCanvasElement; data: ImageData }>>(new Map());
+  const panelRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const [viewportSize, setViewportSize] = useState({ w: 800, h: 520 });
   const [isDragOver, setIsDragOver] = useState(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   const dragState = useRef<{
     panelId: number;
@@ -220,7 +223,7 @@ export function WallCanvas({
     const rawOffset = ds.startOffset + dyPx / Math.max(0.05, ds.pxPerMm);
     const step = e.shiftKey ? 1 : 5;
     const snapped = Math.round(rawOffset / step) * step;
-    onUpdatePanelOffset(ds.panelId, Math.max(-200, Math.min(200, snapped)));
+    onUpdatePanelOffset(ds.panelId, clampPanelOffsetMm(snapped));
   };
 
   const handlePanelPointerUp = (e: React.PointerEvent) => {
@@ -232,6 +235,43 @@ export function WallCanvas({
       }
       dragState.current = null;
       onPanelDragChange?.(null);
+    }
+  };
+
+  const activePanelId = bounds.panelRects.some((r) => r.id === selectedPanelId)
+    ? selectedPanelId
+    : bounds.panelRects[0]?.id;
+
+  const handlePanelKeyDown = (
+    e: React.KeyboardEvent<HTMLDivElement>,
+    panelIndex: number,
+    panelId: number,
+    currentOffset: number
+  ) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const delta = e.key === 'ArrowRight' ? 1 : -1;
+      const nextIndex = Math.max(0, Math.min(bounds.panelRects.length - 1, panelIndex + delta));
+      const nextRect = bounds.panelRects[nextIndex];
+      if (nextRect) {
+        onSelectPanel(nextRect.id);
+        panelRefs.current.get(nextRect.id)?.focus();
+        const nextSign = nextRect.yOffsetMm > 0 ? '+' : '';
+        setLiveAnnouncement(
+          `Panel ${nextIndex + 1} selected, stagger offset ${nextSign}${Math.round(nextRect.yOffsetMm)} mm`
+        );
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const direction: 1 | -1 = e.key === 'ArrowUp' ? 1 : -1;
+      const nextOffset = stepPanelOffsetMm(currentOffset, direction, e.shiftKey);
+      onSelectPanel(panelId);
+      onUpdatePanelOffset(panelId, nextOffset);
+      const nextSign = nextOffset > 0 ? '+' : '';
+      setLiveAnnouncement(`Panel ${panelIndex + 1} stagger offset ${nextSign}${nextOffset} mm`);
     }
   };
 
@@ -462,11 +502,13 @@ export function WallCanvas({
             />
             {bounds.panelRects.map((rect, i) => {
               const isSelected = rect.id === selectedPanelId;
+              const isTabbable = rect.id === activePanelId;
               const left = rect.x * pxPerMm;
               const top = (rect.y - bounds.minYMm) * pxPerMm;
               const w = rect.width * pxPerMm;
               const h = rect.height * pxPerMm;
-              const sign = rect.yOffsetMm > 0 ? '+' : '';
+              const roundedOffset = Math.round(rect.yOffsetMm);
+              const sign = roundedOffset > 0 ? '+' : '';
               const secPlan = computePanelSections(
                 rect.height,
                 layout.plateWidthMm,
@@ -477,6 +519,19 @@ export function WallCanvas({
               return (
                 <div
                   key={rect.id}
+                  ref={(el) => {
+                    if (el) panelRefs.current.set(rect.id, el);
+                    else panelRefs.current.delete(rect.id);
+                  }}
+                  role="slider"
+                  aria-roledescription="wall panel"
+                  aria-orientation="vertical"
+                  aria-valuemin={-200}
+                  aria-valuemax={200}
+                  aria-valuenow={roundedOffset}
+                  aria-valuetext={`${sign}${roundedOffset} mm`}
+                  aria-label={`Panel ${i + 1} of ${bounds.panelRects.length}, stagger offset ${sign}${roundedOffset} mm`}
+                  tabIndex={isTabbable ? 0 : -1}
                   className={`wall-panel ${isSelected ? 'selected' : ''}`}
                   style={{
                     left: `${left}px`,
@@ -484,11 +539,15 @@ export function WallCanvas({
                     width: `${w}px`,
                     height: `${h}px`,
                   }}
+                  onFocus={() => {
+                    if (!isSelected) onSelectPanel(rect.id);
+                  }}
+                  onKeyDown={(e) => handlePanelKeyDown(e, i, rect.id, rect.yOffsetMm)}
                   onPointerDown={(e) => handlePanelPointerDown(e, rect.id, rect.yOffsetMm)}
                   onPointerMove={handlePanelPointerMove}
                   onPointerUp={handlePanelPointerUp}
                   onPointerCancel={handlePanelPointerUp}
-                  title={`Panel ${i + 1}: drag vertically to stagger (Shift for 1 mm)`}
+                  title={`Panel ${i + 1}: drag vertically or use arrow keys to select and stagger (Shift for 1 mm)`}
                 >
                   <div className="wall-panel-surface">
                     <canvas
@@ -533,6 +592,9 @@ export function WallCanvas({
                 </div>
               );
             })}
+          </div>
+          <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+            {liveAnnouncement}
           </div>
         </div>
       )}
