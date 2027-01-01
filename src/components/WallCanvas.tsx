@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CropBox,
   FilamentConfig,
@@ -12,7 +12,12 @@ import type {
 } from '../types';
 import { getTotalDetailLayers } from '../lib/calibration';
 import { computeWallBounds, getLayerMapGradientCss } from '../lib/imageProcessor';
-import { computePanelSections } from '../lib/mesh3mf';
+import {
+  computeContentAwareSeamCuts,
+  computePanelSections,
+  getNormalizedSeamPositions,
+  type NormalizedSeamPositions,
+} from '../lib/mesh3mf';
 import { getSeamTooltip } from '../lib/connectorCopy';
 import { Preview3D } from './Preview3D';
 import { CropCanvas } from './CropCanvas';
@@ -142,6 +147,43 @@ export function WallCanvas({
 
   const selectedProcessed =
     processedPanels.find((p) => p.id === selectedPanelId) ?? processedPanels[0];
+
+  const maxStep = getTotalDetailLayers(filament);
+  const seamOverlays = useMemo(() => {
+    const overlays: Record<number, NormalizedSeamPositions> = {};
+    for (const pp of processedPanels) {
+      const secPlan = computePanelSections(
+        pp.heightMm,
+        layout.plateWidthMm,
+        layout.plateHeightMm,
+        pp.widthMm,
+        layout.sectionsPerPanel
+      );
+      if (secPlan.segRows <= 1 && secPlan.segCols <= 1) {
+        overlays[pp.id] = { rowFractions: [], colFractions: [] };
+        continue;
+      }
+      const seamCuts = computeContentAwareSeamCuts(pp, secPlan, {
+        enabled: layout.seamContentAware !== false,
+        searchWindowMm: layout.seamSearchWindowMm ?? 10,
+        maxStep,
+        orientation: filament.orientation,
+        plateWidthMm: layout.plateWidthMm,
+        plateHeightMm: layout.plateHeightMm,
+      });
+      overlays[pp.id] = getNormalizedSeamPositions(pp, seamCuts, filament.orientation);
+    }
+    return overlays;
+  }, [
+    processedPanels,
+    layout.plateWidthMm,
+    layout.plateHeightMm,
+    layout.sectionsPerPanel,
+    layout.seamContentAware,
+    layout.seamSearchWindowMm,
+    maxStep,
+    filament.orientation,
+  ]);
 
   const handlePanelPointerDown = (
     e: React.PointerEvent,
@@ -306,6 +348,7 @@ export function WallCanvas({
           layout={layout}
           selectedPanelId={selectedPanelId}
           pendingBoxesPrompt={pendingBoxesPrompt}
+          seamOverlays={seamOverlays}
           onSelectPanel={onSelectPanel}
           onUpdateCropBox={onUpdateCropBox}
           onMatchAllSizes={onMatchAllSizes}
@@ -383,23 +426,33 @@ export function WallCanvas({
                       }}
                     />
                     {secPlan.segRows > 1 &&
-                      Array.from({ length: secPlan.segRows - 1 }, (_, sIdx) => (
-                        <div
-                          key={`h-${sIdx}`}
-                          className="section-seam-line"
-                          style={{ top: `${((sIdx + 1) / secPlan.segRows) * 100}%` }}
-                          title={getSeamTooltip(layout.connectorStyle, 'horizontal')}
-                        />
-                      ))}
+                      Array.from({ length: secPlan.segRows - 1 }, (_, sIdx) => {
+                        const rowFrac =
+                          seamOverlays[rect.id]?.rowFractions[sIdx] ??
+                          (sIdx + 1) / secPlan.segRows;
+                        return (
+                          <div
+                            key={`h-${sIdx}`}
+                            className="section-seam-line"
+                            style={{ top: `${rowFrac * 100}%` }}
+                            title={getSeamTooltip(layout.connectorStyle, 'horizontal')}
+                          />
+                        );
+                      })}
                     {secPlan.segCols > 1 &&
-                      Array.from({ length: secPlan.segCols - 1 }, (_, sIdx) => (
-                        <div
-                          key={`v-${sIdx}`}
-                          className="section-seam-line vertical"
-                          style={{ left: `${((sIdx + 1) / secPlan.segCols) * 100}%` }}
-                          title={getSeamTooltip(layout.connectorStyle, 'vertical')}
-                        />
-                      ))}
+                      Array.from({ length: secPlan.segCols - 1 }, (_, sIdx) => {
+                        const colFrac =
+                          seamOverlays[rect.id]?.colFractions[sIdx] ??
+                          (sIdx + 1) / secPlan.segCols;
+                        return (
+                          <div
+                            key={`v-${sIdx}`}
+                            className="section-seam-line vertical"
+                            style={{ left: `${colFrac * 100}%` }}
+                            title={getSeamTooltip(layout.connectorStyle, 'vertical')}
+                          />
+                        );
+                      })}
                   </div>
                   <div className={`panel-caption tabular ${isSelected ? 'selected' : ''}`}>
                     P{i + 1} · {sign}

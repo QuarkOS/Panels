@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FilamentConfig, LayoutConfig, PanelConfig, ProcessedPanel } from '../types';
 import { getTotalDetailLayers } from '../lib/calibration';
 import {
@@ -9,6 +9,7 @@ import {
 import {
   computeContentAwareSeamCuts,
   computePanelSections,
+  computeSegmentDimensions,
   countKeysForSectionPlan,
   getPocketPositionsAlongSeam,
   isConnectorEnabled,
@@ -26,7 +27,7 @@ interface PlatesPreviewProps {
 }
 
 interface PlateSegmentCanvasProps {
-  sourceData: ImageData;
+  sourceCanvas: HTMLCanvasElement | null;
   cStart: number;
   cEnd: number;
   rStart: number;
@@ -35,7 +36,7 @@ interface PlateSegmentCanvasProps {
 }
 
 function PlateSegmentCanvas({
-  sourceData,
+  sourceCanvas,
   cStart,
   cEnd,
   rStart,
@@ -46,7 +47,7 @@ function PlateSegmentCanvas({
 
   useEffect(() => {
     const canvas = ref.current;
-    if (!canvas) return;
+    if (!canvas || !sourceCanvas) return;
     const sw = Math.max(1, cEnd - cStart);
     const sh = Math.max(1, rEnd - rStart);
     canvas.width = sw;
@@ -54,21 +55,14 @@ function PlateSegmentCanvas({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const off = document.createElement('canvas');
-    off.width = sourceData.width;
-    off.height = sourceData.height;
-    const octx = off.getContext('2d');
-    if (!octx) return;
-    octx.putImageData(sourceData, 0, 0);
-
     ctx.save();
     if (mirrorX) {
       ctx.translate(sw, 0);
       ctx.scale(-1, 1);
     }
-    ctx.drawImage(off, cStart, rStart, sw, sh, 0, 0, sw, sh);
+    ctx.drawImage(sourceCanvas, cStart, rStart, sw, sh, 0, 0, sw, sh);
     ctx.restore();
-  }, [sourceData, cStart, cEnd, rStart, rEnd, mirrorX]);
+  }, [sourceCanvas, cStart, cEnd, rStart, rEnd, mirrorX]);
 
   return <canvas ref={ref} className="plate-segment-canvas" />;
 }
@@ -86,12 +80,22 @@ export function PlatesPreview({
   const showMirrored = isFaceDown && mirrorView;
 
   const panelIdx = Math.max(0, panels.findIndex((p) => p.id === selectedPanelId));
-  const plan = computePanelSections(
-    panel.heightMm,
-    layout.plateWidthMm,
-    layout.plateHeightMm,
-    panel.widthMm,
-    layout.sectionsPerPanel
+  const plan = useMemo(
+    () =>
+      computePanelSections(
+        panel.heightMm,
+        layout.plateWidthMm,
+        layout.plateHeightMm,
+        panel.widthMm,
+        layout.sectionsPerPanel
+      ),
+    [
+      panel.heightMm,
+      panel.widthMm,
+      layout.plateWidthMm,
+      layout.plateHeightMm,
+      layout.sectionsPerPanel,
+    ]
   );
 
   const keyCount =
@@ -100,61 +104,82 @@ export function PlatesPreview({
       : 0;
 
   const totalPlates = plan.sectionCount + (keyCount > 0 ? 1 : 0);
-  const plateAspect = layout.plateWidthMm / Math.max(1, layout.plateHeightMm);
+  const safePlateW = Math.max(1, layout.plateWidthMm);
+  const safePlateH = Math.max(1, layout.plateHeightMm);
+  const plateAspect = safePlateW / safePlateH;
+  const maxStep = getTotalDetailLayers(filament);
 
-  const segments: Array<{
-    plateNum: number;
-    sr: number;
-    sc: number;
-    label: string;
-    cStart: number;
-    cEnd: number;
-    rStart: number;
-    rEnd: number;
-    hasTop: boolean;
-    hasBot: boolean;
-    hasLeft: boolean;
-    hasRight: boolean;
-  }> = [];
+  const seamCuts = useMemo(
+    () =>
+      computeContentAwareSeamCuts(panel, plan, {
+        enabled: layout.seamContentAware !== false,
+        searchWindowMm: layout.seamSearchWindowMm ?? 10,
+        maxStep,
+        orientation: filament.orientation,
+        plateWidthMm: layout.plateWidthMm,
+        plateHeightMm: layout.plateHeightMm,
+      }),
+    [
+      panel,
+      plan,
+      layout.seamContentAware,
+      layout.seamSearchWindowMm,
+      maxStep,
+      filament.orientation,
+      layout.plateWidthMm,
+      layout.plateHeightMm,
+    ]
+  );
 
-  const seamCuts = computeContentAwareSeamCuts(panel, plan, {
-    enabled: layout.seamContentAware !== false,
-    searchWindowMm: layout.seamSearchWindowMm ?? 10,
-    maxStep: getTotalDetailLayers(filament),
-    orientation: filament.orientation,
-    plateWidthMm: layout.plateWidthMm,
-    plateHeightMm: layout.plateHeightMm,
-  });
+  const sourceCanvas = useMemo(() => {
+    if (typeof document === 'undefined') return null;
+    const off = document.createElement('canvas');
+    off.width = panel.simulatedData.width;
+    off.height = panel.simulatedData.height;
+    const octx = off.getContext('2d');
+    if (!octx) return null;
+    octx.putImageData(panel.simulatedData, 0, 0);
+    return off;
+  }, [panel.simulatedData]);
 
-  for (let sr = 0; sr < plan.segRows; sr++) {
-    for (let sc = 0; sc < plan.segCols; sc++) {
-      const cStart = seamCuts.colCuts[sc];
-      const cEnd = seamCuts.colCuts[sc + 1] + 1;
-      const rStart = seamCuts.rowCuts[sr];
-      const rEnd = seamCuts.rowCuts[sr + 1] + 1;
+  const segments = useMemo(() => {
+    const dims = computeSegmentDimensions(
+      panel,
+      seamCuts,
+      layout.plateWidthMm,
+      layout.plateHeightMm
+    );
+    return dims.map((dim) => {
       const label =
         plan.segCols > 1
-          ? `R${sr + 1}C${sc + 1}`
+          ? `R${dim.sr + 1}C${dim.sc + 1}`
           : plan.segRows > 1
-            ? `S${sr + 1}`
+            ? `S${dim.sr + 1}`
             : `Full`;
 
-      segments.push({
-        plateNum: sr * plan.segCols + sc + 1,
-        sr,
-        sc,
+      return {
+        plateNum: dim.sr * plan.segCols + dim.sc + 1,
+        sr: dim.sr,
+        sc: dim.sc,
         label,
-        cStart,
-        cEnd,
-        rStart,
-        rEnd,
-        hasTop: plan.segRows > 1 && sr > 0,
-        hasBot: plan.segRows > 1 && sr < plan.segRows - 1,
-        hasLeft: plan.segCols > 1 && sc > 0,
-        hasRight: plan.segCols > 1 && sc < plan.segCols - 1,
-      });
-    }
-  }
+        cStart: dim.cStart,
+        cEnd: dim.cEnd + 1,
+        rStart: dim.rStart,
+        rEnd: dim.rEnd + 1,
+        widthMm: dim.widthMm,
+        heightMm: dim.heightMm,
+        overflowsWidth: dim.overflowsWidth,
+        overflowsHeight: dim.overflowsHeight,
+        overflowsPlate: dim.overflowsPlate,
+        hasTop: plan.segRows > 1 && dim.sr > 0,
+        hasBot: plan.segRows > 1 && dim.sr < plan.segRows - 1,
+        hasLeft: plan.segCols > 1 && dim.sc > 0,
+        hasRight: plan.segCols > 1 && dim.sc < plan.segCols - 1,
+      };
+    });
+  }, [panel, seamCuts, layout.plateWidthMm, layout.plateHeightMm, plan.segCols, plan.segRows]);
+
+  const overflowCount = segments.filter((s) => s.overflowsPlate).length;
 
   const isTabs = isTabConnectorStyle(layout.connectorStyle);
   const connectorCopy = getConnectorCopy(layout.connectorStyle);
@@ -180,6 +205,12 @@ export function PlatesPreview({
             {plan.segCols}×{plan.segRows} ({Math.round(plan.sectionWidthMm)}×{Math.round(plan.sectionHeightMm)} mm) ·{' '}
             {totalPlates} plate{totalPlates === 1 ? '' : 's'}
           </span>
+          {overflowCount > 0 && (
+            <span className="plates-overflow-summary" role="status">
+              {overflowCount} plate{overflowCount === 1 ? '' : 's'} exceed{overflowCount === 1 ? 's' : ''}{' '}
+              {Math.round(layout.plateWidthMm)}×{Math.round(layout.plateHeightMm)} mm
+            </span>
+          )}
           {isFaceDown && (
             <div className="segmented" role="tablist" aria-label="Plate view orientation">
               <button
@@ -208,32 +239,44 @@ export function PlatesPreview({
       <div className="plates-scroll">
         <div className="plates-grid">
           {segments.map((seg) => {
-            const wPct = Math.min(100, (plan.sectionWidthMm / Math.max(1, layout.plateWidthMm)) * 100);
-            const hPct = Math.min(100, (plan.sectionHeightMm / Math.max(1, layout.plateHeightMm)) * 100);
-            const hPositions = getPocketPositionsAlongSeam(plan.sectionWidthMm).map(
-              (pos) => (pos / Math.max(1, plan.sectionWidthMm)) * 100
+            const rawW = seg.widthMm / safePlateW;
+            const rawH = seg.heightMm / safePlateH;
+            const fitScale = Math.min(1, 1 / Math.max(1e-6, rawW), 1 / Math.max(1e-6, rawH));
+            const wPct = rawW * fitScale * 100;
+            const hPct = rawH * fitScale * 100;
+            const hPositions = getPocketPositionsAlongSeam(seg.widthMm).map(
+              (pos) => (pos / Math.max(1, seg.widthMm)) * 100
             );
-            const vPositions = getPocketPositionsAlongSeam(plan.sectionHeightMm).map(
-              (pos) => (pos / Math.max(1, plan.sectionHeightMm)) * 100
+            const vPositions = getPocketPositionsAlongSeam(seg.heightMm).map(
+              (pos) => (pos / Math.max(1, seg.heightMm)) * 100
             );
 
             // Mirror seam side indicators when viewing from the print bed
             const leftSeam = showMirrored ? seg.hasRight : seg.hasLeft;
             const rightSeam = showMirrored ? seg.hasLeft : seg.hasRight;
 
+            const plateTitle = seg.overflowsPlate
+              ? `Segment ${Math.round(seg.widthMm)}×${Math.round(seg.heightMm)} mm exceeds ${layout.plateWidthMm}×${layout.plateHeightMm} mm build plate (scaled uniformly to fit preview)`
+              : `${layout.plateWidthMm}×${layout.plateHeightMm} mm build plate`;
+
             return (
               <div key={seg.plateNum} className="plate-card">
                 <div
-                  className="plate-bed"
+                  className={`plate-bed${seg.overflowsPlate ? ' overflow' : ''}`}
                   style={{ aspectRatio: `${plateAspect}` }}
-                  title={`${layout.plateWidthMm}×${layout.plateHeightMm} mm build plate`}
+                  title={plateTitle}
                 >
+                  {seg.overflowsPlate && (
+                    <span className="plate-overflow-badge" role="status">
+                      Exceeds plate
+                    </span>
+                  )}
                   <div
                     className="plate-segment-wrap"
                     style={{ width: `${wPct}%`, height: `${hPct}%` }}
                   >
                     <PlateSegmentCanvas
-                      sourceData={panel.simulatedData}
+                      sourceCanvas={sourceCanvas}
                       cStart={seg.cStart}
                       cEnd={seg.cEnd}
                       rStart={seg.rStart}
@@ -271,9 +314,10 @@ export function PlatesPreview({
                     )}
                   </div>
                 </div>
-                <div className="plate-caption tabular">
-                  Plate {seg.plateNum} · {seg.label} · {Math.round(plan.sectionWidthMm)}×
-                  {Math.round(plan.sectionHeightMm)} mm
+                <div className={`plate-caption tabular${seg.overflowsPlate ? ' overflow' : ''}`}>
+                  Plate {seg.plateNum} · {seg.label} · {Math.round(seg.widthMm)}×
+                  {Math.round(seg.heightMm)} mm
+                  {seg.overflowsPlate ? ' · Oversized' : ''}
                 </div>
               </div>
             );

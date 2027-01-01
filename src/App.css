@@ -1483,6 +1483,18 @@ input[type='range'] {
   flex-wrap: wrap;
 }
 
+.plates-overflow-summary {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fecaca;
+  background: rgba(220, 38, 38, 0.22);
+  border: 1px solid rgba(239, 68, 68, 0.65);
+}
+
 .plates-scroll {
   flex: 1;
   overflow-y: auto;
@@ -1516,6 +1528,30 @@ input[type='range'] {
   border-radius: 6px;
   overflow: hidden;
   box-shadow: 0 12px 26px -10px rgba(0, 0, 0, 0.55);
+}
+
+.plate-bed.overflow {
+  border-color: rgba(239, 68, 68, 0.9);
+  box-shadow:
+    0 0 0 1px rgba(239, 68, 68, 0.45),
+    0 12px 26px -10px rgba(220, 38, 38, 0.35);
+}
+
+.plate-overflow-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 4;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #fff;
+  background: rgba(220, 38, 38, 0.92);
+  border: 1px solid rgba(254, 202, 202, 0.55);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
 }
 
 .plate-segment-wrap {
@@ -1608,6 +1644,10 @@ input[type='range'] {
   font-weight: 500;
   color: var(--text-muted);
   text-align: center;
+}
+
+.plate-caption.overflow {
+  color: #fca5a5;
 }
 
 /* Segment split seam & bowtie pocket overlays inside Box characters */

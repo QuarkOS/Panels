@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { CropBox, LayoutConfig, PanelConfig } from '../types';
 import { getPanelHeightMm } from '../lib/imageProcessor';
-import { computePanelSections, getPocketPositionsAlongSeam, isConnectorEnabled } from '../lib/mesh3mf';
+import {
+  computePanelSections,
+  getPocketPositionsAlongSeam,
+  isConnectorEnabled,
+  type NormalizedSeamPositions,
+} from '../lib/mesh3mf';
 
 interface CropCanvasProps {
   source: HTMLImageElement | HTMLCanvasElement;
@@ -9,6 +14,7 @@ interface CropCanvasProps {
   layout: LayoutConfig;
   selectedPanelId: number;
   pendingBoxesPrompt: boolean;
+  seamOverlays?: Record<number, NormalizedSeamPositions>;
   onSelectPanel: (id: number) => void;
   onUpdateCropBox: (id: number, box: CropBox) => void;
   onMatchAllSizes: () => void;
@@ -26,6 +32,7 @@ export function CropCanvas({
   layout,
   selectedPanelId,
   pendingBoxesPrompt,
+  seamOverlays,
   onSelectPanel,
   onUpdateCropBox,
   onMatchAllSizes,
@@ -194,16 +201,39 @@ export function CropCanvas({
               layout.sectionsPerPanel
             );
             const showPockets = isConnectorEnabled(layout.connectorStyle);
-            const hPocketPcts = showPockets
-              ? getPocketPositionsAlongSeam(plan.sectionWidthMm).map(
-                  (pos) => (pos / Math.max(1, plan.sectionWidthMm)) * 100
-                )
-              : [];
-            const vPocketPcts = showPockets
-              ? getPocketPositionsAlongSeam(plan.sectionHeightMm).map(
-                  (pos) => (pos / Math.max(1, plan.sectionHeightMm)) * 100
-                )
-              : [];
+            const panelOverlay = seamOverlays?.[panel.id];
+            const rowFractions =
+              panelOverlay && panelOverlay.rowFractions.length === Math.max(0, plan.segRows - 1)
+                ? panelOverlay.rowFractions
+                : Array.from({ length: Math.max(0, plan.segRows - 1) }, (_, s) => (s + 1) / plan.segRows);
+            const colFractions =
+              panelOverlay && panelOverlay.colFractions.length === Math.max(0, plan.segCols - 1)
+                ? panelOverlay.colFractions
+                : Array.from({ length: Math.max(0, plan.segCols - 1) }, (_, s) => (s + 1) / plan.segCols);
+
+            const colStops = [0, ...colFractions, 1];
+            const rowStops = [0, ...rowFractions, 1];
+
+            const hPocketPcts: number[] = [];
+            if (showPockets) {
+              for (let sc = 0; sc < colStops.length - 1; sc++) {
+                const spanFrac = colStops[sc + 1] - colStops[sc];
+                const segWidthMm = spanFrac * layout.panelWidthMm;
+                for (const pos of getPocketPositionsAlongSeam(segWidthMm)) {
+                  hPocketPcts.push((colStops[sc] + (pos / Math.max(1, segWidthMm)) * spanFrac) * 100);
+                }
+              }
+            }
+            const vPocketPcts: number[] = [];
+            if (showPockets) {
+              for (let sr = 0; sr < rowStops.length - 1; sr++) {
+                const spanFrac = rowStops[sr + 1] - rowStops[sr];
+                const segHeightMm = spanFrac * panelH;
+                for (const pos of getPocketPositionsAlongSeam(segHeightMm)) {
+                  vPocketPcts.push((rowStops[sr] + (pos / Math.max(1, segHeightMm)) * spanFrac) * 100);
+                }
+              }
+            }
 
             return (
               <div
@@ -221,30 +251,28 @@ export function CropCanvas({
                 onPointerCancel={endDrag}
                 title={`Panel ${i + 1}: drag to reposition over subject`}
               >
-                {plan.segRows > 1 &&
-                  Array.from({ length: plan.segRows - 1 }, (_, s) => (
-                    <div
-                      key={`h-${s}`}
-                      className="crop-seam h"
-                      style={{ top: `${((s + 1) / plan.segRows) * 100}%` }}
-                    >
-                      {hPocketPcts.map((pct, k) => (
-                        <span key={k} className="crop-pocket h" style={{ left: `${pct}%` }} />
-                      ))}
-                    </div>
-                  ))}
-                {plan.segCols > 1 &&
-                  Array.from({ length: plan.segCols - 1 }, (_, s) => (
-                    <div
-                      key={`v-${s}`}
-                      className="crop-seam v"
-                      style={{ left: `${((s + 1) / plan.segCols) * 100}%` }}
-                    >
-                      {vPocketPcts.map((pct, k) => (
-                        <span key={k} className="crop-pocket v" style={{ top: `${pct}%` }} />
-                      ))}
-                    </div>
-                  ))}
+                {rowFractions.map((rowFrac, s) => (
+                  <div
+                    key={`h-${s}`}
+                    className="crop-seam h"
+                    style={{ top: `${rowFrac * 100}%` }}
+                  >
+                    {hPocketPcts.map((pct, k) => (
+                      <span key={k} className="crop-pocket h" style={{ left: `${pct}%` }} />
+                    ))}
+                  </div>
+                ))}
+                {colFractions.map((colFrac, s) => (
+                  <div
+                    key={`v-${s}`}
+                    className="crop-seam v"
+                    style={{ left: `${colFrac * 100}%` }}
+                  >
+                    {vPocketPcts.map((pct, k) => (
+                      <span key={k} className="crop-pocket v" style={{ top: `${pct}%` }} />
+                    ))}
+                  </div>
+                ))}
 
                 <span className={`crop-label tabular ${isSelected ? 'selected' : ''}`}>
                   P{i + 1}
