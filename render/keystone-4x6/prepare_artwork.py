@@ -1,7 +1,6 @@
 import json
 import math
 import os
-import shutil
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -41,13 +40,12 @@ SHIPLAP_RUN_MM = 0.40
 DARK_EDGE_THRESHOLD = 0.35
 DARK_EDGE_RGB = (22, 24, 28)
 
-SRC_ART_PATH = "/workspace/panels-slide/render4x6/artwork_4x6.png"
-OUT_DIR = "/workspace/panels-keystone/render4x6"
+OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 TMP_DIR = "/tmp/panels_keystone_tmp"
 CLEAN_ART_PATH = os.path.join(OUT_DIR, "artwork_4x6.png")
 SEAM_MAP_PATH = os.path.join(OUT_DIR, "seam_map.png")
 MASKED_ART_PATH = os.path.join(TMP_DIR, "artwork_masked.png")
-PLAN_PATH = os.path.join(TMP_DIR, "layout_plan.json")
+PLAN_PATH = os.path.join(OUT_DIR, "layout_plan.json")
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FONT_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
@@ -662,7 +660,6 @@ def render_seam_map(rgb_front, all_segs, keystones, plates, closeup):
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     os.makedirs(TMP_DIR, exist_ok=True)
-    shutil.copy2(SRC_ART_PATH, CLEAN_ART_PATH)
     src = Image.open(CLEAN_ART_PATH).convert("RGB")
     if src.size != (OUT_W, OUT_H):
         raise RuntimeError(f"Expected artwork {OUT_W}x{OUT_H}, got {src.size}")
@@ -994,7 +991,7 @@ def main():
     with open(PLAN_PATH, "w", encoding="utf-8") as f:
         json.dump(plan, f, indent=2)
 
-    print(f"Copied artwork to {CLEAN_ART_PATH}")
+    print(f"Using artwork {CLEAN_ART_PATH}")
     print(f"Saved masked artwork {MASKED_ART_PATH} (dark-edge core px={masked_px_count})")
     print(f"Saved seam map {SEAM_MAP_PATH}")
     print(f"Keystones: V={v_ks_count}, H={h_ks_count}, total={len(keystones)}")

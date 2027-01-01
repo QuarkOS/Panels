@@ -4,11 +4,11 @@ import subprocess
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
-OUT_DIR = "/workspace/panels-keystone/render4x6"
+OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 TMP_DIR = "/tmp/panels_keystone_tmp"
 CENTERS_PATH = os.path.join(TMP_DIR, "back_plate_centers.json")
 VERIFY_PATH = os.path.join(TMP_DIR, "verification.json")
-PLAN_PATH = os.path.join(TMP_DIR, "layout_plan.json")
+PLAN_PATH = os.path.join(OUT_DIR, "layout_plan.json")
 VIDEO_BOUNDS_PATH = os.path.join(TMP_DIR, "video_panel_bounds.json")
 VIDEO_FRAMES_DIR = os.path.join(TMP_DIR, "video_frames")
 LABELED_VIDEO_DIR = os.path.join(TMP_DIR, "labeled_video_frames")

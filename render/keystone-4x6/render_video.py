@@ -5,9 +5,9 @@ import time
 import bpy
 from mathutils import Vector, Matrix
 
-OUT_DIR = "/workspace/panels-keystone/render4x6"
+OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 TMP_DIR = "/tmp/panels_keystone_tmp"
-BLEND_PATH = os.path.join(OUT_DIR, "panels_4x6_keystone.blend")
+BLEND_PATH = os.path.join(OUT_DIR, "panels_4x6.blend")
 FRAMES_DIR = os.path.join(TMP_DIR, "video_frames")
 
 
@@ -26,7 +26,7 @@ def configure_cycles(samples, adaptive, rx, ry, denoise=True):
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.threads_mode = "AUTO"
+    scene.render.threads_mode = "AUTO"
     scene.cycles.samples = samples
     scene.cycles.use_adaptive_sampling = True
     scene.cycles.adaptive_threshold = adaptive

@@ -6,16 +6,16 @@ import bmesh
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Vector, Matrix
 
-OUT_DIR = "/workspace/panels-keystone/render4x6"
+OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 TMP_DIR = "/tmp/panels_keystone_tmp"
-PLAN_PATH = os.path.join(TMP_DIR, "layout_plan.json")
+PLAN_PATH = os.path.join(OUT_DIR, "layout_plan.json")
 VERIFY_PATH = os.path.join(TMP_DIR, "verification.json")
 CENTERS_PATH = os.path.join(TMP_DIR, "back_plate_centers.json")
 VIDEO_BOUNDS_PATH = os.path.join(TMP_DIR, "video_panel_bounds.json")
-BLEND_PATH = os.path.join(OUT_DIR, "panels_4x6_keystone.blend")
+BLEND_PATH = os.path.join(OUT_DIR, "panels_4x6.blend")
 
-STL_TAB_HOOK = "/workspace/panels-slide/exports/connector-tab-hook.stl"
-STL_TAB_WEDGE = "/workspace/panels-slide/exports/connector-tab-hook-wedge.stl"
+STL_TAB_HOOK = os.path.join(TMP_DIR, "exports", "connector-tab-hook.stl")
+STL_TAB_WEDGE = os.path.join(TMP_DIR, "exports", "connector-tab-hook-wedge.stl")
 
 Z_ART_TOP = 0.74
 Z_FLOOR_TOP = 1.34
@@ -132,6 +132,84 @@ def boolean_apply(target, tool, operation):
     target.data = new_mesh
     bpy.data.meshes.remove(old_mesh, do_unlink=True)
     bpy.data.objects.remove(tool, do_unlink=True)
+
+
+def boolean_apply_collection(target, cut_col, operation):
+    mod = target.modifiers.new("BoolCol", "BOOLEAN")
+    mod.operation = operation
+    mod.operand_type = "COLLECTION"
+    mod.solver = "MANIFOLD"
+    mod.collection = cut_col
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    eval_obj = target.evaluated_get(depsgraph)
+    new_mesh = bpy.data.meshes.new_from_object(eval_obj)
+    old_mesh = target.data
+    target.modifiers.remove(mod)
+    target.data = new_mesh
+    bpy.data.meshes.remove(old_mesh, do_unlink=True)
+    for o in list(cut_col.objects):
+        me = o.data
+        bpy.data.objects.remove(o, do_unlink=True)
+        bpy.data.meshes.remove(me, do_unlink=True)
+    bpy.data.collections.remove(cut_col)
+
+
+def strip_degenerate_shells(mesh):
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.faces.ensure_lookup_table()
+    seen = set()
+    keep_faces = []
+    for f in bm.faces:
+        if f in seen:
+            continue
+        stack = [f]
+        seen.add(f)
+        comp = []
+        while stack:
+            cf = stack.pop()
+            comp.append(cf)
+            for e in cf.edges:
+                for nf in e.link_faces:
+                    if nf not in seen:
+                        seen.add(nf)
+                        stack.append(nf)
+        if len(comp) < 4:
+            continue
+        zs = [v.co.z for fa in comp for v in fa.verts]
+        if max(zs) - min(zs) < 1e-3:
+            continue
+        sbm = bmesh.new()
+        vmap = {}
+        dup_found = False
+        for fa in comp:
+            vs = []
+            for v in fa.verts:
+                if v not in vmap:
+                    vmap[v] = sbm.verts.new(v.co)
+                vs.append(vmap[v])
+            try:
+                sbm.faces.new(vs)
+            except ValueError:
+                dup_found = True
+                break
+        vol = abs(sbm.calc_volume(signed=True)) if not dup_found else 0.0
+        sbm.free()
+        if not dup_found and vol >= 1e-3:
+            keep_faces.extend(comp)
+    keep_set = set(keep_faces)
+    drop_faces = [f for f in bm.faces if f not in keep_set]
+    if drop_faces:
+        bmesh.ops.delete(bm, geom=drop_faces, context="FACES")
+        loose_edges = [e for e in bm.edges if not e.link_faces]
+        if loose_edges:
+            bmesh.ops.delete(bm, geom=loose_edges, context="EDGES")
+        loose_verts = [v for v in bm.verts if not v.link_faces]
+        if loose_verts:
+            bmesh.ops.delete(bm, geom=loose_verts, context="VERTS")
+        bm.to_mesh(mesh)
+        mesh.update()
+    bm.free()
 
 
 def check_manifold_and_volume(mesh):
@@ -352,20 +430,83 @@ def make_swept_profile_obj(name, chain_pts, profile_uz, inset_base, tmp_col, mat
     return obj
 
 
+def cross2(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def pt_in_tri(p, a, b, c):
+    c1 = cross2(a, b, p)
+    c2 = cross2(b, c, p)
+    c3 = cross2(c, a, p)
+    return c1 >= -1e-9 and c2 >= -1e-9 and c3 >= -1e-9
+
+
+def triangulate_ccw_ring(ring):
+    idx = list(range(len(ring)))
+    tris = []
+    while len(idx) > 3:
+        m = len(idx)
+        best_k = -1
+        best_score = -1.0
+        for k in range(m):
+            ia = idx[(k - 1) % m]
+            ib = idx[k]
+            ic = idx[(k + 1) % m]
+            a, b, c = ring[ia], ring[ib], ring[ic]
+            area2 = cross2(a, b, c)
+            if area2 <= 1e-9:
+                continue
+            blocked = False
+            for j in range(m):
+                ij = idx[j]
+                if ij == ia or ij == ib or ij == ic:
+                    continue
+                if pt_in_tri(ring[ij], a, b, c):
+                    blocked = True
+                    break
+            if blocked:
+                continue
+            d1 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
+            d2 = (c[0] - b[0]) ** 2 + (c[1] - b[1]) ** 2
+            d3 = (a[0] - c[0]) ** 2 + (a[1] - c[1]) ** 2
+            score = area2 / (d1 + d2 + d3 + 1e-12)
+            if score > best_score:
+                best_score = score
+                best_k = k
+        if best_k < 0:
+            for k in range(m):
+                ia = idx[(k - 1) % m]
+                ib = idx[k]
+                ic = idx[(k + 1) % m]
+                if abs(cross2(ring[ia], ring[ib], ring[ic])) <= 1e-9:
+                    best_k = k
+                    break
+            if best_k < 0:
+                raise RuntimeError("Ear clipping failed")
+        ia = idx[(best_k - 1) % m]
+        ib = idx[best_k]
+        ic = idx[(best_k + 1) % m]
+        tris.append((ia, ib, ic))
+        idx.pop(best_k)
+    tris.append((idx[0], idx[1], idx[2]))
+    return tris
+
+
 def build_polygon_prism_obj(name, ring_xy, z0, z1, tmp_col, mat_idx=2):
     bm = bmesh.new()
     vb = [bm.verts.new((x, y, z0)) for (x, y) in ring_xy]
     vt = [bm.verts.new((x, y, z1)) for (x, y) in ring_xy]
-    fb = bm.faces.new(list(reversed(vb)))
-    ft = bm.faces.new(vt)
-    fb.material_index = mat_idx
-    ft.material_index = mat_idx
+    tris = triangulate_ccw_ring(ring_xy)
+    for ia, ib, ic in tris:
+        fb = bm.faces.new((vb[ia], vb[ic], vb[ib]))
+        fb.material_index = mat_idx
+        ft = bm.faces.new((vt[ia], vt[ib], vt[ic]))
+        ft.material_index = mat_idx
     n = len(ring_xy)
     for i in range(n):
         j = (i + 1) % n
         f = bm.faces.new((vb[i], vb[j], vt[j], vt[i]))
         f.material_index = mat_idx
-    bmesh.ops.triangulate(bm, faces=[fb, ft], quad_method="BEAUTY", ngon_method="EAR_CLIP")
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
@@ -399,8 +540,10 @@ def build_plate_body_mesh(name, plate_info, plate_keystones, mat_art, mat_floor,
     v_z2 = [bm.verts.new((x, y, Z_ART_TOP)) for (x, y) in ring_main]
     v_z3 = [bm.verts.new((x, y, Z_FLOOR_TOP)) for (x, y) in ring_main]
 
-    f_front = bm.faces.new(list(reversed(v_z0)))
-    f_front.material_index = 0
+    tris_ef = triangulate_ccw_ring(ring_ef)
+    for ia, ib, ic in tris_ef:
+        f_front = bm.faces.new((v_z0[ia], v_z0[ic], v_z0[ib]))
+        f_front.material_index = 0
     for i in range(n):
         j = (i + 1) % n
         f_ef = bm.faces.new((v_z0[i], v_z0[j], v_z1[j], v_z1[i]))
@@ -409,9 +552,10 @@ def build_plate_body_mesh(name, plate_info, plate_keystones, mat_art, mat_floor,
         f_a.material_index = 1
         f_f = bm.faces.new((v_z2[i], v_z2[j], v_z3[j], v_z3[i]))
         f_f.material_index = 1
-    f_floor_top = bm.faces.new(v_z3)
-    f_floor_top.material_index = 1
-    bmesh.ops.triangulate(bm, faces=[f_front, f_floor_top], quad_method="BEAUTY", ngon_method="EAR_CLIP")
+    tris_main = triangulate_ccw_ring(ring_main)
+    for ia, ib, ic in tris_main:
+        f_floor_top = bm.faces.new((v_z3[ia], v_z3[ib], v_z3[ic]))
+        f_floor_top.material_index = 1
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 
     uv_layer = bm.loops.layers.uv.new("UVMap")
@@ -422,13 +566,14 @@ def build_plate_body_mesh(name, plate_info, plate_keystones, mat_art, mat_floor,
                 loop[uv_layer].uv = (1.0 - (co.x / wall_w), co.y / wall_h)
 
     slab_obj = build_polygon_prism_obj(name + "_slab", ring_main, Z_FLOOR_TOP, Z_SLAB_TOP, tmp_col, mat_idx=2)
+    cut_col = make_collection(name + "_cuts")
 
     for ks, sign_n in plate_keystones:
         mid = ks["mid_mm"]
         tang = ks["tangent"]
         norm = (sign_n * ks["normal"][0], sign_n * ks["normal"][1])
         tang_adj = (sign_n * tang[0], sign_n * tang[1])
-        cut = make_local_box_obj(
+        make_local_box_obj(
             name + "_kscut",
             mid,
             tang_adj,
@@ -439,9 +584,8 @@ def build_plate_body_mesh(name, plate_info, plate_keystones, mat_art, mat_floor,
             TAB_BOSS_DEPTH,
             Z_FLOOR_TOP - 0.04,
             Z_SLAB_TOP + 0.12,
-            tmp_col,
+            cut_col,
         )
-        boolean_apply(slab_obj, cut, "DIFFERENCE")
 
     fem_prof = [
         (0.35, Z_FLOOR_TOP - 0.04),
@@ -472,8 +616,7 @@ def build_plate_body_mesh(name, plate_info, plate_keystones, mat_art, mat_floor,
                 ch = slice_chain_by_arclen(pts, sa, sb)
                 if not ch:
                     continue
-                cut = make_swept_profile_obj(f"{name}_fcut_{ed['side']}_{si}", ch, fem_prof, SEAM_HALF_GAP, tmp_col, mat_idx=2)
-                boolean_apply(slab_obj, cut, "DIFFERENCE")
+                make_swept_profile_obj(f"{name}_fcut_{ed['side']}_{si}", ch, fem_prof, SEAM_HALF_GAP, cut_col, mat_idx=2)
         elif ed["shiplap_polarity"] == "male":
             ex = []
             for ks_ref in ed["keystone_spans"]:
@@ -486,6 +629,12 @@ def build_plate_body_mesh(name, plate_info, plate_keystones, mat_art, mat_floor,
                     continue
                 mobj = make_swept_profile_obj(f"{name}_mship_{ed['side']}_{si}", ch, male_prof, SEAM_HALF_GAP, tmp_col, mat_idx=2)
                 male_objs.append(mobj)
+
+    if len(cut_col.objects) > 0:
+        boolean_apply_collection(slab_obj, cut_col, "DIFFERENCE")
+    else:
+        bpy.data.collections.remove(cut_col)
+    strip_degenerate_shells(slab_obj.data)
 
     slab_nm, slab_vol = check_manifold_and_volume(slab_obj.data)
     if slab_nm != 0 or slab_vol <= 0.0:
@@ -926,10 +1075,23 @@ def make_aimed_camera(name, location, target_pos, lens, col, sensor_width=36.0):
     return cam, target
 
 
+def iter_action_fcurves(action):
+    if hasattr(action, "fcurves"):
+        for fc in action.fcurves:
+            yield fc
+        return
+    if hasattr(action, "layers"):
+        for layer in action.layers:
+            for strip in layer.strips:
+                for cb in getattr(strip, "channelbags", ()):
+                    for fc in cb.fcurves:
+                        yield fc
+
+
 def set_interp_mode(obj):
     if not obj.animation_data or not obj.animation_data.action:
         return
-    for fc in obj.animation_data.action.fcurves:
+    for fc in iter_action_fcurves(obj.animation_data.action):
         is_hide = "hide_" in fc.data_path
         for kp in fc.keyframe_points:
             kp.interpolation = "CONSTANT" if is_hide else "BEZIER"
@@ -1246,7 +1408,7 @@ def main():
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.threads_mode = "AUTO"
+    scene.render.threads_mode = "AUTO"
     scene.cycles.use_denoising = True
     scene.cycles.denoising_input_passes = "RGB_ALBEDO_NORMAL"
     scene.cycles.use_adaptive_sampling = True

@@ -4,10 +4,10 @@ import time
 import bpy
 from mathutils import Vector, Matrix
 
-OUT_DIR = "/workspace/panels-keystone/render4x6"
+OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 TMP_DIR = "/tmp/panels_keystone_tmp"
-PLAN_PATH = os.path.join(TMP_DIR, "layout_plan.json")
-BLEND_PATH = os.path.join(OUT_DIR, "panels_4x6_keystone.blend")
+PLAN_PATH = os.path.join(OUT_DIR, "layout_plan.json")
+BLEND_PATH = os.path.join(OUT_DIR, "panels_4x6.blend")
 TOTAL_FRAMES = 210
 
 
@@ -26,7 +26,7 @@ def configure_cycles(samples, adaptive, max_bounces, diffuse_bounces, glossy_bou
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.threads_mode = "AUTO"
+    scene.render.threads_mode = "AUTO"
     scene.cycles.samples = samples
     scene.cycles.use_adaptive_sampling = True
     scene.cycles.adaptive_threshold = adaptive

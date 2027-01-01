@@ -1,7 +1,7 @@
 {
-  "clean_artwork_path": "/workspace/panels-keystone/render4x6/artwork_4x6.png",
+  "clean_artwork_path": "/workspace/render/keystone-4x6/artwork_4x6.png",
   "masked_artwork_path": "/tmp/panels_keystone_tmp/artwork_masked.png",
-  "seam_map_path": "/workspace/panels-keystone/render4x6/seam_map.png",
+  "seam_map_path": "/workspace/render/keystone-4x6/seam_map.png",
   "artwork_px": [
     2640,
     3240
