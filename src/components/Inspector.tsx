@@ -28,7 +28,7 @@ import {
   isTabConnectorStyle,
   resolveConnectorGeometry,
   TAB_PLATE_SHRINKAGE_PER_SIDE_MM,
-} from '../lib/mesh3mf';
+} from '../lib/panelPlanning';
 
 export type StaggerPresetId =
   | 'reference6'

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FilamentConfig, LayoutConfig, PanelConfig, ProcessedPanel } from '../types';
 import { getTotalDetailLayers } from '../lib/calibration';
 import {
@@ -8,7 +8,7 @@ import {
   getPocketPositionsAlongSeam,
   isConnectorEnabled,
   isTabConnectorStyle,
-} from '../lib/mesh3mf';
+} from '../lib/panelPlanning';
 
 interface PlatesPreviewProps {
   panels: PanelConfig[];
@@ -20,7 +20,7 @@ interface PlatesPreviewProps {
 }
 
 interface PlateSegmentCanvasProps {
-  sourceData: ImageData;
+  sourceCanvas: HTMLCanvasElement;
   cStart: number;
   cEnd: number;
   rStart: number;
@@ -29,7 +29,7 @@ interface PlateSegmentCanvasProps {
 }
 
 function PlateSegmentCanvas({
-  sourceData,
+  sourceCanvas,
   cStart,
   cEnd,
   rStart,
@@ -43,26 +43,21 @@ function PlateSegmentCanvas({
     if (!canvas) return;
     const sw = Math.max(1, cEnd - cStart);
     const sh = Math.max(1, rEnd - rStart);
-    canvas.width = sw;
-    canvas.height = sh;
+    if (canvas.width !== sw || canvas.height !== sh) {
+      canvas.width = sw;
+      canvas.height = sh;
+    }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-
-    const off = document.createElement('canvas');
-    off.width = sourceData.width;
-    off.height = sourceData.height;
-    const octx = off.getContext('2d');
-    if (!octx) return;
-    octx.putImageData(sourceData, 0, 0);
 
     ctx.save();
     if (mirrorX) {
       ctx.translate(sw, 0);
       ctx.scale(-1, 1);
     }
-    ctx.drawImage(off, cStart, rStart, sw, sh, 0, 0, sw, sh);
+    ctx.drawImage(sourceCanvas, cStart, rStart, sw, sh, 0, 0, sw, sh);
     ctx.restore();
-  }, [sourceData, cStart, cEnd, rStart, rEnd, mirrorX]);
+  }, [sourceCanvas, cStart, cEnd, rStart, rEnd, mirrorX]);
 
   return <canvas ref={ref} className="plate-segment-canvas" />;
 }
@@ -78,6 +73,17 @@ export function PlatesPreview({
   const isFaceDown = filament.orientation === 'face-down';
   const [mirrorView, setMirrorView] = useState(false);
   const showMirrored = isFaceDown && mirrorView;
+
+  const panelSourceCanvas = useMemo(() => {
+    const off = document.createElement('canvas');
+    off.width = panel.simulatedData.width;
+    off.height = panel.simulatedData.height;
+    const octx = off.getContext('2d');
+    if (octx) {
+      octx.putImageData(panel.simulatedData, 0, 0);
+    }
+    return off;
+  }, [panel.simulatedData]);
 
   const panelIdx = Math.max(0, panels.findIndex((p) => p.id === selectedPanelId));
   const plan = computePanelSections(
@@ -235,7 +241,7 @@ export function PlatesPreview({
                     style={{ width: `${wPct}%`, height: `${hPct}%` }}
                   >
                     <PlateSegmentCanvas
-                      sourceData={panel.simulatedData}
+                      sourceCanvas={panelSourceCanvas}
                       cStart={seg.cStart}
                       cEnd={seg.cEnd}
                       rStart={seg.rStart}
