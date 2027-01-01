@@ -10,11 +10,19 @@ import {
   buildHeightmapMesh,
   buildMultiPlateProject3mf,
   buildPanelMultiMaterialParts,
+  buildSeatedJointSectionMesh,
+  buildTabConnectorTestCoupon3mf,
+  buildTabCouponVariantMeshes,
+  buildTabDovetailConnectorMesh,
+  buildTabHookConnectorMesh,
+  buildTabHookWedgeMesh,
   buildVoxelColumnMesh,
   computeContentAwareSeamCuts,
   COUPON_VARIANTS,
   computeConnectorCompliance,
   computePanelSections,
+  computeTabDovetailMetrics,
+  computeTabHookMetrics,
   CONNECTOR_COUPON_TOLERANCE_SWEEP_MM,
   CONNECTOR_DOVETAIL_SLOPE,
   CONNECTOR_MAX_SEATED_INTERFERENCE_MM,
@@ -26,18 +34,30 @@ import {
   DEFAULT_CONNECTOR_BARB_DEPTH_MM,
   DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
   DEFAULT_CONNECTOR_PROUD_MM,
+  DEFAULT_CONNECTOR_STYLE,
   estimateConnectorFilamentImpact,
   estimateSeamGapAndClamping,
   exportPerPanelMultiPlateZip,
   generate3mfBlob,
+  generateAllPanelsZip,
   generateMultiMaterial3mfBlob,
   getConnectorPocketDepthLayers,
   getPocketPositionsAlongSeam,
   getRegistrationPositionsAlongSeam,
+  isConnectorEnabled,
+  isTabConnectorStyle,
   meshToBinaryStl,
   resolveConnectorGeometry,
   resolvePocketUndercutProfile,
   sweepConnectorSeamPerformance,
+  TAB_COUPON_CLEARANCE_STEPS_MM,
+  TAB_COUPON_VARIANTS,
+  TAB_DOVETAIL_LATCH_CAVITY_H_MM,
+  TAB_DOVETAIL_LATCH_STEP_Z_MM,
+  TAB_HOOK_CAVITY_H_MM,
+  TAB_HOOK_HEIGHT_MM,
+  TAB_HOOK_THROAT_LEN_MM,
+  TAB_PLATE_SHRINKAGE_PER_SIDE_MM,
 } from '../mesh3mf';
 import {
   buildDualBackingPalette,
@@ -2827,5 +2847,426 @@ describe('Deep connectors: pocket depth, proud height, black floor, bosses, pull
       expect(p05.pullOutForceN).toBeGreaterThan(p0.pullOutForceN);
       expect(p05.insertionForceN).toBeGreaterThan(p0.insertionForceN);
     }
+  });
+});
+
+describe('Separate double-ended tab connectors (tab-hook & tab-dovetail)', () => {
+  const baseFilament: FilamentConfig = {
+    orientation: 'face-down',
+    layerHeightMm: 0.08,
+    initialLayerHeightMm: 0.08,
+    variableLayerHeights: true,
+    earlyLayerHeightMm: 0.06,
+    backingLayerHeightMm: 0.2,
+    baseLayers: 6,
+    whiteLayers: 10,
+    whiteTDMm: 4.5,
+    useGrayFilament: false,
+    grayLayers: 0,
+    grayTDMm: 2.5,
+    calibrationMode: 'td',
+    measuredSteps: [],
+    measuredGraySteps: [],
+    resolutionMm: 1.0,
+    curveSmoothing: 0,
+    dithering: 'none',
+    profileName: 'TabTest',
+  };
+
+  const baseLayout: LayoutConfig = {
+    panelCount: 1,
+    panelWidthMm: 180,
+    panelHeightMm: 360,
+    gapMm: 10,
+    plateWidthMm: 256,
+    plateHeightMm: 256,
+    sectionsPerPanel: 2,
+    connectorStyle: 'tab-hook',
+    connectorClearanceMm: 0.1,
+    connectorDrawMm: 0.15,
+    connectorPocketDepthMm: 2.2,
+    connectorProudMm: 0.6,
+    connectorRibHeightMm: 2.8,
+    connectorElephantFootMm: 0.15,
+    seamContentAware: true,
+    seamSearchWindowMm: 10,
+    seamShiplap: true,
+    seamDarkEdgeEnabled: true,
+    seamDarkEdgeWidthMm: 0.45,
+    seamDarkEdgeThreshold: 0.35,
+    mappingMode: 'wall',
+    imageScale: 1,
+    imagePanX: 0,
+    imagePanY: 0,
+  };
+
+  const makePanel = (
+    widthMm: number,
+    heightMm: number,
+    cols: number,
+    rows: number,
+    withGray = false
+  ): ProcessedPanel => {
+    const layerGrid = new Uint8Array(cols * rows);
+    const floatLayerGrid = new Float32Array(cols * rows);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c;
+        const v = ((r + c) / Math.max(1, cols + rows - 2)) * 10;
+        floatLayerGrid[idx] = v;
+        layerGrid[idx] = Math.round(v);
+      }
+    }
+    const empty = { width: cols, height: rows, data: new Uint8ClampedArray(cols * rows * 4) } as ImageData;
+    const schedule = getLayerHeightSchedule(baseFilament);
+    const panel: ProcessedPanel = {
+      id: 1,
+      widthMm,
+      heightMm,
+      yOffsetMm: 0,
+      cols,
+      rows,
+      layerGrid,
+      floatLayerGrid,
+      simulatedData: empty,
+      sourceData: empty,
+      layerMapData: empty,
+      maxZMm: schedule.totalZMm,
+      baseZMm: schedule.backingZMm,
+      triangleCount: 0,
+    };
+    if (withGray) {
+      const fgGrid = new Uint8Array(cols * rows).fill(2);
+      const bgGrid = new Uint8Array(cols * rows);
+      for (let i = 0; i < cols * rows; i++) {
+        bgGrid[i] = i % 2 === 0 ? 0 : 1;
+      }
+      panel.fgGrid = fgGrid;
+      panel.bgGrid = bgGrid;
+    }
+    return panel;
+  };
+
+  const getMinMax = (mesh: MeshData, axis: 0 | 1 | 2): [number, number] => {
+    let mn = Infinity;
+    let mx = -Infinity;
+    for (let i = axis; i < mesh.vertices.length; i += 3) {
+      mn = Math.min(mn, mesh.vertices[i]);
+      mx = Math.max(mx, mesh.vertices[i]);
+    }
+    return [mn, mx];
+  };
+
+  it('exposes both tab-hook and tab-dovetail styles with tab-hook as default', () => {
+    expect(DEFAULT_CONNECTOR_STYLE).toBe('tab-hook');
+    expect(isTabConnectorStyle('tab-hook')).toBe(true);
+    expect(isTabConnectorStyle('tab-dovetail')).toBe(true);
+    expect(isTabConnectorStyle('back-keys')).toBe(false);
+    expect(isTabConnectorStyle('none')).toBe(false);
+    expect(isConnectorEnabled('tab-hook')).toBe(true);
+    expect(isConnectorEnabled('tab-dovetail')).toBe(true);
+    expect(isConnectorEnabled('back-keys')).toBe(true);
+    expect(isConnectorEnabled('none')).toBe(false);
+  });
+
+  it('builds watertight flat-printed connectors and exports them as separate parts', async () => {
+    const hook = buildTabHookConnectorMesh();
+    const wedge = buildTabHookWedgeMesh();
+    const dove = buildTabDovetailConnectorMesh();
+
+    for (const m of [hook, wedge, dove]) {
+      assertWatertightAndPositiveVolume(m);
+      const [minZ] = getMinMax(m, 2);
+      expect(minZ).toBeCloseTo(0, 4);
+    }
+
+    const panel = makePanel(180, 360, 19, 37);
+    const s0 = buildPanelMultiMaterialParts(panel, baseFilament, {
+      segCol: 0,
+      segRow: 0,
+      segCols: 1,
+      segRows: 2,
+      connectorStyle: 'tab-hook',
+    });
+
+    const mpHook = await buildMultiPlateProject3mf(
+      [{ name: 's1', widthMm: s0.sectionWidthMm, heightMm: s0.sectionHeightMm, parts: s0.parts }],
+      { ...baseLayout, connectorStyle: 'tab-hook' },
+      baseFilament,
+      3
+    );
+    expect(mpHook.plateCount).toBe(2);
+    const zipHook = await JSZip.loadAsync(await mpHook.blob.arrayBuffer());
+    const msHook = await zipHook.file('Metadata/model_settings.config')!.async('string');
+    expect(msHook).toContain('key="plater_name" value="Connector_Tabs"');
+    expect(msHook).toContain('value="Connector_Tabs_Hooks"');
+    expect(msHook).toContain('value="Connector_Tabs_Wedges"');
+
+    const mpDove = await buildMultiPlateProject3mf(
+      [{ name: 's1', widthMm: s0.sectionWidthMm, heightMm: s0.sectionHeightMm, parts: s0.parts }],
+      { ...baseLayout, connectorStyle: 'tab-dovetail' },
+      baseFilament,
+      3
+    );
+    expect(mpDove.plateCount).toBe(2);
+    const zipDove = await JSZip.loadAsync(await mpDove.blob.arrayBuffer());
+    const msDove = await zipDove.file('Metadata/model_settings.config')!.async('string');
+    expect(msDove).toContain('key="plater_name" value="Connector_Tabs"');
+
+    const flatZipBlob = await generateAllPanelsZip(
+      [{ filename: 'panel_01.3mf', group: { name: 'panel_01', parts: s0.parts } }],
+      [{ id: 1, yOffsetMm: 0, heightMmOverride: null, cropBox: null }],
+      { ...baseLayout, connectorStyle: 'tab-hook' },
+      baseFilament,
+      3
+    );
+    const flatZip = await JSZip.loadAsync(await flatZipBlob.arrayBuffer());
+    expect(flatZip.file('connector_tabs.3mf')).not.toBeNull();
+  });
+
+  it('enforces >= 0.60 mm solid black floor and stays watertight across Z regimes and 2x2 grids', () => {
+    const regimes: Array<{ baseLayers: number; withGray: boolean; varLh: boolean }> = [
+      { baseLayers: 3, withGray: false, varLh: true },
+      { baseLayers: 6, withGray: false, varLh: true },
+      { baseLayers: 6, withGray: true, varLh: true },
+      { baseLayers: 16, withGray: false, varLh: true },
+      { baseLayers: 6, withGray: false, varLh: false },
+    ];
+
+    for (const style of ['tab-hook', 'tab-dovetail'] as const) {
+      for (const r of regimes) {
+        const fil: FilamentConfig = {
+          ...baseFilament,
+          baseLayers: r.baseLayers,
+          useGrayFilament: r.withGray,
+          variableLayerHeights: r.varLh,
+        };
+        const geom = resolveConnectorGeometry(fil, {
+          connectorStyle: style,
+          isThreeColor: r.withGray,
+        });
+        expect(geom.pocketFloorZMm).toBeGreaterThanOrEqual(
+          geom.artTopZMm + CONNECTOR_MIN_BLACK_FLOOR_MM - 1e-4
+        );
+        const panel = makePanel(180, 240, 19, 25, r.withGray);
+        const built = buildPanelMultiMaterialParts(panel, fil, {
+          segCol: 0,
+          segRow: 0,
+          segCols: 1,
+          segRows: 2,
+          connectorStyle: style,
+          seamShiplap: true,
+          seamDarkEdgeEnabled: true,
+        });
+        expect(built.pocketFloorZMm).toBeCloseTo(geom.pocketFloorZMm, 4);
+        for (const p of built.parts) {
+          assertWatertightAndPositiveVolume(p.mesh);
+        }
+      }
+
+      const gridPanel = makePanel(240, 240, 25, 25, false);
+      for (let sr = 0; sr < 2; sr++) {
+        for (let sc = 0; sc < 2; sc++) {
+          const g = buildPanelMultiMaterialParts(gridPanel, baseFilament, {
+            segCol: sc,
+            segRow: sr,
+            segCols: 2,
+            segRows: 2,
+            connectorStyle: style,
+            seamShiplap: true,
+            seamDarkEdgeEnabled: true,
+          });
+          expect(g.pocketCount).toBeGreaterThan(0);
+          for (const p of g.parts) {
+            assertWatertightAndPositiveVolume(p.mesh);
+          }
+        }
+      }
+    }
+  });
+
+  it('uses flat 90-degree retention faces, flat bridged lips, and ~1 mm hook engagement', () => {
+    const panel = makePanel(120, 120, 13, 13);
+    const builtHook = buildPanelMultiMaterialParts(panel, baseFilament, {
+      segCol: 0,
+      segRow: 0,
+      segCols: 1,
+      segRows: 2,
+      connectorStyle: 'tab-hook',
+      connectorClearanceMm: 0.1,
+      seamShiplap: false,
+      connectorElephantFootMm: 0,
+    });
+    const blackHook = builtHook.parts.find((p) => p.name === 'Black')!.mesh;
+    const slotCenterX = getPocketPositionsAlongSeam(120)[0];
+    const zLipHook = builtHook.pocketFloorZMm + TAB_HOOK_CAVITY_H_MM;
+
+    const throatHalfWidths: number[] = [];
+    const ledgeYs: number[] = [];
+    let hasFlatCeiling = false;
+    for (let i = 0; i < blackHook.vertices.length; i += 3) {
+      const x = blackHook.vertices[i];
+      const y = blackHook.vertices[i + 1];
+      const z = blackHook.vertices[i + 2];
+      const dx = Math.abs(x - slotCenterX);
+      if (Math.abs(y - TAB_HOOK_THROAT_LEN_MM) < 0.01 && Math.abs(z - builtHook.pocketFloorZMm) < 0.02 && dx < 6.0) {
+        ledgeYs.push(y);
+        if (dx < 3.6) throatHalfWidths.push(dx);
+      }
+      if (Math.abs(z - zLipHook) < 0.01 && y >= TAB_HOOK_THROAT_LEN_MM - 0.01 && y <= 18.6 && dx > 3.5 && dx < 5.0) {
+        hasFlatCeiling = true;
+      }
+    }
+    expect(ledgeYs.length).toBeGreaterThanOrEqual(4);
+    expect(Math.max(...ledgeYs) - Math.min(...ledgeYs)).toBeLessThan(1e-4);
+    expect(hasFlatCeiling).toBe(true);
+
+    const measuredThroatHalfW = Math.min(...throatHalfWidths);
+    const hookMesh = buildTabHookConnectorMesh();
+    const [, hookMaxX] = getMinMax(hookMesh, 0);
+    const engagementPerSide = hookMaxX - measuredThroatHalfW;
+    expect(engagementPerSide).toBeGreaterThanOrEqual(0.9);
+    expect(engagementPerSide).toBeLessThanOrEqual(1.15);
+
+    const flatRetYs: number[] = [];
+    let hasFlatHookTop = false;
+    for (let i = 0; i < hookMesh.vertices.length; i += 3) {
+      const x = hookMesh.vertices[i];
+      const y = hookMesh.vertices[i + 1];
+      const z = hookMesh.vertices[i + 2];
+      if (Math.abs(z) < 0.01 && y > 12.4 && y < 12.6 && x >= 2.99 && x <= 3.86) {
+        flatRetYs.push(y);
+      }
+      if (Math.abs(z - TAB_HOOK_HEIGHT_MM) < 0.01 && x > 4.0 && y > 12.4) {
+        hasFlatHookTop = true;
+      }
+    }
+    expect(flatRetYs.length).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...flatRetYs) - Math.min(...flatRetYs)).toBeLessThan(1e-4);
+    expect(hasFlatHookTop).toBe(true);
+
+    const doveMesh = buildTabDovetailConnectorMesh();
+    let hasFlatDoveStep = false;
+    for (let i = 0; i < doveMesh.vertices.length; i += 3) {
+      const y = doveMesh.vertices[i + 1];
+      const z = doveMesh.vertices[i + 2];
+      if (Math.abs(z - TAB_DOVETAIL_LATCH_STEP_Z_MM) < 0.01 && y > 16.5) {
+        hasFlatDoveStep = true;
+      }
+    }
+    expect(hasFlatDoveStep).toBe(true);
+
+    const builtDove = buildPanelMultiMaterialParts(panel, baseFilament, {
+      segCol: 0,
+      segRow: 0,
+      segCols: 1,
+      segRows: 2,
+      connectorStyle: 'tab-dovetail',
+      seamShiplap: false,
+      connectorElephantFootMm: 0,
+    });
+    const blackDove = builtDove.parts.find((p) => p.name === 'Black')!.mesh;
+    const zLipDove = builtDove.pocketFloorZMm + TAB_DOVETAIL_LATCH_CAVITY_H_MM;
+    let hasDoveCeiling = false;
+    for (let i = 0; i < blackDove.vertices.length; i += 3) {
+      const x = blackDove.vertices[i];
+      const y = blackDove.vertices[i + 1];
+      const z = blackDove.vertices[i + 2];
+      if (Math.abs(z - zLipDove) < 0.01 && y > 16.5 && Math.abs(x - slotCenterX) < 3.0) {
+        hasDoveCeiling = true;
+      }
+    }
+    expect(hasDoveCeiling).toBe(true);
+  });
+
+  it('keeps PLA bending strain < 2%, seated strain 0, and interference well below 0.33 mm', () => {
+    for (const clr of [...TAB_COUPON_CLEARANCE_STEPS_MM, 0.1 + TAB_PLATE_SHRINKAGE_PER_SIDE_MM]) {
+      const h = computeTabHookMetrics(clr);
+      expect(h.peakInsertionStrain).toBeLessThan(0.02);
+      expect(h.seatedBendingStrain).toBe(0);
+      expect(h.crushRibSeatedInterferenceMm).toBeLessThan(0.16);
+      expect(h.retentionFaceAngleDeg).toBe(90);
+      expect(h.withinStrainLimit).toBe(true);
+
+      const d = computeTabDovetailMetrics(clr);
+      expect(d.peakInsertionStrain).toBeLessThan(0.02);
+      expect(d.seatedBendingStrain).toBe(0);
+      expect(d.dovetailAngleDeg).toBeLessThan(11.31);
+      expect(d.crushRibSeatedInterferenceMm).toBeLessThan(0.16);
+      expect(d.retentionFaceAngleDeg).toBe(90);
+      expect(d.withinStrainLimit).toBe(true);
+    }
+  });
+
+  it('exports a single-color dual-variant tab test coupon with 3 clearance steps on 1 plate', async () => {
+    const throatByHookClr: number[] = [];
+    for (const variant of TAB_COUPON_VARIANTS) {
+      const built = buildTabCouponVariantMeshes(variant, baseLayout, baseFilament);
+      assertWatertightAndPositiveVolume(built.connectorMesh);
+      if (built.wedgeMesh) assertWatertightAndPositiveVolume(built.wedgeMesh);
+      expect(built.sideAParts.length).toBe(1);
+      expect(built.sideBParts.length).toBe(1);
+      expect(built.sideAParts[0].extruder).toBe(1);
+      expect(built.sideBParts[0].extruder).toBe(1);
+      assertWatertightAndPositiveVolume(built.sideAParts[0].mesh);
+      assertWatertightAndPositiveVolume(built.sideBParts[0].mesh);
+      expect(built.minBlackFloorMm).toBeGreaterThanOrEqual(CONNECTOR_MIN_BLACK_FLOOR_MM);
+
+      let hasLabel = false;
+      for (let i = 2; i < built.sideAParts[0].mesh.vertices.length; i += 3) {
+        if (Math.abs(built.sideAParts[0].mesh.vertices[i] - (built.slabTopZMm + 0.4)) < 0.02) {
+          hasLabel = true;
+        }
+      }
+      expect(hasLabel).toBe(true);
+
+      if (variant.style === 'tab-hook') {
+        const px = getPocketPositionsAlongSeam(built.sideWidthMm)[0];
+        const floorZ = built.totalZMm - built.slotDepthMm;
+        let minHalfW = Infinity;
+        for (let i = 0; i < built.sideAParts[0].mesh.vertices.length; i += 3) {
+          const x = built.sideAParts[0].mesh.vertices[i];
+          const y = built.sideAParts[0].mesh.vertices[i + 1];
+          const z = built.sideAParts[0].mesh.vertices[i + 2];
+          if (Math.abs(y - TAB_HOOK_THROAT_LEN_MM) < 0.02 && Math.abs(z - floorZ) < 0.02) {
+            const dx = Math.abs(x - px);
+            if (dx > 1.0 && dx < 4.0) minHalfW = Math.min(minHalfW, dx);
+          }
+        }
+        throatByHookClr.push(minHalfW);
+      }
+    }
+    expect(throatByHookClr.length).toBe(3);
+    expect(throatByHookClr[1]).toBeGreaterThan(throatByHookClr[0]);
+    expect(throatByHookClr[2]).toBeGreaterThan(throatByHookClr[1]);
+
+    const res = await buildTabConnectorTestCoupon3mf(baseLayout, baseFilament);
+    expect(res.plateCount).toBe(1);
+    expect(res.variants.length).toBe(6);
+    expect(new Set(res.variants.map((v) => v.style)).size).toBe(2);
+    expect(new Set(res.variants.map((v) => v.slotWallClearanceMm)).size).toBe(3);
+
+    const zip = await JSZip.loadAsync(await res.blob.arrayBuffer());
+    const ms = await zip.file('Metadata/model_settings.config')!.async('string');
+    const ps = JSON.parse(await zip.file('Metadata/project_settings.config')!.async('string'));
+    expect(ps.filament_colour.length).toBe(1);
+    expect(ms).not.toContain('key="extruder" value="2"');
+    expect(ms).not.toContain('key="extruder" value="3"');
+    for (const name of res.objectNames) {
+      expect(ms).toContain(`value="${name}"`);
+    }
+
+    const delegated = await buildConnectorTestCoupon3mf(baseLayout, baseFilament);
+    expect(delegated.filename).toBe('panelforge_tab_connector_test_coupon.3mf');
+    expect(delegated.tabVariants?.length).toBe(6);
+  });
+
+  it('builds a watertight seated joint cutaway section mesh', () => {
+    const section = buildSeatedJointSectionMesh(baseLayout, baseFilament);
+    expect(section.triangles.length).toBeGreaterThan(0);
+    assertWatertightAndPositiveVolume(section);
+    const [minZ, maxZ] = getMinMax(section, 2);
+    expect(minZ).toBeCloseTo(0, 3);
+    expect(maxZ).toBeGreaterThan(4.0);
   });
 });

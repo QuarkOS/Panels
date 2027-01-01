@@ -3,7 +3,11 @@ import { RotateCcw } from 'lucide-react';
 import * as THREE from 'three';
 import type { FilamentConfig, LayoutConfig, PreviewQuality, ProcessedPanel } from '../types';
 import { getActiveCurve } from '../lib/calibration';
-import { computePanelSections, getConnectorPocketDepthLayers } from '../lib/mesh3mf';
+import {
+  computePanelSections,
+  getConnectorPocketDepthLayers,
+  isConnectorEnabled,
+} from '../lib/mesh3mf';
 
 interface Preview3DProps {
   panel: ProcessedPanel;
@@ -111,7 +115,7 @@ export function Preview3D({
           seamMesh.position.set(0, slabThickness / 2 + 0.18, seamZ);
           group.add(seamMesh);
 
-          if (layout.connectorStyle === 'back-keys') {
+          if (isConnectorEnabled(layout.connectorStyle)) {
             for (const fx of [0.25, 0.75]) {
               const px = -panel.widthMm / 2 + panel.widthMm * fx;
               const pocketGeom = new THREE.BoxGeometry(8.4, pocketDepth, 18);

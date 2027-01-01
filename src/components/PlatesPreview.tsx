@@ -6,6 +6,8 @@ import {
   computePanelSections,
   countKeysForSectionPlan,
   getPocketPositionsAlongSeam,
+  isConnectorEnabled,
+  isTabConnectorStyle,
 } from '../lib/mesh3mf';
 
 interface PlatesPreviewProps {
@@ -87,7 +89,7 @@ export function PlatesPreview({
   );
 
   const keyCount =
-    isFaceDown && layout.connectorStyle === 'back-keys'
+    isFaceDown && isConnectorEnabled(layout.connectorStyle)
       ? countKeysForSectionPlan(plan, panel.widthMm, panel.heightMm)
       : 0;
 
@@ -148,13 +150,13 @@ export function PlatesPreview({
     }
   }
 
-  // Connector key grid matching buildMultiPlateProject3mf
+  const isTabs = isTabConnectorStyle(layout.connectorStyle);
   const keyCols = Math.min(10, Math.max(1, Math.ceil(Math.sqrt(Math.max(1, keyCount)))));
   const keyRows = Math.ceil(keyCount / keyCols);
-  const stepX = 18;
-  const stepY = 27;
+  const stepX = isTabs ? (layout.connectorStyle === 'tab-hook' ? 18 : 15) : 18;
+  const stepY = isTabs ? 40 : 27;
   const gridW = (keyCols - 1) * stepX + 14;
-  const gridH = (keyRows - 1) * stepY + 23;
+  const gridH = (keyRows - 1) * stepY + (isTabs ? 36 : 23);
 
   return (
     <div className="plates-stage">
@@ -291,7 +293,31 @@ export function PlatesPreview({
                     const col = i % keyCols;
                     const row = Math.floor(i / keyCols);
                     const cx = (layout.plateWidthMm - gridW) / 2 + 7 + col * stepX;
-                    const cy = (layout.plateHeightMm - gridH) / 2 + 11.5 + row * stepY;
+                    const cy = (layout.plateHeightMm - gridH) / 2 + (isTabs ? 18 : 11.5) + row * stepY;
+                    if (layout.connectorStyle === 'tab-hook') {
+                      return (
+                        <g key={i}>
+                          <polygon
+                            points={`${cx - 3},${cy - 18} ${cx + 3},${cy - 18} ${cx + 4.2},${cy - 14.5} ${cx + 4.2},${cy - 12.4} ${cx + 3},${cy - 12.4} ${cx + 3},${cy + 12.4} ${cx + 4.2},${cy + 12.4} ${cx + 4.2},${cy + 14.5} ${cx + 3},${cy + 18} ${cx - 3},${cy + 18} ${cx - 4.2},${cy + 14.5} ${cx - 4.2},${cy + 12.4} ${cx - 3},${cy + 12.4} ${cx - 3},${cy - 12.4} ${cx - 4.2},${cy - 12.4} ${cx - 4.2},${cy - 14.5}`}
+                            fill="#e5e7eb"
+                            stroke="#60a5fa"
+                            strokeWidth="0.6"
+                          />
+                          <rect x={cx + 5.4} y={cy - 15} width={3.2} height={30} fill="#cbd5e1" stroke="#60a5fa" strokeWidth="0.5" />
+                        </g>
+                      );
+                    }
+                    if (layout.connectorStyle === 'tab-dovetail') {
+                      return (
+                        <polygon
+                          key={i}
+                          points={`${cx - 5.5},${cy - 16} ${cx + 5.5},${cy - 16} ${cx + 3},${cy - 2.5} ${cx + 3},${cy + 2.5} ${cx + 5.5},${cy + 16} ${cx - 5.5},${cy + 16} ${cx - 3},${cy + 2.5} ${cx - 3},${cy - 2.5}`}
+                          fill="#e5e7eb"
+                          stroke="#60a5fa"
+                          strokeWidth="0.6"
+                        />
+                      );
+                    }
                     return (
                       <polygon
                         key={i}
@@ -305,7 +331,12 @@ export function PlatesPreview({
                 </svg>
               </div>
               <div className="plate-caption tabular">
-                Plate {totalPlates} · Connector_Keys · {keyCount} keys
+                Plate {totalPlates} · {isTabs ? 'Connector_Tabs' : 'Connector_Keys'} · {keyCount}{' '}
+                {layout.connectorStyle === 'tab-hook'
+                  ? 'tabs + wedges'
+                  : layout.connectorStyle === 'tab-dovetail'
+                    ? 'tabs'
+                    : 'keys'}
               </div>
             </div>
           )}
