@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, FolderOpen, Save, Upload } from 'lucide-react';
+import { ChevronDown, Download, FolderOpen, Save, Upload, X } from 'lucide-react';
+import type { ExportProgress } from '../types';
 
 interface TopBarProps {
   onUploadClick: () => void;
@@ -12,7 +13,9 @@ interface TopBarProps {
   onExportSelectedPanel: () => void;
   onExportAllZip: () => void;
   onExportSelectedSvg: () => void;
+  onCancelExport: () => void;
   isExporting: boolean;
+  exportProgress: ExportProgress | null;
 }
 
 export function TopBar({
@@ -26,7 +29,9 @@ export function TopBar({
   onExportSelectedPanel,
   onExportAllZip,
   onExportSelectedSvg,
+  onCancelExport,
   isExporting,
+  exportProgress,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement>(null);
@@ -55,6 +60,8 @@ export function TopBar({
   };
 
   const isMultiPanel = panelCount > 1;
+  const percent = Math.max(0, Math.min(100, Math.round(exportProgress?.percent ?? 0)));
+  const stageText = exportProgress?.stage ?? 'Starting export...';
 
   return (
     <header className="topbar">
@@ -98,103 +105,126 @@ export function TopBar({
       </div>
 
       <div className="topbar-right" ref={menuWrapRef}>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => setMenuOpen((v) => !v)}
-          disabled={isExporting}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-        >
-          <Download size={14} />
-          <span>
-            {isExporting
-              ? 'Building...'
-              : isMultiPanel
-                ? `Export (${panelCount} panels)`
-                : 'Export .3MF'}
-          </span>
-          <ChevronDown size={14} />
-        </button>
-
-        {menuOpen && (
-          <div className="export-popover" role="menu" aria-label="Export formats">
+        {isExporting ? (
+          <>
+            <div className="export-progress-inline" role="status" aria-live="polite">
+              <div className="export-progress-inline-meta">
+                <span className="export-progress-stage" title={stageText}>
+                  {stageText}
+                </span>
+                <span className="export-progress-pct tabular">{percent}%</span>
+              </div>
+              <div
+                className="export-progress-track"
+                role="progressbar"
+                aria-valuenow={percent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label={stageText}
+              >
+                <div className="export-progress-fill" style={{ width: `${percent}%` }} />
+              </div>
+            </div>
             <button
               type="button"
-              role="menuitem"
-              className="export-option"
-              onClick={() => runExport(onExportMultiPlate3mf)}
-              disabled={isExporting}
+              className="btn btn-cancel"
+              onClick={onCancelExport}
+              title="Cancel active export"
             >
-              <div className="export-option-head">
-                <span className="export-option-title">
-                  {isMultiPanel
-                    ? `All ${panelCount} panels — Multi-plate .3MF bundle (.zip)`
-                    : `Multi-plate .3MF (${firstPlates} plates)`}
-                </span>
-                <span className="export-option-badge">
-                  {isMultiPanel ? '.zip' : '.3mf'}
-                </span>
-              </div>
-              <p className="export-option-desc">
-                {isMultiPanel
-                  ? 'Per-panel multi-plate .3MF projects bundled in a .zip — open each panel directly in Bambu Studio or OrcaSlicer.'
-                  : 'Single multi-plate .3MF project with all panel segments and connectors pre-arranged.'}
-              </p>
+              <X size={14} />
+              <span>Cancel</span>
             </button>
-
+          </>
+        ) : (
+          <>
             <button
               type="button"
-              role="menuitem"
-              className="export-option"
-              onClick={() => runExport(onExportSelectedPanel)}
-              disabled={isExporting}
+              className="btn btn-primary"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
             >
-              <div className="export-option-head">
-                <span className="export-option-title">
-                  Panel P{selectedPanelNumber} — Multi-plate .3MF
-                </span>
-                <span className="export-option-badge">.3mf</span>
-              </div>
-              <p className="export-option-desc">
-                Multi-plate .3MF project for the currently selected panel only.
-              </p>
+              <Download size={14} />
+              <span>{isMultiPanel ? `Export (${panelCount} panels)` : 'Export .3MF'}</span>
+              <ChevronDown size={14} />
             </button>
 
-            <button
-              type="button"
-              role="menuitem"
-              className="export-option"
-              onClick={() => runExport(onExportAllZip)}
-              disabled={isExporting}
-            >
-              <div className="export-option-head">
-                <span className="export-option-title">Flat segment archive (.zip)</span>
-                <span className="export-option-badge">.zip</span>
-              </div>
-              <p className="export-option-desc">
-                Unbundled individual segment .3MF files in one .zip for manual slicer plate layout.
-              </p>
-            </button>
+            {menuOpen && (
+              <div className="export-popover" role="menu" aria-label="Export formats">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="export-option"
+                  onClick={() => runExport(onExportMultiPlate3mf)}
+                >
+                  <div className="export-option-head">
+                    <span className="export-option-title">
+                      {isMultiPanel
+                        ? `All ${panelCount} panels — Multi-plate .3MF bundle (.zip)`
+                        : `Multi-plate .3MF (${firstPlates} plates)`}
+                    </span>
+                    <span className="export-option-badge">
+                      {isMultiPanel ? '.zip' : '.3mf'}
+                    </span>
+                  </div>
+                  <p className="export-option-desc">
+                    {isMultiPanel
+                      ? 'Per-panel multi-plate .3MF projects bundled in a .zip — open each panel directly in Bambu Studio or OrcaSlicer.'
+                      : 'Single multi-plate .3MF project with all panel segments and connectors pre-arranged.'}
+                  </p>
+                </button>
 
-            <button
-              type="button"
-              role="menuitem"
-              className="export-option"
-              onClick={() => runExport(onExportSelectedSvg)}
-              disabled={isExporting}
-            >
-              <div className="export-option-head">
-                <span className="export-option-title">
-                  Panel P{selectedPanelNumber} — Layered vectors (.svg)
-                </span>
-                <span className="export-option-badge">.svg</span>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="export-option"
+                  onClick={() => runExport(onExportSelectedPanel)}
+                >
+                  <div className="export-option-head">
+                    <span className="export-option-title">
+                      Panel P{selectedPanelNumber} — Multi-plate .3MF
+                    </span>
+                    <span className="export-option-badge">.3mf</span>
+                  </div>
+                  <p className="export-option-desc">
+                    Multi-plate .3MF project for the currently selected panel only.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="export-option"
+                  onClick={() => runExport(onExportAllZip)}
+                >
+                  <div className="export-option-head">
+                    <span className="export-option-title">Flat segment archive (.zip)</span>
+                    <span className="export-option-badge">.zip</span>
+                  </div>
+                  <p className="export-option-desc">
+                    Unbundled individual segment .3MF files in one .zip for manual slicer plate layout.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="export-option"
+                  onClick={() => runExport(onExportSelectedSvg)}
+                >
+                  <div className="export-option-head">
+                    <span className="export-option-title">
+                      Panel P{selectedPanelNumber} — Layered vectors (.svg)
+                    </span>
+                    <span className="export-option-badge">.svg</span>
+                  </div>
+                  <p className="export-option-desc">
+                    Smoothed 2D vector contours for the selected panel.
+                  </p>
+                </button>
               </div>
-              <p className="export-option-desc">
-                Smoothed 2D vector contours for the selected panel.
-              </p>
-            </button>
-          </div>
+            )}
+          </>
         )}
       </div>
     </header>

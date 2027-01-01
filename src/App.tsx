@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CropBox,
-  ExportObjectGroup,
+  ExportProgress,
   FilamentConfig,
   InspectorTab,
   LayoutConfig,
@@ -18,28 +18,21 @@ import {
   mergeImportedFilament,
   parseProjectConfig,
 } from './lib/projectConfig';
-import { getTotalDetailLayers, loadCalibrationProfile } from './lib/calibration';
-import { formatConnectorCount } from './lib/connectorCopy';
+import { loadCalibrationProfile } from './lib/calibration';
 import {
   adjustCropBoxAspect,
   computeDefaultCropBoxes,
   getPanelHeightMm,
-  processPanel,
 } from './lib/imageProcessor';
 import {
-  buildConnectorTestCoupon3mf,
-  buildMultiPlateProject3mf,
-  buildPanelMultiMaterialParts,
-  computeContentAwareSeamCuts,
   computePanelSections,
   countKeysForSectionPlan,
   DEFAULT_CONNECTOR_STYLE,
   downloadBlob,
-  exportPerPanelMultiPlateZip,
-  generateAllPanelsZip,
   isConnectorEnabled,
 } from './lib/mesh3mf';
-import { buildLayeredSvgString } from './lib/vectorize';
+import { ExportWorkerClient } from './lib/exportClient';
+import { PanelPreviewCache } from './lib/previewCache';
 import { createSampleArtworkCanvas } from './lib/sampleArt';
 import { TopBar } from './components/TopBar';
 import { WallCanvas } from './components/WallCanvas';
@@ -189,12 +182,29 @@ export function App() {
   const [pendingBoxesPrompt, setPendingBoxesPrompt] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
+  const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
+  const [activeDragPanelId, setActiveDragPanelId] = useState<number | null>(null);
 
   const filamentRef = useRef(filament);
   filamentRef.current = filament;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const configInputRef = useRef<HTMLInputElement>(null);
+  const previewCacheRef = useRef<PanelPreviewCache | null>(null);
+  if (!previewCacheRef.current) {
+    previewCacheRef.current = new PanelPreviewCache(96);
+  }
+  const exportClientRef = useRef<ExportWorkerClient | null>(null);
+  if (!exportClientRef.current) {
+    exportClientRef.current = new ExportWorkerClient();
+  }
+
+  useEffect(() => {
+    const client = exportClientRef.current;
+    return () => {
+      client?.dispose();
+    };
+  }, []);
 
   const handleSaveConfig = useCallback(() => {
     try {
@@ -307,9 +317,23 @@ export function App() {
     return () => window.removeEventListener('paste', onPaste);
   }, [loadImageFile]);
 
+  const deferredPanels = useDeferredValue(panels);
+  const deferredLayout = useDeferredValue(layout);
+  const deferredFilament = useDeferredValue(filament);
+  const deferredTone = useDeferredValue(tone);
+  const deferredPreviewQuality = useDeferredValue(previewQuality);
+
+  const isPreviewRefining =
+    activeDragPanelId !== null ||
+    panels !== deferredPanels ||
+    layout !== deferredLayout ||
+    filament !== deferredFilament ||
+    tone !== deferredTone ||
+    previewQuality !== deferredPreviewQuality;
+
   const processedPanels = useMemo(() => {
     const isRelief3D = viewMode === '3d' && filament.orientation === 'face-up';
-    const maxPreviewDim = isRelief3D
+    const targetMaxPreviewDim = isRelief3D
       ? previewQuality === 'ultra'
         ? 520
         : previewQuality === 'sharp'
@@ -320,14 +344,32 @@ export function App() {
         : previewQuality === 'sharp'
           ? 560
           : 260;
+    const draftMaxPreviewDim = isRelief3D ? 140 : 180;
 
-    return panels.map((p) =>
-      processPanel(sourceCanvas, p, panels, layout, filament, tone, {
-        forExport: false,
-        maxPreviewDim,
-      })
+    return previewCacheRef.current!.getProcessedPanels(
+      sourceCanvas,
+      panels,
+      layout,
+      filament,
+      tone,
+      {
+        targetMaxPreviewDim,
+        draftMaxPreviewDim,
+        useDraftForMisses: isPreviewRefining,
+        activeDragPanelId,
+      }
     );
-  }, [sourceCanvas, panels, layout, filament, tone, viewMode, previewQuality]);
+  }, [
+    sourceCanvas,
+    panels,
+    layout,
+    filament,
+    tone,
+    viewMode,
+    previewQuality,
+    isPreviewRefining,
+    activeDragPanelId,
+  ]);
 
   const ensureBoxesInitialized = useCallback(
     (currentPanels: PanelConfig[], currentLayout: LayoutConfig) => {
@@ -487,232 +529,80 @@ export function App() {
     }
   };
 
-  const buildPanelProject = (panelIndex: number) => {
-    const panel = panels[panelIndex];
-    const processed = processPanel(sourceCanvas, panel, panels, layout, filament, tone, {
-      forExport: true,
-    });
-    const plan = computePanelSections(
-      processed.heightMm,
-      layout.plateWidthMm,
-      layout.plateHeightMm,
-      processed.widthMm,
-      layout.sectionsPerPanel
-    );
-    const seamCuts = computeContentAwareSeamCuts(processed, plan, {
-      enabled: layout.seamContentAware ?? true,
-      searchWindowMm: layout.seamSearchWindowMm ?? 10,
-      maxStep: getTotalDetailLayers(filament),
-      orientation: filament.orientation,
-      plateWidthMm: layout.plateWidthMm,
-      plateHeightMm: layout.plateHeightMm,
-    });
-    const segments: ExportObjectGroup[] = [];
-    for (let sr = 0; sr < plan.segRows; sr++) {
-      for (let sc = 0; sc < plan.segCols; sc++) {
-        const built = buildPanelMultiMaterialParts(processed, filament, {
-          segCol: sc,
-          segRow: sr,
-          segCols: plan.segCols,
-          segRows: plan.segRows,
-          connectorStyle: layout.connectorStyle,
-          connectorClearanceMm: layout.connectorClearanceMm,
-          connectorDrawMm: layout.connectorDrawMm,
-          connectorPocketDepthMm: layout.connectorPocketDepthMm,
-          connectorProudMm: layout.connectorProudMm,
-          connectorElephantFootMm: layout.connectorElephantFootMm,
-          seamRowCuts: seamCuts.rowCuts,
-          seamColCuts: seamCuts.colCuts,
-          seamShiplap: layout.seamShiplap ?? true,
-          seamDarkEdgeEnabled: layout.seamDarkEdgeEnabled ?? true,
-          seamDarkEdgeWidthMm: layout.seamDarkEdgeWidthMm ?? 0.45,
-          seamDarkEdgeThreshold: layout.seamDarkEdgeThreshold ?? 0.35,
-        });
-        const label =
-          plan.segCols > 1
-            ? `panel_${String(panelIndex + 1).padStart(2, '0')}_r${sr + 1}c${sc + 1}`
-            : plan.segRows > 1
-              ? `panel_${String(panelIndex + 1).padStart(2, '0')}_s${sr + 1}`
-              : `panel_${String(panelIndex + 1).padStart(2, '0')}`;
-        segments.push({
-          name: label,
-          plateName: label,
-          widthMm: built.sectionWidthMm,
-          heightMm: built.sectionHeightMm,
-          parts: built.parts,
-        });
-      }
-    }
-    const keyCount =
-      filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)
-        ? countKeysForSectionPlan(plan, processed.widthMm, processed.heightMm)
-        : 0;
-    return {
-      name: `panel_${String(panelIndex + 1).padStart(2, '0')}`,
-      segments,
-      keyCount,
-      plan,
-    };
-  };
+  const handleCancelExport = useCallback(() => {
+    exportClientRef.current?.cancel();
+    setIsExporting(false);
+    setExportProgress(null);
+    setStatusNotice(null);
+  }, []);
 
-  const buildAllSegmentGroups = () => {
-    const fileGroups: Array<{ filename: string; group: ExportObjectGroup }> = [];
-    let totalKeys = 0;
-    for (let i = 0; i < panels.length; i++) {
-      const proj = buildPanelProject(i);
-      for (const seg of proj.segments) {
-        fileGroups.push({ filename: `${seg.name}.3mf`, group: seg });
-      }
-      totalKeys += proj.keyCount;
-    }
-    return { fileGroups, totalKeys };
-  };
-
-  const exportMultiPlate3mf = async () => {
-    setIsExporting(true);
-    setStatusNotice({
-      severity: 'info',
-      message:
-        panels.length === 1
-          ? 'Building multi-plate .3MF...'
-          : `Building ${panels.length} panel .3MF files...`,
-    });
-    try {
-      await new Promise((r) => setTimeout(r, 20));
-      if (panels.length === 1) {
-        const proj = buildPanelProject(0);
-        const { blob, plateCount } = await buildMultiPlateProject3mf(
-          proj.segments,
-          layout,
-          filament,
-          proj.keyCount
-        );
-        downloadBlob(blob, `${proj.name}_${plateCount}plates.3mf`);
-        setStatusNotice({
-          severity: 'success',
-          message: `Exported ${proj.name}.3mf (${plateCount} plates)`,
-        });
-      } else {
-        const panelProjects = panels.map((_, i) => buildPanelProject(i));
-        const zipBlob = await exportPerPanelMultiPlateZip(panelProjects, panels, layout, filament);
-        downloadBlob(zipBlob, `panelforge_${panels.length}_panels_plates.zip`);
-        setStatusNotice({
-          severity: 'success',
-          message: `Exported ${panels.length}× multi-plate .3MF files (.zip)`,
-        });
-      }
-    } catch (err) {
-      setStatusNotice({
-        severity: 'error',
-        message: `Export failed: ${getErrorMessage(err, 'Could not generate the .3MF export.')}`,
-        onRetry: () => void exportMultiPlate3mf(),
-      });
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
-  const exportAllZip = async () => {
-    setIsExporting(true);
-    setStatusNotice({ severity: 'info', message: 'Generating multi-color .3MF files...' });
-    try {
-      await new Promise((r) => setTimeout(r, 20));
-      const { fileGroups, totalKeys } = buildAllSegmentGroups();
-      const blob = await generateAllPanelsZip(fileGroups, panels, layout, filament, totalKeys);
-      downloadBlob(blob, `panelforge_${panels.length}_panels_${filament.orientation}.zip`);
-      setStatusNotice({
-        severity: 'success',
-        message: `Exported ${fileGroups.length} file${fileGroups.length === 1 ? '' : 's'}${totalKeys > 0 ? ` + ${formatConnectorCount(layout.connectorStyle, totalKeys)}` : ''}`,
-      });
-    } catch (err) {
-      setStatusNotice({
-        severity: 'error',
-        message: `Export failed: ${getErrorMessage(err, 'Could not generate the .zip export.')}`,
-        onRetry: () => void exportAllZip(),
-      });
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
-  const exportSelectedPanel = async () => {
-    const idx = Math.max(0, panels.findIndex((p) => p.id === selectedPanelId));
-    setIsExporting(true);
-    setStatusNotice({ severity: 'info', message: `Building multi-plate P${idx + 1}.3mf...` });
-    try {
-      await new Promise((r) => setTimeout(r, 20));
-      const proj = buildPanelProject(idx);
-      const { blob, plateCount } = await buildMultiPlateProject3mf(
-        proj.segments,
+  const runWorkerExport = useCallback(
+    (
+      kind: 'multi-plate-3mf' | 'all-zip' | 'selected-panel' | 'connector-coupon' | 'selected-svg',
+      selectedPanelIndex?: number
+    ) => {
+      setIsExporting(true);
+      setStatusNotice(null);
+      void exportClientRef.current?.startExport({
+        kind,
+        sourceCanvas,
+        panels,
         layout,
         filament,
-        proj.keyCount
-      );
-      downloadBlob(blob, `${proj.name}_${plateCount}plates.3mf`);
-      setStatusNotice({
-        severity: 'success',
-        message: `Downloaded P${idx + 1}.3mf (${plateCount} plates)`,
+        tone,
+        selectedPanelIndex,
+        onProgress: (progress) => {
+          setExportProgress(progress);
+        },
+        onComplete: (message) => {
+          setIsExporting(false);
+          setExportProgress(null);
+          setStatusNotice({
+            severity: 'success',
+            message,
+          });
+        },
+        onError: (message) => {
+          setIsExporting(false);
+          setExportProgress(null);
+          const prefix =
+            kind === 'connector-coupon'
+              ? 'Coupon export failed'
+              : kind === 'selected-svg'
+                ? 'SVG export failed'
+                : 'Export failed';
+          setStatusNotice({
+            severity: 'error',
+            message: `${prefix}: ${message}`,
+            onRetry: () => runWorkerExport(kind, selectedPanelIndex),
+          });
+        },
       });
-    } catch (err) {
-      setStatusNotice({
-        severity: 'error',
-        message: `Export failed: ${getErrorMessage(err, 'Could not export the selected panel.')}`,
-        onRetry: () => void exportSelectedPanel(),
-      });
-    } finally {
-      setIsExporting(false);
-    }
-  };
+    },
+    [sourceCanvas, panels, layout, filament, tone]
+  );
 
-  const exportConnectorCoupon = async () => {
-    setIsExporting(true);
-    setStatusNotice({ severity: 'info', message: 'Building connector test coupon .3MF...' });
-    try {
-      await new Promise((r) => setTimeout(r, 20));
-      const { blob, filename, plateCount } = await buildConnectorTestCoupon3mf(layout, filament);
-      downloadBlob(blob, filename);
-      setStatusNotice({
-        severity: 'success',
-        message: `Exported ${filename} (${plateCount} plate${plateCount === 1 ? '' : 's'})`,
-      });
-    } catch (err) {
-      setStatusNotice({
-        severity: 'error',
-        message: `Coupon export failed: ${getErrorMessage(err, 'Could not generate the connector test coupon.')}`,
-        onRetry: () => void exportConnectorCoupon(),
-      });
-    } finally {
-      setIsExporting(false);
-    }
-  };
+  const exportMultiPlate3mf = useCallback(() => {
+    runWorkerExport('multi-plate-3mf');
+  }, [runWorkerExport]);
 
-  const exportSelectedSvg = async () => {
-    const idx = panels.findIndex((p) => p.id === selectedPanelId);
-    const panel = panels[idx] ?? panels[0];
-    setIsExporting(true);
-    setStatusNotice({ severity: 'info', message: `Vectorizing P${idx + 1}.svg...` });
-    try {
-      await new Promise((r) => setTimeout(r, 15));
-      const processed = processPanel(sourceCanvas, panel, panels, layout, filament, tone, {
-        forExport: true,
-      });
-      const svg = buildLayeredSvgString(processed, filament);
-      const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-      downloadBlob(blob, `panel_${String(idx + 1).padStart(2, '0')}.svg`);
-      setStatusNotice({
-        severity: 'success',
-        message: `Downloaded P${idx + 1}.svg (smoothed vectors)`,
-      });
-    } catch (err) {
-      setStatusNotice({
-        severity: 'error',
-        message: `SVG export failed: ${getErrorMessage(err, 'Could not generate the SVG export.')}`,
-        onRetry: () => void exportSelectedSvg(),
-      });
-    } finally {
-      setIsExporting(false);
-    }
-  };
+  const exportAllZip = useCallback(() => {
+    runWorkerExport('all-zip');
+  }, [runWorkerExport]);
+
+  const exportSelectedPanel = useCallback(() => {
+    const idx = Math.max(0, panels.findIndex((p) => p.id === selectedPanelId));
+    runWorkerExport('selected-panel', idx);
+  }, [panels, selectedPanelId, runWorkerExport]);
+
+  const exportConnectorCoupon = useCallback(() => {
+    runWorkerExport('connector-coupon');
+  }, [runWorkerExport]);
+
+  const exportSelectedSvg = useCallback(() => {
+    const idx = Math.max(0, panels.findIndex((p) => p.id === selectedPanelId));
+    runWorkerExport('selected-svg', idx);
+  }, [panels, selectedPanelId, runWorkerExport]);
 
   const selectedPanelNumber =
     Math.max(0, panels.findIndex((p) => p.id === selectedPanelId)) + 1;
@@ -770,11 +660,13 @@ export function App() {
         panelCount={panels.length}
         selectedPanelNumber={selectedPanelNumber}
         firstPlates={firstPlates}
-        onExportMultiPlate3mf={() => void exportMultiPlate3mf()}
-        onExportSelectedPanel={() => void exportSelectedPanel()}
-        onExportAllZip={() => void exportAllZip()}
-        onExportSelectedSvg={() => void exportSelectedSvg()}
+        onExportMultiPlate3mf={exportMultiPlate3mf}
+        onExportSelectedPanel={exportSelectedPanel}
+        onExportAllZip={exportAllZip}
+        onExportSelectedSvg={exportSelectedSvg}
+        onCancelExport={handleCancelExport}
         isExporting={isExporting}
+        exportProgress={exportProgress}
       />
 
       <div className="workspace-body">
@@ -792,6 +684,7 @@ export function App() {
           pendingBoxesPrompt={pendingBoxesPrompt}
           onSelectPanel={setSelectedPanelId}
           onUpdatePanelOffset={(id, yOffsetMm) => handleUpdatePanel(id, { yOffsetMm })}
+          onPanelDragChange={setActiveDragPanelId}
           onUpdateCropBox={handleUpdateCropBox}
           onMatchAllSizes={handleMatchAllSizes}
           onSyncWallStagger={handleSyncWallStagger}
@@ -818,6 +711,7 @@ export function App() {
           isExporting={isExporting}
           statusNotice={statusNotice}
           onDismissStatus={() => setStatusNotice(null)}
+          exportProgress={exportProgress}
           onLayoutChange={handleLayoutChange}
           onPanelCountChange={handlePanelCountChange}
           onSelectPanel={setSelectedPanelId}
@@ -835,7 +729,8 @@ export function App() {
           onExportSelectedPanel={exportSelectedPanel}
           onExportSelectedSvg={exportSelectedSvg}
           onExportAllZip={exportAllZip}
-          onExportConnectorCoupon={() => void exportConnectorCoupon()}
+          onExportConnectorCoupon={exportConnectorCoupon}
+          onCancelExport={handleCancelExport}
         />
       </div>
 

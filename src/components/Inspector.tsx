@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, Download, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, RotateCcw, X } from 'lucide-react';
 import type {
   ConnectorStyle,
+  ExportProgress,
   FilamentConfig,
   InspectorTab,
   LayoutConfig,
@@ -61,6 +62,7 @@ interface InspectorProps {
   isExporting: boolean;
   statusNotice: StatusNotice | null;
   onDismissStatus: () => void;
+  exportProgress: ExportProgress | null;
   onLayoutChange: (patch: Partial<LayoutConfig>) => void;
   onPanelCountChange: (count: number) => void;
   onSelectPanel: (id: number) => void;
@@ -77,6 +79,7 @@ interface InspectorProps {
   onExportSelectedSvg: () => void;
   onExportAllZip: () => void;
   onExportConnectorCoupon: () => void;
+  onCancelExport: () => void;
 }
 
 const PLATE_PRESETS = [
@@ -96,6 +99,7 @@ export function Inspector({
   isExporting,
   statusNotice,
   onDismissStatus,
+  exportProgress,
   onLayoutChange,
   onPanelCountChange,
   onSelectPanel,
@@ -112,6 +116,7 @@ export function Inspector({
   onExportSelectedSvg,
   onExportAllZip,
   onExportConnectorCoupon,
+  onCancelExport,
 }: InspectorProps) {
   const [sizeMode, setSizeMode] = useState<'wall' | 'panel'>('wall');
   const [toneOpen, setToneOpen] = useState(true);
@@ -1558,26 +1563,70 @@ export function Inspector({
 
       {/* Always-visible pinned export footer */}
       <div className="inspector-export-footer">
-        <button
-          type="button"
-          className="btn btn-primary btn-full"
-          onClick={onExportMultiPlate3mf}
-          disabled={isExporting}
-          title={
-            panels.length === 1
-              ? 'Single multi-plate .3MF project with all plates and connectors'
-              : `ZIP containing ${panels.length} per-panel multi-plate .3MF projects`
-          }
-        >
-          <Download size={14} />
-          <span>
-            {isExporting
-              ? 'Generating...'
-              : panels.length === 1
+        {isExporting ? (
+          <div className="export-progress-card" role="status" aria-live="polite">
+            <div className="export-progress-card-head">
+              <span className="export-progress-stage" title={exportProgress?.stage ?? 'Starting export...'}>
+                {exportProgress?.stage ?? 'Starting export...'}
+              </span>
+              <span className="export-progress-pct tabular">
+                {Math.max(0, Math.min(100, Math.round(exportProgress?.percent ?? 0)))}%
+              </span>
+            </div>
+            <div
+              className="export-progress-track"
+              role="progressbar"
+              aria-valuenow={Math.max(0, Math.min(100, Math.round(exportProgress?.percent ?? 0)))}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label={exportProgress?.stage ?? 'Export progress'}
+            >
+              <div
+                className="export-progress-fill"
+                style={{
+                  width: `${Math.max(0, Math.min(100, Math.round(exportProgress?.percent ?? 0)))}%`,
+                }}
+              />
+            </div>
+            <div className="export-progress-card-foot">
+              <span className="export-progress-detail tabular">
+                {exportProgress && exportProgress.totalPanels > 0
+                  ? `Panel ${exportProgress.panelIndex}/${exportProgress.totalPanels}${
+                      exportProgress.totalSections > 0 && exportProgress.sectionIndex > 0
+                        ? ` · Section ${exportProgress.sectionIndex}/${exportProgress.totalSections}`
+                        : ''
+                    }`
+                  : 'Running in background worker'}
+              </span>
+              <button
+                type="button"
+                className="btn btn-cancel btn-xs"
+                onClick={onCancelExport}
+              >
+                <X size={13} />
+                <span>Cancel</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-primary btn-full"
+            onClick={onExportMultiPlate3mf}
+            title={
+              panels.length === 1
+                ? 'Single multi-plate .3MF project with all plates and connectors'
+                : `ZIP containing ${panels.length} per-panel multi-plate .3MF projects`
+            }
+          >
+            <Download size={14} />
+            <span>
+              {panels.length === 1
                 ? `Export .3MF (${firstPlates} ${firstPlates === 1 ? 'plate' : 'plates'})`
                 : `Export ${panels.length}× .3MF bundle (.zip · ${totalPlates} ${totalPlates === 1 ? 'plate' : 'plates'})`}
-          </span>
-        </button>
+            </span>
+          </button>
+        )}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginTop: 8 }}>
           <button
             type="button"
@@ -1615,7 +1664,9 @@ export function Inspector({
             ? 'Bundle .zip = 1 multi-plate .3MF/panel · Flat .zip = unbundled segment files'
             : '.3MF = all plates in 1 project · Flat .zip = unbundled segment files'}
         </div>
-        <StatusAlert status={statusNotice} onDismiss={onDismissStatus} style={{ marginTop: 6 }} />
+        {!isExporting && (
+          <StatusAlert status={statusNotice} onDismiss={onDismissStatus} style={{ marginTop: 6 }} />
+        )}
       </div>
     </aside>
   );

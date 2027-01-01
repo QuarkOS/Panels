@@ -84,11 +84,58 @@ export function computeWallBounds(panels: PanelConfig[], layout: LayoutConfig): 
   };
 }
 
-function getSourceDimensions(img: HTMLImageElement | HTMLCanvasElement): { w: number; h: number } {
-  if (img instanceof HTMLCanvasElement) {
+export type PanelImageSource = HTMLImageElement | HTMLCanvasElement | ImageBitmap;
+
+function getSourceDimensions(img: PanelImageSource): { w: number; h: number } {
+  if (typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement) {
     return { w: img.width, h: img.height };
   }
-  return { w: img.naturalWidth || img.width, h: img.naturalHeight || img.height };
+  if (typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap) {
+    return { w: img.width, h: img.height };
+  }
+  const htmlImg = img as HTMLImageElement;
+  return { w: htmlImg.naturalWidth || htmlImg.width, h: htmlImg.naturalHeight || htmlImg.height };
+}
+
+function createImageDataBuffer(
+  width: number,
+  height: number,
+  data?: Uint8ClampedArray<ArrayBuffer>
+): ImageData {
+  if (typeof ImageData !== 'undefined') {
+    return data ? new ImageData(data, width, height) : new ImageData(width, height);
+  }
+  return {
+    width,
+    height,
+    data: data ?? new Uint8ClampedArray(width * height * 4),
+    colorSpace: 'srgb',
+  } as ImageData;
+}
+
+/**
+ * Detect whether the current runtime can transfer an ImageBitmap to a Web Worker
+ * and sample it via OffscreenCanvas 2D context (including blur filter if needed).
+ */
+export function canUseOffscreenCanvasSampling(needsBlur: boolean): boolean {
+  if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap !== 'function') {
+    return false;
+  }
+  try {
+    const testCanvas = new OffscreenCanvas(1, 1);
+    const ctx = testCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return false;
+    if (needsBlur) {
+      if (!('filter' in ctx)) return false;
+      ctx.filter = 'blur(1px)';
+      if (typeof ctx.filter !== 'string' || !ctx.filter.includes('blur')) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -232,21 +279,24 @@ export function getLayerMapGradientCss(): string {
   return `linear-gradient(90deg, ${stops.join(', ')})`;
 }
 
-/**
- * Process a single panel into a discrete layer grid and 3 preview ImageDatas.
- * When `forExport` is true, uses exact mesh resolution (`panelWidth / resolutionMm`).
- * For interactive previews, caps grid resolution so dragging/sliders stay 60fps.
- */
-export function processPanel(
-  source: HTMLImageElement | HTMLCanvasElement,
+export interface PanelGridGeometry {
+  bounds: WallBounds;
+  rect: WallBounds['panelRects'][number];
+  widthMm: number;
+  heightMm: number;
+  exactCols: number;
+  exactRows: number;
+  cols: number;
+  rows: number;
+}
+
+export function computePanelGridSize(
   panel: PanelConfig,
   allPanels: PanelConfig[],
   layout: LayoutConfig,
   filament: FilamentConfig,
-  tone: ToneConfig,
   options: { forExport?: boolean; maxPreviewDim?: number } = {}
-): ProcessedPanel {
-  const { w: srcW, h: srcH } = getSourceDimensions(source);
+): PanelGridGeometry {
   const bounds = computeWallBounds(allPanels, layout);
   const rect = bounds.panelRects.find((r) => r.id === panel.id) ?? bounds.panelRects[0];
   const widthMm = rect.width;
@@ -267,11 +317,47 @@ export function processPanel(
     }
   }
 
-  // Draw cropped portion of source image into an offscreen canvas of size (cols x rows)
-  const canvas = document.createElement('canvas');
-  canvas.width = cols;
-  canvas.height = rows;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  return { bounds, rect, widthMm, heightMm, exactCols, exactRows, cols, rows };
+}
+
+/**
+ * Sample the cropped source image pixels for a single panel into an ImageData of size (cols x rows).
+ * Uses OffscreenCanvas when running in a Web Worker (or when `preferOffscreen` is enabled),
+ * otherwise uses an HTMLCanvasElement on the main thread.
+ */
+export function samplePanelImageData(
+  source: PanelImageSource,
+  panel: PanelConfig,
+  allPanels: PanelConfig[],
+  layout: LayoutConfig,
+  filament: FilamentConfig,
+  tone: ToneConfig,
+  options: { forExport?: boolean; maxPreviewDim?: number; preferOffscreen?: boolean } = {}
+): ImageData {
+  const { w: srcW, h: srcH } = getSourceDimensions(source);
+  const { bounds, rect, widthMm, heightMm, cols, rows } = computePanelGridSize(
+    panel,
+    allPanels,
+    layout,
+    filament,
+    options
+  );
+
+  const useOffscreen =
+    typeof OffscreenCanvas !== 'undefined' &&
+    (options.preferOffscreen || typeof document === 'undefined');
+
+  let ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  if (useOffscreen) {
+    const offscreen = new OffscreenCanvas(cols, rows);
+    ctx = offscreen.getContext('2d', { willReadFrequently: true });
+  } else {
+    const canvas = document.createElement('canvas');
+    canvas.width = cols;
+    canvas.height = rows;
+    ctx = canvas.getContext('2d', { willReadFrequently: true });
+  }
+
   if (!ctx) {
     throw new Error('Could not acquire 2D canvas context');
   }
@@ -358,7 +444,31 @@ export function processPanel(
 
   ctx.filter = 'none';
 
-  const sourceData = ctx.getImageData(0, 0, cols, rows);
+  return ctx.getImageData(0, 0, cols, rows);
+}
+
+/**
+ * Pure pixel-to-layer processor operating on pre-sampled ImageData without any DOM dependencies.
+ * Safe to invoke inside Web Workers or Node/Vitest environments.
+ */
+export function processPanelFromImageData(
+  sourceData: ImageData,
+  panel: PanelConfig,
+  allPanels: PanelConfig[],
+  layout: LayoutConfig,
+  filament: FilamentConfig,
+  tone: ToneConfig,
+  options: { forExport?: boolean; maxPreviewDim?: number } = {}
+): ProcessedPanel {
+  const { widthMm, heightMm, exactCols, exactRows } = computePanelGridSize(
+    panel,
+    allPanels,
+    layout,
+    filament,
+    options
+  );
+  const cols = sourceData.width;
+  const rows = sourceData.height;
   const srcBytes = sourceData.data;
 
   const curve = getActiveCurve(filament);
@@ -372,8 +482,8 @@ export function processPanel(
   const fgGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
   const bgGrid = useMultiPalette ? new Uint8Array(cols * rows) : undefined;
   const colorCode = (id: 'black' | 'gray' | 'white') => (id === 'black' ? 0 : id === 'gray' ? 1 : 2);
-  const simulatedData = new ImageData(cols, rows);
-  const layerMapData = new ImageData(cols, rows);
+  const simulatedData = createImageDataBuffer(cols, rows);
+  const layerMapData = createImageDataBuffer(cols, rows);
   const simBytes = simulatedData.data;
   const mapBytes = layerMapData.data;
 
@@ -455,4 +565,22 @@ export function processPanel(
     baseZMm,
     triangleCount,
   };
+}
+
+/**
+ * Process a single panel into a discrete layer grid and 3 preview ImageDatas.
+ * When `forExport` is true, uses exact mesh resolution (`panelWidth / resolutionMm`).
+ * For interactive previews, caps grid resolution so dragging/sliders stay 60fps.
+ */
+export function processPanel(
+  source: PanelImageSource,
+  panel: PanelConfig,
+  allPanels: PanelConfig[],
+  layout: LayoutConfig,
+  filament: FilamentConfig,
+  tone: ToneConfig,
+  options: { forExport?: boolean; maxPreviewDim?: number; preferOffscreen?: boolean } = {}
+): ProcessedPanel {
+  const sourceData = samplePanelImageData(source, panel, allPanels, layout, filament, tone, options);
+  return processPanelFromImageData(sourceData, panel, allPanels, layout, filament, tone, options);
 }

@@ -38,6 +38,7 @@ interface WallCanvasProps {
   pendingBoxesPrompt: boolean;
   onSelectPanel: (id: number) => void;
   onUpdatePanelOffset: (id: number, yOffsetMm: number) => void;
+  onPanelDragChange?: (panelId: number | null) => void;
   onUpdateCropBox: (id: number, box: CropBox) => void;
   onMatchAllSizes: () => void;
   onSyncWallStagger: () => void;
@@ -67,6 +68,7 @@ export function WallCanvas({
   pendingBoxesPrompt,
   onSelectPanel,
   onUpdatePanelOffset,
+  onPanelDragChange,
   onUpdateCropBox,
   onMatchAllSizes,
   onSyncWallStagger,
@@ -83,6 +85,7 @@ export function WallCanvas({
 }: WallCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRefs = useRef<Map<number, HTMLCanvasElement>>(new Map());
+  const lastDrawnRef = useRef<Map<number, { canvas: HTMLCanvasElement; data: ImageData }>>(new Map());
   const [viewportSize, setViewportSize] = useState({ w: 800, h: 520 });
   const [isDragOver, setIsDragOver] = useState(false);
 
@@ -120,19 +123,24 @@ export function WallCanvas({
     for (const pp of processedPanels) {
       const canvas = canvasRefs.current.get(pp.id);
       if (!canvas) continue;
-      if (canvas.width !== pp.cols || canvas.height !== pp.rows) {
-        canvas.width = pp.cols;
-        canvas.height = pp.rows;
-      }
-      const ctx = canvas.getContext('2d');
-      if (!ctx) continue;
       const imgData =
         wallOverlay === 'source'
           ? pp.sourceData
           : wallOverlay === 'layers'
             ? pp.layerMapData
             : pp.simulatedData;
+      const prev = lastDrawnRef.current.get(pp.id);
+      if (prev && prev.canvas === canvas && prev.data === imgData) {
+        continue;
+      }
+      if (canvas.width !== pp.cols || canvas.height !== pp.rows) {
+        canvas.width = pp.cols;
+        canvas.height = pp.rows;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
       ctx.putImageData(imgData, 0, 0);
+      lastDrawnRef.current.set(pp.id, { canvas, data: imgData });
     }
   }, [processedPanels, viewMode, wallOverlay]);
 
@@ -202,6 +210,7 @@ export function WallCanvas({
       startOffset: currentOffset,
       pxPerMm,
     };
+    onPanelDragChange?.(panelId);
   };
 
   const handlePanelPointerMove = (e: React.PointerEvent) => {
@@ -222,6 +231,7 @@ export function WallCanvas({
         // Ignore
       }
       dragState.current = null;
+      onPanelDragChange?.(null);
     }
   };
 

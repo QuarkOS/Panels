@@ -1,0 +1,441 @@
+import type { ExportObjectGroup, ExportProgress, ProcessedPanel } from '../types';
+import { getTotalDetailLayers } from '../lib/calibration';
+import { processPanel, processPanelFromImageData } from '../lib/imageProcessor';
+import {
+  buildConnectorTestCoupon3mf,
+  buildMultiPlateProject3mf,
+  buildPanelMultiMaterialParts,
+  computeContentAwareSeamCuts,
+  computePanelSections,
+  countKeysForSectionPlan,
+  exportPerPanelMultiPlateZip,
+  generateAllPanelsZip,
+  isConnectorEnabled,
+} from '../lib/mesh3mf';
+import { buildLayeredSvgString } from '../lib/vectorize';
+import type { ExportWorkerRequest, ExportWorkerResponse } from './exportProtocol';
+
+export interface ExportJobResult {
+  buffer: ArrayBuffer;
+  mimeType: string;
+  filename: string;
+  message: string;
+}
+
+function clampPercent(value: number): number {
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function buildImageDataFromTransfer(
+  width: number,
+  height: number,
+  buffer: ArrayBuffer
+): ImageData {
+  const bytes = new Uint8ClampedArray(buffer);
+  if (typeof ImageData !== 'undefined') {
+    return new ImageData(bytes, width, height);
+  }
+  return {
+    width,
+    height,
+    data: bytes,
+    colorSpace: 'srgb',
+  } as ImageData;
+}
+
+function processPanelForWorker(
+  req: ExportWorkerRequest,
+  panelIndex: number
+): ProcessedPanel {
+  const panel = req.panels[panelIndex] ?? req.panels[0];
+  if (req.source.kind === 'bitmap') {
+    return processPanel(
+      req.source.bitmap,
+      panel,
+      req.panels,
+      req.layout,
+      req.filament,
+      req.tone,
+      { forExport: true, preferOffscreen: true }
+    );
+  }
+  if (req.source.kind === 'imageData') {
+    const entry =
+      req.source.panels.find((p) => p.panelId === panel.id) ?? req.source.panels[0];
+    if (!entry) {
+      throw new Error(`Missing sampled image data for panel ${panel.id}`);
+    }
+    const imageData = buildImageDataFromTransfer(entry.width, entry.height, entry.buffer);
+    return processPanelFromImageData(
+      imageData,
+      panel,
+      req.panels,
+      req.layout,
+      req.filament,
+      req.tone,
+      { forExport: true }
+    );
+  }
+  throw new Error('Export job requires source image data');
+}
+
+function buildPanelProjectInWorker(
+  req: ExportWorkerRequest,
+  panelIndex: number,
+  panelOrderIdx: number,
+  totalPanels: number,
+  emitProgress: (progress: ExportProgress) => void
+) {
+  const panelNum = panelIndex + 1;
+  const panelStartPct = (panelOrderIdx / Math.max(1, totalPanels)) * 88;
+  const panelSpanPct = 88 / Math.max(1, totalPanels);
+
+  emitProgress({
+    panelIndex: panelOrderIdx + 1,
+    totalPanels,
+    sectionIndex: 0,
+    totalSections: 0,
+    stage:
+      totalPanels > 1
+        ? `Sampling P${panelNum} (${panelOrderIdx + 1}/${totalPanels})...`
+        : `Sampling P${panelNum}...`,
+    percent: clampPercent(panelStartPct + panelSpanPct * 0.05),
+  });
+
+  const processed = processPanelForWorker(req, panelIndex);
+  const plan = computePanelSections(
+    processed.heightMm,
+    req.layout.plateWidthMm,
+    req.layout.plateHeightMm,
+    processed.widthMm,
+    req.layout.sectionsPerPanel
+  );
+  const totalSections = plan.segRows * plan.segCols;
+
+  emitProgress({
+    panelIndex: panelOrderIdx + 1,
+    totalPanels,
+    sectionIndex: 0,
+    totalSections,
+    stage:
+      totalPanels > 1
+        ? `Seam analysis · P${panelNum}/${totalPanels}`
+        : `Seam analysis · P${panelNum}`,
+    percent: clampPercent(panelStartPct + panelSpanPct * 0.14),
+  });
+
+  const seamCuts = computeContentAwareSeamCuts(processed, plan, {
+    enabled: req.layout.seamContentAware ?? true,
+    searchWindowMm: req.layout.seamSearchWindowMm ?? 10,
+    maxStep: getTotalDetailLayers(req.filament),
+    orientation: req.filament.orientation,
+    plateWidthMm: req.layout.plateWidthMm,
+    plateHeightMm: req.layout.plateHeightMm,
+  });
+
+  const segments: ExportObjectGroup[] = [];
+  let sectionCursor = 0;
+
+  for (let sr = 0; sr < plan.segRows; sr++) {
+    for (let sc = 0; sc < plan.segCols; sc++) {
+      sectionCursor += 1;
+      const secFraction = 0.18 + ((sectionCursor - 1) / Math.max(1, totalSections)) * 0.78;
+      emitProgress({
+        panelIndex: panelOrderIdx + 1,
+        totalPanels,
+        sectionIndex: sectionCursor,
+        totalSections,
+        stage:
+          totalSections > 1
+            ? `Meshing P${panelNum}${totalPanels > 1 ? `/${totalPanels}` : ''} · S${sectionCursor}/${totalSections}`
+            : `Meshing P${panelNum}${totalPanels > 1 ? `/${totalPanels}` : ''}`,
+        percent: clampPercent(panelStartPct + panelSpanPct * secFraction),
+      });
+
+      const built = buildPanelMultiMaterialParts(processed, req.filament, {
+        segCol: sc,
+        segRow: sr,
+        segCols: plan.segCols,
+        segRows: plan.segRows,
+        connectorStyle: req.layout.connectorStyle,
+        connectorClearanceMm: req.layout.connectorClearanceMm,
+        connectorDrawMm: req.layout.connectorDrawMm,
+        connectorPocketDepthMm: req.layout.connectorPocketDepthMm,
+        connectorProudMm: req.layout.connectorProudMm,
+        connectorElephantFootMm: req.layout.connectorElephantFootMm,
+        seamRowCuts: seamCuts.rowCuts,
+        seamColCuts: seamCuts.colCuts,
+        seamShiplap: req.layout.seamShiplap ?? true,
+        seamDarkEdgeEnabled: req.layout.seamDarkEdgeEnabled ?? true,
+        seamDarkEdgeWidthMm: req.layout.seamDarkEdgeWidthMm ?? 0.45,
+        seamDarkEdgeThreshold: req.layout.seamDarkEdgeThreshold ?? 0.35,
+      });
+      const label =
+        plan.segCols > 1
+          ? `panel_${String(panelIndex + 1).padStart(2, '0')}_r${sr + 1}c${sc + 1}`
+          : plan.segRows > 1
+            ? `panel_${String(panelIndex + 1).padStart(2, '0')}_s${sr + 1}`
+            : `panel_${String(panelIndex + 1).padStart(2, '0')}`;
+      segments.push({
+        name: label,
+        plateName: label,
+        widthMm: built.sectionWidthMm,
+        heightMm: built.sectionHeightMm,
+        parts: built.parts,
+      });
+    }
+  }
+
+  const keyCount =
+    req.filament.orientation === 'face-down' && isConnectorEnabled(req.layout.connectorStyle)
+      ? countKeysForSectionPlan(plan, processed.widthMm, processed.heightMm)
+      : 0;
+
+  return {
+    name: `panel_${String(panelIndex + 1).padStart(2, '0')}`,
+    segments,
+    keyCount,
+    plan,
+  };
+}
+
+export async function runExportJob(
+  req: ExportWorkerRequest,
+  emitProgress: (progress: ExportProgress) => void
+): Promise<ExportJobResult> {
+  try {
+    if (req.kind === 'connector-coupon') {
+      emitProgress({
+        panelIndex: 0,
+        totalPanels: 0,
+        sectionIndex: 1,
+        totalSections: 1,
+        stage: 'Building connector test coupon...',
+        percent: 30,
+      });
+      const { blob, filename, plateCount } = await buildConnectorTestCoupon3mf(
+        req.layout,
+        req.filament
+      );
+      emitProgress({
+        panelIndex: 0,
+        totalPanels: 0,
+        sectionIndex: 1,
+        totalSections: 1,
+        stage: 'Packaging coupon .3MF...',
+        percent: 95,
+      });
+      const buffer = await blob.arrayBuffer();
+      return {
+        buffer,
+        mimeType: blob.type || 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml',
+        filename,
+        message: `Exported ${filename} (${plateCount} plate${plateCount === 1 ? '' : 's'})`,
+      };
+    }
+
+    if (req.kind === 'selected-svg') {
+      const idx = Math.max(0, Math.min(req.panels.length - 1, req.selectedPanelIndex ?? 0));
+      emitProgress({
+        panelIndex: 1,
+        totalPanels: 1,
+        sectionIndex: 1,
+        totalSections: 1,
+        stage: `Sampling P${idx + 1}...`,
+        percent: 20,
+      });
+      const processed = processPanelForWorker(req, idx);
+      emitProgress({
+        panelIndex: 1,
+        totalPanels: 1,
+        sectionIndex: 1,
+        totalSections: 1,
+        stage: `Vectorizing contours · P${idx + 1}`,
+        percent: 60,
+      });
+      const svg = buildLayeredSvgString(processed, req.filament);
+      const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+      emitProgress({
+        panelIndex: 1,
+        totalPanels: 1,
+        sectionIndex: 1,
+        totalSections: 1,
+        stage: `Packaging P${idx + 1}.svg...`,
+        percent: 95,
+      });
+      const buffer = await blob.arrayBuffer();
+      return {
+        buffer,
+        mimeType: 'image/svg+xml;charset=utf-8',
+        filename: `panel_${String(idx + 1).padStart(2, '0')}.svg`,
+        message: `Downloaded P${idx + 1}.svg (smoothed vectors)`,
+      };
+    }
+
+    if (req.kind === 'selected-panel') {
+      const idx = Math.max(0, Math.min(req.panels.length - 1, req.selectedPanelIndex ?? 0));
+      const proj = buildPanelProjectInWorker(req, idx, 0, 1, emitProgress);
+      emitProgress({
+        panelIndex: 1,
+        totalPanels: 1,
+        sectionIndex: proj.segments.length,
+        totalSections: proj.segments.length,
+        stage: `Packaging P${idx + 1}.3mf...`,
+        percent: 92,
+      });
+      const { blob, plateCount } = await buildMultiPlateProject3mf(
+        proj.segments,
+        req.layout,
+        req.filament,
+        proj.keyCount
+      );
+      const buffer = await blob.arrayBuffer();
+      return {
+        buffer,
+        mimeType: blob.type || 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml',
+        filename: `${proj.name}_${plateCount}plates.3mf`,
+        message: `Downloaded P${idx + 1}.3mf (${plateCount} plates)`,
+      };
+    }
+
+    if (req.kind === 'all-zip') {
+      const totalPanels = req.panels.length;
+      const fileGroups: Array<{ filename: string; group: ExportObjectGroup }> = [];
+      let totalKeys = 0;
+      for (let i = 0; i < totalPanels; i++) {
+        const proj = buildPanelProjectInWorker(req, i, i, totalPanels, emitProgress);
+        for (const seg of proj.segments) {
+          fileGroups.push({ filename: `${seg.name}.3mf`, group: seg });
+        }
+        totalKeys += proj.keyCount;
+      }
+      emitProgress({
+        panelIndex: totalPanels,
+        totalPanels,
+        sectionIndex: 0,
+        totalSections: 0,
+        stage: `Packaging ${fileGroups.length} .3MF files into .zip...`,
+        percent: 92,
+      });
+      const blob = await generateAllPanelsZip(
+        fileGroups,
+        req.panels,
+        req.layout,
+        req.filament,
+        totalKeys
+      );
+      const buffer = await blob.arrayBuffer();
+      return {
+        buffer,
+        mimeType: blob.type || 'application/zip',
+        filename: `panelforge_${req.panels.length}_panels_${req.filament.orientation}.zip`,
+        message: `Exported ${fileGroups.length} file${fileGroups.length === 1 ? '' : 's'}${
+          totalKeys > 0 ? ` + ${totalKeys} keys` : ''
+        }`,
+      };
+    }
+
+    // Default: 'multi-plate-3mf'
+    const totalPanels = req.panels.length;
+    if (totalPanels === 1) {
+      const proj = buildPanelProjectInWorker(req, 0, 0, 1, emitProgress);
+      emitProgress({
+        panelIndex: 1,
+        totalPanels: 1,
+        sectionIndex: proj.segments.length,
+        totalSections: proj.segments.length,
+        stage: 'Packaging multi-plate .3MF...',
+        percent: 92,
+      });
+      const { blob, plateCount } = await buildMultiPlateProject3mf(
+        proj.segments,
+        req.layout,
+        req.filament,
+        proj.keyCount
+      );
+      const buffer = await blob.arrayBuffer();
+      return {
+        buffer,
+        mimeType: blob.type || 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml',
+        filename: `${proj.name}_${plateCount}plates.3mf`,
+        message: `Exported ${proj.name}.3mf (${plateCount} plates)`,
+      };
+    }
+
+    const panelProjects = req.panels.map((_, i) =>
+      buildPanelProjectInWorker(req, i, i, totalPanels, emitProgress)
+    );
+    emitProgress({
+      panelIndex: totalPanels,
+      totalPanels,
+      sectionIndex: 0,
+      totalSections: 0,
+      stage: `Packaging ${totalPanels} multi-plate .3MF files...`,
+      percent: 92,
+    });
+    const zipBlob = await exportPerPanelMultiPlateZip(
+      panelProjects,
+      req.panels,
+      req.layout,
+      req.filament
+    );
+    const buffer = await zipBlob.arrayBuffer();
+    return {
+      buffer,
+      mimeType: zipBlob.type || 'application/zip',
+      filename: `panelforge_${totalPanels}_characters.zip`,
+      message: `Exported ${totalPanels}× multi-plate .3MF files (.zip)`,
+    };
+  } finally {
+    if (req.source.kind === 'bitmap') {
+      try {
+        req.source.bitmap.close();
+      } catch {
+        // Ignore if already closed
+      }
+    }
+  }
+}
+
+interface DedicatedWorkerLike {
+  onmessage: ((ev: MessageEvent<ExportWorkerRequest>) => void) | null;
+  postMessage: (message: ExportWorkerResponse, transfer?: Transferable[]) => void;
+}
+
+const isWorkerRuntime =
+  typeof self !== 'undefined' &&
+  typeof (self as unknown as { document?: unknown }).document === 'undefined' &&
+  typeof (self as unknown as { postMessage?: unknown }).postMessage === 'function';
+
+if (isWorkerRuntime) {
+  const workerSelf = self as unknown as DedicatedWorkerLike;
+  workerSelf.onmessage = async (event: MessageEvent<ExportWorkerRequest>) => {
+    const req = event.data;
+    try {
+      const result = await runExportJob(req, (progress) => {
+        workerSelf.postMessage({
+          jobId: req.jobId,
+          type: 'progress',
+          progress,
+        });
+      });
+      workerSelf.postMessage(
+        {
+          jobId: req.jobId,
+          type: 'complete',
+          buffer: result.buffer,
+          mimeType: result.mimeType,
+          filename: result.filename,
+          message: result.message,
+        },
+        [result.buffer]
+      );
+    } catch (err) {
+      workerSelf.postMessage({
+        jobId: req.jobId,
+        type: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+}
