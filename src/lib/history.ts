@@ -19,7 +19,7 @@ export function createHistoryState(): HistoryState {
   return { past: [], future: [] };
 }
 
-export function clonePanels(panels: PanelConfig[]): PanelConfig[] {
+function clonePanels(panels: PanelConfig[]): PanelConfig[] {
   return panels.map((p) => ({
     ...p,
     cropBox: p.cropBox ? { ...p.cropBox } : null,

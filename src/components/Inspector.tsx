@@ -583,42 +583,32 @@ export function Inspector({
                       </Field>
 
                       <div className="grid-2 field">
-                        <Field
-                          label="Pan X"
-                          value={`${Math.round(layout.imagePanX * 100)}%`}
-                          className=""
-                        >
-                          {(id) => (
-                            <input
-                              id={id}
-                              type="range"
-                              {...sliderGestureProps}
-                              min={-1}
-                              max={1}
-                              step={0.02}
-                              value={layout.imagePanX}
-                              onChange={(e) => onLayoutChange({ imagePanX: Number(e.target.value) })}
-                            />
-                          )}
-                        </Field>
-                        <Field
-                          label="Pan Y"
-                          value={`${Math.round(layout.imagePanY * 100)}%`}
-                          className=""
-                        >
-                          {(id) => (
-                            <input
-                              id={id}
-                              type="range"
-                              {...sliderGestureProps}
-                              min={-1}
-                              max={1}
-                              step={0.02}
-                              value={layout.imagePanY}
-                              onChange={(e) => onLayoutChange({ imagePanY: Number(e.target.value) })}
-                            />
-                          )}
-                        </Field>
+                        {(
+                          [
+                            { label: 'Pan X', key: 'imagePanX', value: layout.imagePanX },
+                            { label: 'Pan Y', key: 'imagePanY', value: layout.imagePanY },
+                          ] as const
+                        ).map((axis) => (
+                          <Field
+                            key={axis.key}
+                            label={axis.label}
+                            value={`${Math.round(axis.value * 100)}%`}
+                            className=""
+                          >
+                            {(id) => (
+                              <input
+                                id={id}
+                                type="range"
+                                {...sliderGestureProps}
+                                min={-1}
+                                max={1}
+                                step={0.02}
+                                value={axis.value}
+                                onChange={(e) => onLayoutChange({ [axis.key]: Number(e.target.value) })}
+                              />
+                            )}
+                          </Field>
+                        ))}
                       </div>
                     </>
                   )}
@@ -1221,42 +1211,37 @@ export function Inspector({
               </Field>
 
               <div className="grid-2 field">
-                <Field label="First layer" className="">
-                  {(id) => (
-                    <select
-                      id={id}
-                      className="select tabular"
-                      value={filament.initialLayerHeightMm}
-                      onChange={(e) =>
-                        onFilamentChange({ initialLayerHeightMm: Number(e.target.value) })
-                      }
-                    >
-                      <option value={0.06}>0.06 mm</option>
-                      <option value={0.08}>0.08 mm</option>
-                      <option value={0.1}>0.10 mm</option>
-                      <option value={0.12}>0.12 mm</option>
-                      <option value={0.16}>0.16 mm</option>
-                      <option value={0.2}>0.20 mm</option>
-                    </select>
-                  )}
-                </Field>
-                <Field label="Detail layer" className="">
-                  {(id) => (
-                    <select
-                      id={id}
-                      className="select tabular"
-                      value={filament.layerHeightMm}
-                      onChange={(e) => onFilamentChange({ layerHeightMm: Number(e.target.value) })}
-                    >
-                      <option value={0.06}>0.06 mm</option>
-                      <option value={0.08}>0.08 mm</option>
-                      <option value={0.1}>0.10 mm</option>
-                      <option value={0.12}>0.12 mm</option>
-                      <option value={0.16}>0.16 mm</option>
-                      <option value={0.2}>0.20 mm</option>
-                    </select>
-                  )}
-                </Field>
+                {(
+                  [
+                    {
+                      label: 'First layer',
+                      key: 'initialLayerHeightMm',
+                      value: filament.initialLayerHeightMm,
+                    },
+                    {
+                      label: 'Detail layer',
+                      key: 'layerHeightMm',
+                      value: filament.layerHeightMm,
+                    },
+                  ] as const
+                ).map((field) => (
+                  <Field key={field.key} label={field.label} className="">
+                    {(id) => (
+                      <select
+                        id={id}
+                        className="select tabular"
+                        value={field.value}
+                        onChange={(e) => onFilamentChange({ [field.key]: Number(e.target.value) })}
+                      >
+                        {[0.06, 0.08, 0.1, 0.12, 0.16, 0.2].map((lh) => (
+                          <option key={lh} value={lh}>
+                            {lh.toFixed(2)} mm
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </Field>
+                ))}
               </div>
 
               <label className="checkbox-row" style={{ marginBottom: filament.variableLayerHeights ? 8 : 10 }}>

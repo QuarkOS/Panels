@@ -10,7 +10,7 @@ import {
   type PanelSectionPlan,
 } from './panelPlanning';
 
-export interface PreviewSeamLine {
+interface PreviewSeamLine {
   axis: 'horizontal' | 'vertical';
   seamIndex: number;
   /** Seam position in mm from the top (horizontal) or print-space left (vertical) edge. */
@@ -25,7 +25,7 @@ export interface PreviewSeamLine {
   shiftMm: number;
 }
 
-export interface PreviewConnectorPocket {
+interface PreviewConnectorPocket {
   axis: 'horizontal' | 'vertical';
   /** World X center in back-view coordinates. */
   x: number;

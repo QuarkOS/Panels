@@ -200,6 +200,36 @@ function buildPanelProjectInWorker(
   };
 }
 
+async function packageSinglePanelMultiPlate3mf(
+  proj: ReturnType<typeof buildPanelProjectInWorker>,
+  req: ExportWorkerRequest,
+  stage: string,
+  formatMessage: (plateCount: number) => string,
+  emitProgress: (progress: ExportProgress) => void
+): Promise<ExportJobResult> {
+  emitProgress({
+    panelIndex: 1,
+    totalPanels: 1,
+    sectionIndex: proj.segments.length,
+    totalSections: proj.segments.length,
+    stage,
+    percent: 92,
+  });
+  const { blob, plateCount } = await buildMultiPlateProject3mf(
+    proj.segments,
+    req.layout,
+    req.filament,
+    proj.keyCount
+  );
+  const buffer = await blob.arrayBuffer();
+  return {
+    buffer,
+    mimeType: blob.type || 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml',
+    filename: `${proj.name}_${plateCount}plates.3mf`,
+    message: formatMessage(plateCount),
+  };
+}
+
 export async function runExportJob(
   req: ExportWorkerRequest,
   emitProgress: (progress: ExportProgress) => void
@@ -277,27 +307,13 @@ export async function runExportJob(
     if (req.kind === 'selected-panel') {
       const idx = Math.max(0, Math.min(req.panels.length - 1, req.selectedPanelIndex ?? 0));
       const proj = buildPanelProjectInWorker(req, idx, 0, 1, emitProgress);
-      emitProgress({
-        panelIndex: 1,
-        totalPanels: 1,
-        sectionIndex: proj.segments.length,
-        totalSections: proj.segments.length,
-        stage: `Packaging P${idx + 1}.3mf...`,
-        percent: 92,
-      });
-      const { blob, plateCount } = await buildMultiPlateProject3mf(
-        proj.segments,
-        req.layout,
-        req.filament,
-        proj.keyCount
+      return packageSinglePanelMultiPlate3mf(
+        proj,
+        req,
+        `Packaging P${idx + 1}.3mf...`,
+        (plateCount) => `Downloaded P${idx + 1}.3mf (${plateCount} plates)`,
+        emitProgress
       );
-      const buffer = await blob.arrayBuffer();
-      return {
-        buffer,
-        mimeType: blob.type || 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml',
-        filename: `${proj.name}_${plateCount}plates.3mf`,
-        message: `Downloaded P${idx + 1}.3mf (${plateCount} plates)`,
-      };
     }
 
     if (req.kind === 'all-zip') {
@@ -341,27 +357,13 @@ export async function runExportJob(
     const totalPanels = req.panels.length;
     if (totalPanels === 1) {
       const proj = buildPanelProjectInWorker(req, 0, 0, 1, emitProgress);
-      emitProgress({
-        panelIndex: 1,
-        totalPanels: 1,
-        sectionIndex: proj.segments.length,
-        totalSections: proj.segments.length,
-        stage: 'Packaging multi-plate .3MF...',
-        percent: 92,
-      });
-      const { blob, plateCount } = await buildMultiPlateProject3mf(
-        proj.segments,
-        req.layout,
-        req.filament,
-        proj.keyCount
+      return packageSinglePanelMultiPlate3mf(
+        proj,
+        req,
+        'Packaging multi-plate .3MF...',
+        (plateCount) => `Exported ${proj.name}.3mf (${plateCount} plates)`,
+        emitProgress
       );
-      const buffer = await blob.arrayBuffer();
-      return {
-        buffer,
-        mimeType: blob.type || 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml',
-        filename: `${proj.name}_${plateCount}plates.3mf`,
-        message: `Exported ${proj.name}.3mf (${plateCount} plates)`,
-      };
     }
 
     const panelProjects = req.panels.map((_, i) =>

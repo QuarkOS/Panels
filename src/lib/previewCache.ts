@@ -16,7 +16,7 @@ import {
 const sourceIds = new WeakMap<object, number>();
 let nextSourceId = 1;
 
-export function getSourceCacheId(source: PanelImageSource): number {
+function getSourceCacheId(source: PanelImageSource): number {
   let id = sourceIds.get(source);
   if (id === undefined) {
     id = nextSourceId++;
@@ -29,7 +29,7 @@ function roundKeyNum(n: number): string {
   return Number.isFinite(n) ? n.toFixed(6) : '0';
 }
 
-export function buildPanelCacheKey(
+function buildPanelCacheKey(
   sourceId: number,
   panel: PanelConfig,
   panelIndex: number,

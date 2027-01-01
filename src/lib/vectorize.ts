@@ -41,7 +41,7 @@ export function ensureWinding(pts: Point2D[], ccw: boolean): Point2D[] {
 }
 
 /** Standard ray-casting point-in-polygon check. */
-export function pointInPolygon(pt: Point2D, poly: Point2D[]): boolean {
+function pointInPolygon(pt: Point2D, poly: Point2D[]): boolean {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const xi = poly[i].x;
@@ -56,150 +56,66 @@ export function pointInPolygon(pt: Point2D, poly: Point2D[]): boolean {
   return inside;
 }
 
-/**
- * Chaikin corner-cutting curve smoothing for closed polylines.
- * Pins any vertex sitting on the panel perimeter so outer borders and seams stay straight.
- */
-export function smoothClosedPolygon(
-  pts: Point2D[],
-  iterations: number,
-  widthMm: number,
-  heightMm: number
-): Point2D[] {
-  if (iterations <= 0 || pts.length < 3) return pts;
-  const eps = 1e-3;
-  const maxX = widthMm - eps;
-  const maxY = heightMm - eps;
-
-  let current = pts;
-  for (let it = 0; it < iterations; it++) {
-    const n = current.length;
-    const next: Point2D[] = [];
-    for (let i = 0; i < n; i++) {
-      const a = current[i];
-      const b = current[i + 1 < n ? i + 1 : 0];
-      const aPin = a.x <= eps || a.x >= maxX || a.y <= eps || a.y >= maxY;
-      const bPin = b.x <= eps || b.x >= maxX || b.y <= eps || b.y >= maxY;
-      if (aPin && bPin) {
-        next.push(a);
-      } else if (aPin) {
-        next.push(a);
-        next.push({ x: 0.25 * a.x + 0.75 * b.x, y: 0.25 * a.y + 0.75 * b.y });
-      } else if (bPin) {
-        next.push({ x: 0.75 * a.x + 0.25 * b.x, y: 0.75 * a.y + 0.25 * b.y });
-      } else {
-        next.push({ x: 0.75 * a.x + 0.25 * b.x, y: 0.75 * a.y + 0.25 * b.y });
-        next.push({ x: 0.25 * a.x + 0.75 * b.x, y: 0.25 * a.y + 0.75 * b.y });
-      }
-    }
-    current = next;
-  }
-  return current;
-}
-
-function perpDistanceSq(pt: Point2D, a: Point2D, b: Point2D): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const lenSq = dx * dx + dy * dy;
+function pointToSegmentDistSq(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  dx: number,
+  dy: number,
+  lenSq: number
+): number {
   if (lenSq < 1e-12) {
-    const ex = pt.x - a.x;
-    const ey = pt.y - a.y;
+    const ex = px - ax;
+    const ey = py - ay;
     return ex * ex + ey * ey;
   }
-  let t = ((pt.x - a.x) * dx + (pt.y - a.y) * dy) / lenSq;
+  let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
   if (t < 0) t = 0;
   else if (t > 1) t = 1;
-  const ex = pt.x - (a.x + t * dx);
-  const ey = pt.y - (a.y + t * dy);
+  const ex = px - (ax + t * dx);
+  const ey = py - (ay + t * dy);
   return ex * ex + ey * ey;
 }
 
-function rdpRange(
-  pts: Point2D[],
-  startIdx: number,
-  endIdx: number,
-  tolSq: number,
-  keep: Uint8Array
-): void {
-  const stack: number[] = [startIdx, endIdx];
-  while (stack.length > 0) {
-    const hi = stack.pop()!;
-    const lo = stack.pop()!;
-    if (hi - lo <= 1) continue;
-    const a = pts[lo];
-    const b = pts[hi];
-    let maxDistSq = 0;
-    let splitIdx = lo;
-    for (let i = lo + 1; i < hi; i++) {
-      const dSq = perpDistanceSq(pts[i], a, b);
-      if (dSq > maxDistSq) {
-        maxDistSq = dSq;
-        splitIdx = i;
-      }
-    }
-    if (maxDistSq > tolSq) {
-      keep[splitIdx] = 1;
-      stack.push(lo, splitIdx, splitIdx, hi);
-    }
-  }
-}
+function assembleContourPolygons(
+  loops: Point2D[][],
+  children: number[][],
+  depth: Int32Array | number[],
+  widthMm: number,
+  heightMm: number
+): { whitePolys: PolyWithHoles[]; blackPolys: PolyWithHoles[]; loops: Point2D[][] } {
+  const numLoops = loops.length;
+  const whitePolys: PolyWithHoles[] = [];
+  const blackPolys: PolyWithHoles[] = [];
 
-/** Ramer-Douglas-Peucker simplification for closed polylines. */
-export function simplifyClosedPolygon(pts: Point2D[], tol: number): Point2D[] {
-  const n = pts.length;
-  if (tol <= 0 || n <= 6) return pts;
-  const tolSq = tol * tol;
-
-  // Split at the two farthest-apart points to avoid seam artifacts
-  const p0 = pts[0];
-  let idxB = 1;
-  let maxDSq = 0;
-  for (let i = 1; i < n; i++) {
-    const dx = pts[i].x - p0.x;
-    const dy = pts[i].y - p0.y;
-    const dSq = dx * dx + dy * dy;
-    if (dSq > maxDSq) {
-      maxDSq = dSq;
-      idxB = i;
+  for (let i = 0; i < numLoops; i++) {
+    const poly: PolyWithHoles = {
+      outer: loops[i],
+      holes: children[i].map((ci) => [...loops[ci]].reverse()),
+    };
+    if (depth[i] % 2 === 0) {
+      whitePolys.push(poly);
+    } else {
+      blackPolys.push(poly);
     }
   }
 
-  const keep = new Uint8Array(n);
-  keep[0] = 1;
-  keep[idxB] = 1;
-
-  rdpRange(pts, 0, idxB, tolSq, keep);
-
-  // Second chain: [idxB .. n-1, 0]
-  const c2Len = n - idxB + 1;
-  const stack: number[] = [0, c2Len - 1];
-  while (stack.length > 0) {
-    const hi = stack.pop()!;
-    const lo = stack.pop()!;
-    if (hi - lo <= 1) continue;
-    const a = lo === c2Len - 1 ? p0 : pts[idxB + lo];
-    const b = hi === c2Len - 1 ? p0 : pts[idxB + hi];
-    let maxDistSq = 0;
-    let split = lo;
-    for (let i = lo + 1; i < hi; i++) {
-      const pt = pts[idxB + i];
-      const dSq = perpDistanceSq(pt, a, b);
-      if (dSq > maxDistSq) {
-        maxDistSq = dSq;
-        split = i;
-      }
-    }
-    if (maxDistSq > tolSq) {
-      keep[idxB + split] = 1;
-      stack.push(lo, split, split, hi);
+  const panelRect: Point2D[] = [
+    { x: 0, y: 0 },
+    { x: widthMm, y: 0 },
+    { x: widthMm, y: heightMm },
+    { x: 0, y: heightMm },
+  ];
+  const topLevelHoles: Point2D[][] = [];
+  for (let i = 0; i < numLoops; i++) {
+    if (depth[i] === 0) {
+      topLevelHoles.push([...loops[i]].reverse());
     }
   }
+  blackPolys.unshift({ outer: panelRect, holes: topLevelHoles });
 
-  const out: Point2D[] = [];
-  for (let i = 0; i < n; i++) {
-    if (keep[i]) out.push(pts[i]);
-  }
-  return out.length >= 3 ? out : pts;
+  return { whitePolys, blackPolys, loops };
 }
 
 const KEY_OFFSET = 1_000_000;
@@ -265,37 +181,7 @@ export function extractContoursAtThreshold(
       if (parentIdx[i] !== -1) children[parentIdx[i]].push(i);
     }
 
-    const whitePolys: PolyWithHoles[] = [];
-    const blackPolys: PolyWithHoles[] = [];
-    for (let i = 0; i < numLoops; i++) {
-      if (depth[i] % 2 === 0) {
-        whitePolys.push({
-          outer: loops[i],
-          holes: children[i].map((ci) => [...loops[ci]].reverse()),
-        });
-      } else {
-        blackPolys.push({
-          outer: loops[i],
-          holes: children[i].map((ci) => [...loops[ci]].reverse()),
-        });
-      }
-    }
-
-    const panelRect: Point2D[] = [
-      { x: 0, y: 0 },
-      { x: widthMm, y: 0 },
-      { x: widthMm, y: heightMm },
-      { x: 0, y: heightMm },
-    ];
-    const topLevelHoles: Point2D[][] = [];
-    for (let i = 0; i < numLoops; i++) {
-      if (depth[i] === 0) {
-        topLevelHoles.push([...loops[i]].reverse());
-      }
-    }
-    blackPolys.unshift({ outer: panelRect, holes: topLevelHoles });
-
-    return { whitePolys, blackPolys, loops };
+    return assembleContourPolygons(loops, children, depth, widthMm, heightMm);
   }
 
   const cellW = widthMm / Math.max(1, cols - 1);
@@ -599,17 +485,7 @@ export function extractContoursAtThreshold(
         let maxDistSq = 0;
         let splitIdx = lo;
         for (let k = lo + 1; k < hi; k++) {
-          const px = curX[k], py = curY[k];
-          let dSq: number;
-          if (lenSq < 1e-12) {
-            const ex = px - ax, ey = py - ay;
-            dSq = ex * ex + ey * ey;
-          } else {
-            let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
-            if (t < 0) t = 0; else if (t > 1) t = 1;
-            const ex = px - (ax + t * dx), ey = py - (ay + t * dy);
-            dSq = ex * ex + ey * ey;
-          }
+          const dSq = pointToSegmentDistSq(curX[k], curY[k], ax, ay, dx, dy, lenSq);
           if (dSq > maxDistSq) { maxDistSq = dSq; splitIdx = k; }
         }
         if (maxDistSq > tolSq) {
@@ -634,17 +510,7 @@ export function extractContoursAtThreshold(
         let maxDistSq = 0;
         let split = lo;
         for (let k = lo + 1; k < hi; k++) {
-          const px = curX[idxB + k], py = curY[idxB + k];
-          let dSq: number;
-          if (lenSq < 1e-12) {
-            const ex = px - ax, ey = py - ay;
-            dSq = ex * ex + ey * ey;
-          } else {
-            let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
-            if (t < 0) t = 0; else if (t > 1) t = 1;
-            const ex = px - (ax + t * dx), ey = py - (ay + t * dy);
-            dSq = ex * ex + ey * ey;
-          }
+          const dSq = pointToSegmentDistSq(curX[idxB + k], curY[idxB + k], ax, ay, dx, dy, lenSq);
           if (dSq > maxDistSq) { maxDistSq = dSq; split = k; }
         }
         if (maxDistSq > tolSq) {
@@ -764,40 +630,7 @@ export function extractContoursAtThreshold(
     if (parentIdx[i] !== -1) children[parentIdx[i]].push(i);
   }
 
-  const whitePolys: PolyWithHoles[] = [];
-  const blackPolys: PolyWithHoles[] = [];
-
-  // Depth 0, 2, 4... are White outer loops (already CCW) with immediate odd-depth children as CW holes
-  for (let i = 0; i < nLoops; i++) {
-    if (depth[i] % 2 === 0) {
-      whitePolys.push({
-        outer: loops[i],
-        holes: children[i].map((ci) => [...loops[ci]].reverse()),
-      });
-    } else {
-      blackPolys.push({
-        outer: loops[i],
-        holes: children[i].map((ci) => [...loops[ci]].reverse()),
-      });
-    }
-  }
-
-  // Full panel rectangle minus depth-0 White loops forms the outer Black surround
-  const panelRect: Point2D[] = [
-    { x: 0, y: 0 },
-    { x: widthMm, y: 0 },
-    { x: widthMm, y: heightMm },
-    { x: 0, y: heightMm },
-  ];
-  const topLevelHoles: Point2D[][] = [];
-  for (let i = 0; i < nLoops; i++) {
-    if (depth[i] === 0) {
-      topLevelHoles.push([...loops[i]].reverse());
-    }
-  }
-  blackPolys.unshift({ outer: panelRect, holes: topLevelHoles });
-
-  return { whitePolys, blackPolys, loops };
+  return assembleContourPolygons(loops, children, depth, widthMm, heightMm);
 }
 
 /**
