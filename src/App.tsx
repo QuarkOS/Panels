@@ -774,6 +774,9 @@ export function App() {
           onApplyStaggerPreset={handleApplyStaggerPreset}
           onFilamentChange={(patch) => setFilament((prev) => ({ ...prev, ...patch }))}
           onToneChange={(patch) => setTone((prev) => ({ ...prev, ...patch }))}
+          onResetFraming={() =>
+            handleLayoutChange({ imageScale: 1.0, imagePanX: 0, imagePanY: 0 })
+          }
           onResetTone={() => setTone(DEFAULT_TONE)}
           onOpenCalibration={() => setCalibrationOpen(true)}
           onOpenCropPanels={() => handleViewModeChange('crop')}
