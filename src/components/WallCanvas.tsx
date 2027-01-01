@@ -180,9 +180,13 @@ export function WallCanvas({
     }
   };
 
+  const isDarkStage = viewMode !== 'wall';
+
   return (
     <main
-      className={`stage ${isDragOver ? 'drag-over' : ''}`}
+      className={['stage', isDarkStage && 'stage-dark', isDragOver && 'drag-over']
+        .filter(Boolean)
+        .join(' ')}
       onDragOver={(e) => {
         e.preventDefault();
         setIsDragOver(true);
@@ -191,7 +195,11 @@ export function WallCanvas({
       onDrop={handleDrop}
     >
       <div className="stage-toolbar">
-        <div className="segmented light" role="tablist" aria-label="View mode">
+        <div
+          className={isDarkStage ? 'segmented' : 'segmented light'}
+          role="tablist"
+          aria-label="View mode"
+        >
           <button
             type="button"
             role="tab"

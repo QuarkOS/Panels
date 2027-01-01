@@ -818,7 +818,7 @@ export function CalibrationModal({
               </div>
             )}
 
-            <div className="steps-list" style={{ maxHeight: 200 }}>
+            <div className="steps-list">
               {draftSteps.map((val, i) => {
                 const c = Math.round(val * 255);
                 const zMm = schedule.detailZBoundaries[i] ?? 0;
