@@ -62,19 +62,24 @@ import {
   resolveSeamConnectorKind,
   SLIDE_COUPON_CLEARANCE_STEPS_MM,
   SLIDE_COUPON_VARIANTS,
+  SLIDE_DETENT_BAY_U0_MM,
+  SLIDE_DETENT_BAY_U1_MM,
   SLIDE_ENTRY_CLEARANCE_MM,
   SLIDE_RAIL_HEIGHT_MM,
   SLIDE_RAIL_LEG_IN_BASE_U_MM,
   SLIDE_RAIL_LEG_OUT_BASE_U_MM,
   SLIDE_RAIL_LEN_MM,
+  SLIDE_RIB_TOP_H_MM,
   SLIDE_SLOT_DEPTH_MM,
   sweepConnectorSeamPerformance,
   TAB_COUPON_CLEARANCE_STEPS_MM,
   TAB_COUPON_VARIANTS,
   TAB_DOVETAIL_LATCH_CAVITY_H_MM,
   TAB_DOVETAIL_LATCH_STEP_Z_MM,
+  TAB_HOOK_BRIDGE_HALF_LEN_MM,
   TAB_HOOK_CAVITY_H_MM,
   TAB_HOOK_HEIGHT_MM,
+  TAB_HOOK_SHAFT_HALF_W_MM,
   TAB_HOOK_THROAT_LEN_MM,
   TAB_PLATE_SHRINKAGE_PER_SIDE_MM,
   TAB_SLOT_DEPTH_MM,
@@ -3702,66 +3707,142 @@ describe('slide-mixed connectors', () => {
     }
   });
 
-  it('produces exact clearances per fit and exports a single-color non-overlapping coupon', async () => {
-    const panel = makePanel(152, 140, 13, 13);
+  it('produces exact clearances per fit, facing vertical+horizontal seams, and a single-color non-overlapping coupon', async () => {
     const measuredRibClearances: number[] = [];
     const measuredOuterClearances: number[] = [];
-
-    for (const clr of SLIDE_COUPON_CLEARANCE_STEPS_MM) {
-      const built = buildPanelMultiMaterialParts(panel, baseFilament, {
-        segCol: 0,
-        segRow: 0,
-        segCols: 2,
-        segRows: 2,
-        connectorStyle: 'slide-mixed',
-        slideSeamOrientation: 'vertical',
-        tabSlotWallClearanceMm: clr,
-        seamShiplap: false,
-        connectorElephantFootMm: 0,
-      });
-      const black = built.parts.find((p) => p.name === 'Black')!.mesh;
-      const floorZ = built.pocketFloorZMm;
-      const pos = getSlidePositionsAlongSeam(70, true, false)[0];
-      const sRail = pos + getSlideRailCenterOffsetMm();
-      let ribU = Infinity;
-      let outerU = -Infinity;
-      for (let i = 0; i < black.vertices.length; i += 3) {
-        const x = black.vertices[i], y = black.vertices[i + 1], z = black.vertices[i + 2];
-        if (Math.abs(z - floorZ) < 0.02 && y > sRail - 11.2 && y < sRail + 10.99) {
-          const u = 76 - x;
-          if (u > 1.5 && u < 4.5) ribU = Math.min(ribU, u);
-          if (u > 7.5 && u < 9.0) outerU = Math.max(outerU, u);
-        }
-      }
-      const ribClr = SLIDE_RAIL_LEG_IN_BASE_U_MM - ribU;
-      const outerClr = outerU - SLIDE_RAIL_LEG_OUT_BASE_U_MM;
-      expect(ribClr).toBeCloseTo(clr, 3);
-      expect(outerClr).toBeCloseTo(clr, 3);
-      measuredRibClearances.push(ribClr);
-      measuredOuterClearances.push(outerClr);
-    }
-    expect(measuredRibClearances[1]).toBeGreaterThan(measuredRibClearances[0]);
-    expect(measuredRibClearances[2]).toBeGreaterThan(measuredRibClearances[1]);
-    expect(measuredOuterClearances[1]).toBeGreaterThan(measuredOuterClearances[0]);
-    expect(measuredOuterClearances[2]).toBeGreaterThan(measuredOuterClearances[1]);
+    const measuredTabClearances: number[] = [];
+    const railPrint = buildSlideRailMesh();
+    const hookPrint = buildTabHookConnectorMesh();
+    const wedgePrint = buildTabHookWedgeMesh();
+    const shift = (m: MeshData, dx: number, dy: number, dz: number) =>
+      transformMesh(m, (x, y, z) => [x + dx, y + dy, z + dz]);
 
     for (const v of SLIDE_COUPON_VARIANTS) {
       const built = buildSlideCouponVariantMeshes(v, baseLayout, baseFilament);
       expect(built.sideAParts.length).toBe(1);
       expect(built.sideBParts.length).toBe(1);
+      expect(built.sideCParts.length).toBe(1);
       expect(built.sideAParts[0].extruder).toBe(1);
       expect(built.sideBParts[0].extruder).toBe(1);
-      assertWatertightAndPositiveVolume(built.sideAParts[0].mesh);
-      assertWatertightAndPositiveVolume(built.sideBParts[0].mesh);
+      expect(built.sideCParts[0].extruder).toBe(1);
+      const meshA = built.sideAParts[0].mesh;
+      const meshB = built.sideBParts[0].mesh;
+      const meshC = built.sideCParts[0].mesh;
+      assertWatertightAndPositiveVolume(meshA);
+      assertWatertightAndPositiveVolume(meshB);
+      assertWatertightAndPositiveVolume(meshC);
       assertWatertightAndPositiveVolume(built.railMesh);
       assertWatertightAndPositiveVolume(built.retainerMesh);
       assertWatertightAndPositiveVolume(built.hookMesh);
       assertWatertightAndPositiveVolume(built.wedgeMesh);
+
+      const floorZ = built.totalZMm - built.slideSlotDepthMm;
+      const tabFloorZ = built.totalZMm - built.tabSlotDepthMm;
+      const pos = getSlidePositionsAlongSeam(built.sideHeightMm, true, false)[0];
+      const sRail = pos + getSlideRailCenterOffsetMm();
+      const sBay = sRail + SLIDE_RAIL_LEN_MM + SLIDE_ENTRY_CLEARANCE_MM * 0.5;
+
+      let ribUA = Infinity;
+      let outerUA = -Infinity;
+      for (let i = 0; i < meshA.vertices.length; i += 3) {
+        const x = meshA.vertices[i], y = meshA.vertices[i + 1], z = meshA.vertices[i + 2];
+        if (Math.abs(z - floorZ) < 0.02 && y > sRail - 11.2 && y < sRail + 10.99) {
+          const u = built.sideAWidthMm - x;
+          if (u > 1.5 && u < 4.5) ribUA = Math.min(ribUA, u);
+          if (u > 7.5 && u < 9.0) outerUA = Math.max(outerUA, u);
+        }
+      }
+      let ribUB = Infinity;
+      let outerUB = -Infinity;
+      for (let i = 0; i < meshB.vertices.length; i += 3) {
+        const x = meshB.vertices[i], y = meshB.vertices[i + 1], z = meshB.vertices[i + 2];
+        if (Math.abs(z - floorZ) < 0.02 && y > sRail - 11.2 && y < sRail + 10.99) {
+          if (x > 1.5 && x < 4.5) ribUB = Math.min(ribUB, x);
+          if (x > 7.5 && x < 9.0) outerUB = Math.max(outerUB, x);
+        }
+      }
+      expect(SLIDE_RAIL_LEG_IN_BASE_U_MM - ribUA).toBeCloseTo(v.slotWallClearanceMm, 3);
+      expect(outerUA - SLIDE_RAIL_LEG_OUT_BASE_U_MM).toBeCloseTo(v.slotWallClearanceMm, 3);
+      expect(SLIDE_RAIL_LEG_IN_BASE_U_MM - ribUB).toBeCloseTo(v.slotWallClearanceMm, 3);
+      expect(outerUB - SLIDE_RAIL_LEG_OUT_BASE_U_MM).toBeCloseTo(v.slotWallClearanceMm, 3);
+      measuredRibClearances.push(SLIDE_RAIL_LEG_IN_BASE_U_MM - ribUA);
+      measuredOuterClearances.push(outerUA - SLIDE_RAIL_LEG_OUT_BASE_U_MM);
+
+      const meshBPlaced = shift(meshB, built.sideAWidthMm, 0, 0);
+      expect(meshesCollide(meshA, meshBPlaced)).toBe(false);
+      const seatedRail = transformMesh(railPrint, (x, y, z) => [
+        built.sideAWidthMm + x,
+        sRail + y,
+        floorZ + 0.05 + (SLIDE_RAIL_HEIGHT_MM - z),
+      ]);
+      expect(meshesCollide(seatedRail, meshA)).toBe(false);
+      expect(meshesCollide(seatedRail, meshBPlaced)).toBe(false);
+      const railAtBay = transformMesh(railPrint, (x, y, z) => [
+        built.sideAWidthMm + x,
+        sBay + y,
+        floorZ + 0.05 + (SLIDE_RAIL_HEIGHT_MM - z),
+      ]);
+      expect(meshesCollide(railAtBay, meshA)).toBe(false);
+      expect(meshesCollide(railAtBay, meshBPlaced)).toBe(false);
+
+      let tabHalfWA = Infinity;
+      for (let i = 0; i < meshA.vertices.length; i += 3) {
+        const x = meshA.vertices[i], y = meshA.vertices[i + 1], z = meshA.vertices[i + 2];
+        if (Math.abs(z - tabFloorZ) < 0.02 && Math.abs(y - TAB_HOOK_THROAT_LEN_MM) < 0.05) {
+          const dx = Math.abs(x - built.tabSlotXMm);
+          if (dx > 2.0 && dx < 4.5) tabHalfWA = Math.min(tabHalfWA, dx);
+        }
+      }
+      let tabHalfWC = Infinity;
+      for (let i = 0; i < meshC.vertices.length; i += 3) {
+        const x = meshC.vertices[i], y = meshC.vertices[i + 1], z = meshC.vertices[i + 2];
+        if (Math.abs(z - tabFloorZ) < 0.02 && Math.abs(y - (built.sideCHeightMm - TAB_HOOK_THROAT_LEN_MM)) < 0.05) {
+          const dx = Math.abs(x - built.tabSlotXMm);
+          if (dx > 2.0 && dx < 4.5) tabHalfWC = Math.min(tabHalfWC, dx);
+        }
+      }
+      expect(tabHalfWA - TAB_HOOK_SHAFT_HALF_W_MM).toBeCloseTo(v.slotWallClearanceMm, 3);
+      expect(tabHalfWC - TAB_HOOK_SHAFT_HALF_W_MM).toBeCloseTo(v.slotWallClearanceMm, 3);
+      measuredTabClearances.push(tabHalfWA - TAB_HOOK_SHAFT_HALF_W_MM);
+
+      const meshCPlaced = shift(meshC, 0, -built.sideCHeightMm, 0);
+      expect(meshesCollide(meshA, meshCPlaced)).toBe(false);
+      const compressHookPreload = (mesh: MeshData, maxShaftHalfW: number): MeshData =>
+        transformMesh(mesh, (x, y, z) => {
+          const ay = Math.abs(y);
+          let nx = x;
+          let ny = y;
+          if (ay >= 4.49 && ay <= 9.61 && Math.abs(x) > maxShaftHalfW) {
+            nx = Math.sign(x) * maxShaftHalfW;
+          }
+          if (Math.abs(x) > 3.8 && ay > 12.4 && ay < 12.51) {
+            ny = Math.sign(y) * 12.52;
+          }
+          return [nx, ny, z];
+        });
+      const seatedHook = transformMesh(
+        compressHookPreload(hookPrint, TAB_HOOK_SHAFT_HALF_W_MM + v.slotWallClearanceMm - 0.02),
+        (x, y, z) => [built.tabSlotXMm + x, y, tabFloorZ + 0.02 + z]
+      );
+      const seatedWedge = transformMesh(wedgePrint, (x, y, z) => [built.tabSlotXMm + x, y, tabFloorZ + 0.04 + TAB_SLOT_DEPTH_MM - z]);
+      expect(meshesCollide(seatedHook, meshA)).toBe(false);
+      expect(meshesCollide(seatedHook, meshCPlaced)).toBe(false);
+      expect(meshesCollide(seatedWedge, meshA)).toBe(false);
+      expect(meshesCollide(seatedWedge, meshCPlaced)).toBe(false);
+      expect(meshesCollide(seatedWedge, seatedHook)).toBe(false);
     }
+
+    expect(measuredRibClearances[1]).toBeGreaterThan(measuredRibClearances[0]);
+    expect(measuredRibClearances[2]).toBeGreaterThan(measuredRibClearances[1]);
+    expect(measuredOuterClearances[1]).toBeGreaterThan(measuredOuterClearances[0]);
+    expect(measuredOuterClearances[2]).toBeGreaterThan(measuredOuterClearances[1]);
+    expect(measuredTabClearances[1]).toBeGreaterThan(measuredTabClearances[0]);
+    expect(measuredTabClearances[2]).toBeGreaterThan(measuredTabClearances[1]);
 
     const res = await buildSlideConnectorTestCoupon3mf(baseLayout, baseFilament);
     expect(res.plateCount).toBe(1);
     expect(res.variants.length).toBe(3);
+    expect(res.objectNames.length).toBe(21);
     const zip = await JSZip.loadAsync(await res.blob.arrayBuffer());
     const ms = await zip.file('Metadata/model_settings.config')!.async('string');
     const ps = JSON.parse(await zip.file('Metadata/project_settings.config')!.async('string'));
@@ -3824,7 +3905,13 @@ describe('slide-mixed connectors', () => {
         });
       }
     }
-    expect(objBoxes.length).toBeGreaterThanOrEqual(24);
+    expect(objBoxes.length).toBe(21);
+    for (const ob of objBoxes) {
+      expect(ob.box[0]).toBeGreaterThanOrEqual(0);
+      expect(ob.box[1]).toBeGreaterThanOrEqual(0);
+      expect(ob.box[3]).toBeLessThanOrEqual(256);
+      expect(ob.box[4]).toBeLessThanOrEqual(256);
+    }
     for (let i = 0; i < objBoxes.length; i++) {
       for (let j = i + 1; j < objBoxes.length; j++) {
         if (objBoxes[i].id.split('_')[0] === objBoxes[j].id.split('_')[0]) continue;
@@ -3964,26 +4051,70 @@ describe('slide-mixed connectors', () => {
           orientation === 'vertical'
             ? transformMesh(retPrint, (x, y, z) => [seamCoord + x, sRet + y, floorZ + zClear + z])
             : transformMesh(retPrint, (x, y, z) => [sRet + y, seamCoord + x, floorZ + zClear + z]);
+        expect(collidesAny(seatedRet)).toBe(false);
         expect(meshesCollide(seatedRet, seatedRail)).toBe(false);
         const [bx, by, bz] = vec(0.5, 0, 0);
         expect(meshesCollide(shift(seatedRail, bx, by, bz), seatedRet)).toBe(true);
+        expect(collidesAny(shift(seatedRet, 0, 0, 0.12))).toBe(true);
+
+        const zCeiling = floorZ + SLIDE_RIB_TOP_H_MM;
+        let hasFlatCeiling = false;
+        for (let i = 0; i < meshA.vertices.length; i += 3) {
+          const x = meshA.vertices[i], y = meshA.vertices[i + 1], z = meshA.vertices[i + 2];
+          if (Math.abs(z - zCeiling) < 0.01) {
+            const u = orientation === 'vertical' ? seamCoord - x : y - seamCoord;
+            if (u >= SLIDE_DETENT_BAY_U0_MM - 0.01 && u <= SLIDE_DETENT_BAY_U1_MM + 0.01) {
+              hasFlatCeiling = true;
+            }
+          }
+        }
+        expect(hasFlatCeiling).toBe(true);
       }
     }
   });
 
-  it('proves collision-free 2x2 grid assembly order including the last panel and its connectors', () => {
+  it('proves collision-free 2x2 grid assembly order including last panel, rails, retainers, hook tabs, and wedges', () => {
     const panel = makePanel(240, 240, 25, 25);
     const railPrint = buildSlideRailMesh();
+    const retPrint = buildSlideRetainerMesh();
     const hookPrint = buildTabHookConnectorMesh();
     const wedgePrint = buildTabHookWedgeMesh();
     const zClear = 0.05;
+
+    const flexRetainer = (mesh: MeshData, deflectMm: number): MeshData =>
+      transformMesh(mesh, (x, y, z) => {
+        if (y > 10.1 && x < 7.3 && x > -5.3) {
+          const t = Math.max(0, Math.min(1, (7.3 - x) / (7.3 - -3.6)));
+          return [x, y - deflectMm * t, z];
+        }
+        return [x, y, z];
+      });
+
+    const squeezeHook = (mesh: MeshData, hookDeflectMm: number): MeshData =>
+      transformMesh(mesh, (x, y, z) => {
+        const ay = Math.abs(y);
+        if (ay > TAB_HOOK_BRIDGE_HALF_LEN_MM && Math.abs(x) > 1.7) {
+          const t = Math.max(0, Math.min(1, (ay - TAB_HOOK_BRIDGE_HALF_LEN_MM) / (12.44 - TAB_HOOK_BRIDGE_HALF_LEN_MM)));
+          return [x - Math.sign(x) * hookDeflectMm * t, y, z];
+        }
+        return [x, y, z];
+      });
+
+    const hookPreloadRelaxed = transformMesh(hookPrint, (x, y, z) => {
+      const ay = Math.abs(y);
+      let ny = y;
+      if (Math.abs(x) > 3.8 && ay > 12.4 && ay < 12.51) ny = Math.sign(y) * 12.52;
+      return [x, ny, z];
+    });
+    const retFlexed = flexRetainer(retPrint, 0.65);
+    const hookSqueezed = squeezeHook(hookPrint, 1.15);
 
     for (const orientation of ['vertical', 'horizontal'] as const) {
       const shift = (m: MeshData, dx: number, dy: number, dz: number) =>
         transformMesh(m, (x, y, z) => [x + dx, y + dy, z + dz]);
 
       const partsByKey = new Map<string, ReturnType<typeof buildPanelMultiMaterialParts>>();
-      const placedMeshes = new Map<string, MeshData>();
+      const meshByKey = new Map<string, MeshData>();
       for (let sr = 0; sr < 2; sr++) {
         for (let sc = 0; sc < 2; sc++) {
           const built = buildPanelMultiMaterialParts(panel, baseFilament, {
@@ -4001,71 +4132,118 @@ describe('slide-mixed connectors', () => {
           partsByKey.set(key, built);
           const ox = sc * 120;
           const oy = sr === 0 ? 120 : 0;
-          placedMeshes.set(key, shift(built.parts.find((p) => p.name === 'Black')!.mesh, ox, oy, 0));
+          meshByKey.set(key, shift(built.parts.find((p) => p.name === 'Black')!.mesh, ox, oy, 0));
         }
       }
 
-      const firstThree = [placedMeshes.get('R2C2')!, placedMeshes.get('R2C1')!, placedMeshes.get('R1C2')!];
-      expect(meshesCollide(firstThree[0], firstThree[1])).toBe(false);
-      expect(meshesCollide(firstThree[0], firstThree[2])).toBe(false);
-      expect(meshesCollide(firstThree[1], firstThree[2])).toBe(false);
-
-      const r1c1 = placedMeshes.get('R1C1')!;
-      for (let z = 12; z >= 0; z -= 0.5) {
-        const moved = shift(r1c1, 0, 0, z);
-        for (const p of firstThree) {
-          expect(meshesCollide(moved, p)).toBe(false);
-        }
-      }
-
-      const allPlates = [...firstThree, r1c1];
       const floorZ = partsByKey.get('R1C1')!.pocketFloorZMm;
-      const slidePositions = getSlidePositionsAlongSeam(120, true, false);
-      expect(slidePositions.length).toBeGreaterThanOrEqual(1);
-
-      for (const sitePos of slidePositions) {
-        const sRail = sitePos + getSlideRailCenterOffsetMm();
-        const sBay = sRail + SLIDE_RAIL_LEN_MM + SLIDE_ENTRY_CLEARANCE_MM * 0.5;
-        const makeRailAt = (s: number, zBase: number) =>
-          orientation === 'vertical'
-            ? transformMesh(railPrint, (x, y, z) => [
-                120 + x,
-                120 + s + y,
-                zBase + (SLIDE_RAIL_HEIGHT_MM - z),
-              ])
-            : transformMesh(railPrint, (x, y, z) => [
-                s + y,
-                120 + x,
-                zBase + (SLIDE_RAIL_HEIGHT_MM - z),
-              ]);
-
-        for (let z = floorZ + 12; z >= floorZ + zClear - 1e-6; z -= 0.5) {
-          const r = makeRailAt(sBay, Math.max(floorZ + zClear, z));
-          for (const p of allPlates) expect(meshesCollide(r, p)).toBe(false);
-        }
-        for (let s = sBay; s >= sRail - 1e-6; s -= 0.5) {
-          const r = makeRailAt(Math.max(sRail, s), floorZ + zClear);
-          for (const p of allPlates) expect(meshesCollide(r, p)).toBe(false);
-        }
-      }
-
       const tabFloorZ = partsByKey.get('R1C1')!.bossTopZMm - TAB_SLOT_DEPTH_MM;
-      const tabPositions = getPocketPositionsAlongSeam(120);
-      for (const tp of tabPositions) {
-        const makeWedgeAt = (zTop: number) =>
-          orientation === 'vertical'
-            ? transformMesh(wedgePrint, (x, y, z) => [tp + x, 120 + y, zTop - z])
-            : transformMesh(wedgePrint, (x, y, z) => [120 + y, 120 + tp + x, zTop - z]);
-        const seatedHook =
-          orientation === 'vertical'
-            ? transformMesh(hookPrint, (x, y, z) => [tp + x, 120 + y, tabFloorZ + z])
-            : transformMesh(hookPrint, (x, y, z) => [120 + y, 120 + tp + x, tabFloorZ + z]);
-        for (let zTop = tabFloorZ + 15; zTop >= tabFloorZ + TAB_SLOT_DEPTH_MM - 1e-6; zTop -= 1.0) {
-          const w = makeWedgeAt(Math.max(tabFloorZ + TAB_SLOT_DEPTH_MM, zTop));
-          for (const p of allPlates) expect(meshesCollide(w, p)).toBe(false);
-          expect(meshesCollide(w, seatedHook)).toBe(false);
+      const placedObjects: MeshData[] = [meshByKey.get('R2C2')!];
+
+      const assertClearOfAll = (m: MeshData) => {
+        for (const obj of placedObjects) {
+          expect(meshesCollide(m, obj)).toBe(false);
         }
+      };
+
+      const insertSlideSeam = (seamOriginX: number, seamOriginY: number, adjStart: boolean, adjEnd: boolean) => {
+        const positions = getSlidePositionsAlongSeam(120, adjStart, adjEnd);
+        expect(positions.length).toBe(2);
+        for (const sitePos of positions) {
+          const sRail = sitePos + getSlideRailCenterOffsetMm();
+          const sBay = sRail + SLIDE_RAIL_LEN_MM + SLIDE_ENTRY_CLEARANCE_MM * 0.5;
+          const makeRail = (s: number, zBase: number) =>
+            orientation === 'vertical'
+              ? transformMesh(railPrint, (x, y, z) => [
+                  seamOriginX + x,
+                  seamOriginY + s + y,
+                  zBase + (SLIDE_RAIL_HEIGHT_MM - z),
+                ])
+              : transformMesh(railPrint, (x, y, z) => [
+                  seamOriginX + s + y,
+                  seamOriginY + x,
+                  zBase + (SLIDE_RAIL_HEIGHT_MM - z),
+                ]);
+
+          for (let z = floorZ + 12; z >= floorZ + zClear - 1e-6; z -= 0.5) {
+            assertClearOfAll(makeRail(sBay, Math.max(floorZ + zClear, z)));
+          }
+          for (let s = sBay; s >= sRail - 1e-6; s -= 0.5) {
+            assertClearOfAll(makeRail(Math.max(sRail, s), floorZ + zClear));
+          }
+          placedObjects.push(makeRail(sRail, floorZ + zClear));
+
+          const makeRet = (src: MeshData, zBase: number) =>
+            orientation === 'vertical'
+              ? transformMesh(src, (x, y, z) => [seamOriginX + x, seamOriginY + sBay + y, zBase + z])
+              : transformMesh(src, (x, y, z) => [seamOriginX + sBay + y, seamOriginY + x, zBase + z]);
+          for (let z = floorZ + 12; z >= floorZ + zClear - 1e-6; z -= 0.5) {
+            assertClearOfAll(makeRet(retFlexed, Math.max(floorZ + zClear, z)));
+          }
+          const seatedRet = makeRet(retPrint, floorZ + zClear);
+          assertClearOfAll(seatedRet);
+          placedObjects.push(seatedRet);
+        }
+      };
+
+      const insertTabSeam = (seamOriginX: number, seamOriginY: number) => {
+        const positions = getPocketPositionsAlongSeam(120);
+        expect(positions.length).toBe(2);
+        for (const tp of positions) {
+          const makeHook = (src: MeshData, zBase: number) =>
+            orientation === 'vertical'
+              ? transformMesh(src, (x, y, z) => [seamOriginX + tp + x, seamOriginY + y, zBase + z])
+              : transformMesh(src, (x, y, z) => [seamOriginX + y, seamOriginY + tp + x, zBase + z]);
+          for (let z = tabFloorZ + 12; z >= tabFloorZ + 0.02 - 1e-6; z -= 1.0) {
+            assertClearOfAll(makeHook(hookSqueezed, Math.max(tabFloorZ + 0.02, z)));
+          }
+          const seatedHook = makeHook(hookPreloadRelaxed, tabFloorZ + 0.02);
+          assertClearOfAll(seatedHook);
+          placedObjects.push(seatedHook);
+
+          const makeWedge = (zTop: number) =>
+            orientation === 'vertical'
+              ? transformMesh(wedgePrint, (x, y, z) => [seamOriginX + tp + x, seamOriginY + y, zTop - z])
+              : transformMesh(wedgePrint, (x, y, z) => [seamOriginX + y, seamOriginY + tp + x, zTop - z]);
+          for (let zTop = tabFloorZ + 15; zTop >= tabFloorZ + TAB_SLOT_DEPTH_MM + 0.04 - 1e-6; zTop -= 1.0) {
+            assertClearOfAll(makeWedge(Math.max(tabFloorZ + TAB_SLOT_DEPTH_MM + 0.04, zTop)));
+          }
+          placedObjects.push(makeWedge(tabFloorZ + TAB_SLOT_DEPTH_MM + 0.04));
+        }
+      };
+
+      const lowerPlate = (key: string) => {
+        const plateMesh = meshByKey.get(key)!;
+        for (let z = 12; z >= 0; z -= 0.5) {
+          assertClearOfAll(shift(plateMesh, 0, 0, z));
+        }
+        placedObjects.push(plateMesh);
+      };
+
+      lowerPlate('R2C1');
+      if (orientation === 'vertical') {
+        insertSlideSeam(120, 0, false, true);
+      } else {
+        insertTabSeam(120, 0);
       }
+
+      lowerPlate('R1C2');
+      if (orientation === 'vertical') {
+        insertTabSeam(120, 120);
+      } else {
+        insertSlideSeam(120, 120, true, false);
+      }
+
+      lowerPlate('R1C1');
+      if (orientation === 'vertical') {
+        insertSlideSeam(120, 120, true, false);
+        insertTabSeam(0, 120);
+      } else {
+        insertSlideSeam(0, 120, false, true);
+        insertTabSeam(120, 120);
+      }
+
+      expect(placedObjects.length).toBe(20);
     }
   });
 });

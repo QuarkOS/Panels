@@ -180,7 +180,8 @@ export const SLIDE_RAIL_HEIGHT_MM = 3.4;
 export const SLIDE_BASE_VERT_H_MM = 0.4;
 export const SLIDE_RIB_TOP_H_MM = 1.4;
 export const SLIDE_RAIL_BRIDGE_BOT_Z_MM = 1.6;
-export const SLIDE_DETENT_TOP_H_MM = 2.2;
+export const SLIDE_DETENT_BAY_U0_MM = 2.2;
+export const SLIDE_DETENT_BAY_U1_MM = 5.4;
 export const SLIDE_DETENT_UNDERCUT_MM = 0.8;
 export const SLIDE_RAIL_LEG_IN_BASE_U_MM = 2.8;
 export const SLIDE_RAIL_LEG_OUT_BASE_U_MM = 8.4;
@@ -321,9 +322,9 @@ export interface SlideCouponVariantSpec {
 }
 
 export const SLIDE_COUPON_VARIANTS: readonly SlideCouponVariantSpec[] = [
-  { id: 'slide_c10', label: 'S .10', slotWallClearanceMm: 0.1, notchCount: 1 },
-  { id: 'slide_c18', label: 'S .18', slotWallClearanceMm: 0.18, notchCount: 2 },
-  { id: 'slide_c25', label: 'S .25', slotWallClearanceMm: 0.25, notchCount: 3 },
+  { id: 'slide_c10', label: '.10', slotWallClearanceMm: 0.1, notchCount: 1 },
+  { id: 'slide_c18', label: '.18', slotWallClearanceMm: 0.18, notchCount: 2 },
+  { id: 'slide_c25', label: '.25', slotWallClearanceMm: 0.25, notchCount: 3 },
 ] as const;
 
 export interface SlideConnectorMetrics {
@@ -1708,6 +1709,7 @@ interface SeamFeatureEdgeOptions {
   pocketToleranceOffsetMm?: number;
   enableShiplap?: boolean;
   shiplapDepthMm?: number;
+  overrideTabSlotPositions?: number[];
   edgeNotches?: {
     side: 'top' | 'bot';
     count: number;
@@ -3067,7 +3069,6 @@ class MeshAccumulator {
     const slideDepth = Math.max(0.8, effectiveBossTopZ - slideFloorZ);
     const zSlideVertTop = round4(slideFloorZ + Math.min(SLIDE_BASE_VERT_H_MM, slideDepth * 0.2));
     const zSlideRibTop = round4(slideFloorZ + Math.min(SLIDE_RIB_TOP_H_MM, slideDepth * 0.55));
-    const zSlideDetentTop = round4(slideFloorZ + Math.min(SLIDE_DETENT_TOP_H_MM, slideDepth * 0.78));
     const tabDepth = Math.max(0.4, effectiveBossTopZ - tabFloorZ);
     const zTabLipBot = round4(tabFloorZ + Math.min(TAB_HOOK_CAVITY_H_MM, Math.max(0.2, tabDepth - 0.4)));
 
@@ -3086,14 +3087,8 @@ class MeshAccumulator {
     };
     const slideUBayOuter = SLIDE_RAIL_LEG_OUT_BASE_U_MM + clr + SLIDE_BAY_EXTRA_CLEAR_MM;
     const slideUBoss = SLIDE_RAIL_LEG_OUT_BASE_U_MM + clr + SLIDE_BOSS_OUTER_WALL_MM;
-    const slideSBayEnd = (sRail: number, z: number): number => {
-      const top = sRail + SLIDE_RAIL_LEN_MM * 0.5 + SLIDE_RAIL_LEN_MM + SLIDE_ENTRY_CLEARANCE_MM;
-      const bot = top + SLIDE_DETENT_UNDERCUT_MM;
-      if (z <= zSlideRibTop + 1e-6) return bot;
-      if (z >= zSlideDetentTop - 1e-6) return top;
-      const t = (z - zSlideRibTop) / Math.max(1e-6, zSlideDetentTop - zSlideRibTop);
-      return bot - t * (bot - top);
-    };
+    const uD0 = SLIDE_DETENT_BAY_U0_MM;
+    const uD1 = SLIDE_DETENT_BAY_U1_MM;
 
     const tabWThroat = TAB_HOOK_SHAFT_HALF_W_MM + clr;
     const tabWRecess = TAB_HOOK_OUTER_HALF_W_MM + clr + 0.1;
@@ -3179,7 +3174,10 @@ class MeshAccumulator {
           const cornerMargin = (hasBoss ? slideUBoss : slideUBayOuter) + halfKeep + 1.5;
           const minPos = adjStart ? cornerMargin : halfKeep + 0.5;
           const maxPos = adjEnd ? seamLen - cornerMargin : seamLen - halfKeep - 0.5;
-          const slotPos = getPocketPositionsAlongSeam(seamLen);
+          const slotPos =
+            opts.overrideTabSlotPositions && opts.overrideTabSlotPositions.length > 0
+              ? opts.overrideTabSlotPositions
+              : getPocketPositionsAlongSeam(seamLen);
           const placedSlots: number[] = [];
           for (const rawPos of slotPos) {
             if (maxPos < minPos) break;
@@ -3260,7 +3258,7 @@ class MeshAccumulator {
         return [
           toXY(side, c.sStop, uEdge),
           toXY(side, c.sChanEnd, uEdge),
-          toXY(side, c.sBayEndBot, uEdge),
+          toXY(side, c.sBayEndTop, uEdge),
         ];
       }
       if (zone === 'lower') {
@@ -3274,21 +3272,26 @@ class MeshAccumulator {
           toXY(side, c.sStop, uO),
           toXY(side, c.sChanEnd, uO),
           toXY(side, c.sChanEnd, slideUBayOuter),
-          toXY(side, c.sBayEndBot, slideUBayOuter),
-          toXY(side, c.sBayEndBot, uEdge),
+          toXY(side, c.sBayEndTop, slideUBayOuter),
+          toXY(side, c.sBayEndTop, uD1),
+          toXY(side, c.sBayEndBot, uD1),
+          toXY(side, c.sBayEndBot, uD0),
+          toXY(side, c.sBayEndTop, uD0),
+          toXY(side, c.sBayEndTop, uEdge),
         ];
       }
       const uRT = slideURib(zSlideRibTop);
       const uO = slideUOuter(z);
-      const sBE = slideSBayEnd(c.sRail, z);
       return [
         toXY(side, c.sStop, uEdge),
         toXY(side, c.sStop, uRT),
         toXY(side, c.sStop, uO),
         toXY(side, c.sChanEnd, uO),
         toXY(side, c.sChanEnd, slideUBayOuter),
-        toXY(side, sBE, slideUBayOuter),
-        toXY(side, sBE, uEdge),
+        toXY(side, c.sBayEndTop, slideUBayOuter),
+        toXY(side, c.sBayEndTop, uD1),
+        toXY(side, c.sBayEndTop, uD0),
+        toXY(side, c.sBayEndTop, uEdge),
       ];
     };
 
@@ -3457,8 +3460,12 @@ class MeshAccumulator {
       const uO0 = slideUOuter(slideFloorZ);
       const loop: Point2D[] = [
         toXY(ref.side, c.sChanEnd, uFront),
-        toXY(ref.side, c.sBayEndBot, uFront),
-        toXY(ref.side, c.sBayEndBot, slideUBayOuter),
+        toXY(ref.side, c.sBayEndTop, uFront),
+        toXY(ref.side, c.sBayEndTop, uD0),
+        toXY(ref.side, c.sBayEndBot, uD0),
+        toXY(ref.side, c.sBayEndBot, uD1),
+        toXY(ref.side, c.sBayEndTop, uD1),
+        toXY(ref.side, c.sBayEndTop, slideUBayOuter),
         toXY(ref.side, c.sChanEnd, slideUBayOuter),
         toXY(ref.side, c.sChanEnd, uO0),
         toXY(ref.side, c.sStop, uO0),
@@ -3466,6 +3473,17 @@ class MeshAccumulator {
         toXY(ref.side, c.sChanEnd, uR0),
       ];
       emitCap(ensureWinding(loop, true), slideFloorZ, true);
+    };
+
+    const emitSlideDetentCeilingCap = (ref: FeatureRef) => {
+      const c = slideCoords(ref.feat.pos);
+      const loop: Point2D[] = [
+        toXY(ref.side, c.sBayEndTop, uD0),
+        toXY(ref.side, c.sBayEndBot, uD0),
+        toXY(ref.side, c.sBayEndBot, uD1),
+        toXY(ref.side, c.sBayEndTop, uD1),
+      ];
+      emitCap(ensureWinding(loop, true), zSlideRibTop, false);
     };
 
     const emitSlideRibTopCap = (ref: FeatureRef) => {
@@ -3479,6 +3497,7 @@ class MeshAccumulator {
         toXY(ref.side, c.sStop, uRT),
       ];
       emitCap(ensureWinding(loop, true), zSlideRibTop, true);
+      emitSlideDetentCeilingCap(ref);
     };
 
     const emitTabFloorCap = (ref: FeatureRef) => {
@@ -3507,7 +3526,7 @@ class MeshAccumulator {
         toXY(ref.side, c.sBossStart, uFront),
         toXY(ref.side, c.sStop, uFront),
         toXY(ref.side, c.sChanEnd, uFront),
-        toXY(ref.side, c.sBayEndBot, uFront),
+        toXY(ref.side, c.sBayEndTop, uFront),
         toXY(ref.side, c.sBossEnd, uFront),
         toXY(ref.side, c.sBossEnd, slideUBoss),
         toXY(ref.side, c.sBossStart, slideUBoss),
@@ -3559,7 +3578,7 @@ class MeshAccumulator {
     if (enableShiplap) {
       rawSlabZs.push(zMaleStart, zMaleEnd, zFemaleStart, zFemaleEnd, zLugEnd);
     }
-    for (const tz of [slideFloorZ, zSlideVertTop, zSlideRibTop, zSlideDetentTop, tabFloorZ, zTabLipBot]) {
+    for (const tz of [slideFloorZ, zSlideVertTop, zSlideRibTop, tabFloorZ, zTabLipBot]) {
       if (tz > slabBottomZ + 1e-5 && tz < slabTopZ - 1e-5) rawSlabZs.push(tz);
     }
     rawSlabZs.sort((a, b) => a - b);
@@ -3630,7 +3649,6 @@ class MeshAccumulator {
       const bossStops = buildSortedStops(zStart, effectiveBossTopZ, [
         zSlideVertTop,
         zSlideRibTop,
-        zSlideDetentTop,
       ]);
       for (let i = 0; i < bossStops.length - 1; i++) {
         const za = bossStops[i];
@@ -3956,6 +3974,7 @@ export interface BuildPanelPartsOptions {
   seamDarkEdgeThreshold?: number;
   tabSlotWallClearanceMm?: number;
   slideSeamOrientation?: SlideSeamOrientation;
+  overrideTabSlotPositions?: number[];
   edgeNotches?: {
     side: 'top' | 'bot';
     count: number;
@@ -4225,6 +4244,7 @@ export function buildPanelMultiMaterialParts(
         drawMm,
         pocketToleranceOffsetMm: pocketTolOffsetMm,
         enableShiplap,
+        overrideTabSlotPositions: options.overrideTabSlotPositions,
         edgeNotches: options.edgeNotches,
       };
       pocketCount = isSlideMixedStyle(connectorStyle)
@@ -4397,6 +4417,7 @@ export function buildPanelMultiMaterialParts(
         drawMm,
         pocketToleranceOffsetMm: pocketTolOffsetMm,
         enableShiplap,
+        overrideTabSlotPositions: options.overrideTabSlotPositions,
         edgeNotches: options.edgeNotches,
       };
       pocketCount = isSlideMixedStyle(connectorStyle)
@@ -7090,6 +7111,11 @@ const STROKE_FONT: Record<string, Array<[number, number, number, number]>> = {
     [0.58, 0.12, 0.76, 0.3],
     [0.4, 0.0, 0.6, 0.12],
   ],
+  C: [
+    [0.08, 0.15, 0.28, 0.85],
+    [0.08, 0.85, 0.92, 1.0],
+    [0.08, 0.0, 0.92, 0.15],
+  ],
 };
 
 export function buildEmbossedTextMesh(
@@ -7533,12 +7559,16 @@ export function buildSlideCouponVariantMeshes(
   variant: SlideCouponVariantSpec;
   sideAParts: MultiMaterialPart[];
   sideBParts: MultiMaterialPart[];
+  sideCParts: MultiMaterialPart[];
   railMesh: MeshData;
   retainerMesh: MeshData;
   hookMesh: MeshData;
   wedgeMesh: MeshData;
-  sideWidthMm: number;
+  sideAWidthMm: number;
+  sideBWidthMm: number;
   sideHeightMm: number;
+  sideCHeightMm: number;
+  tabSlotXMm: number;
   slideSlotDepthMm: number;
   tabSlotDepthMm: number;
   totalZMm: number;
@@ -7546,8 +7576,11 @@ export function buildSlideCouponVariantMeshes(
   bossExtraHeightMm: number;
   minBlackFloorMm: number;
 } {
-  const sideW = 76;
-  const sideH = 70;
+  const sideAW = 40;
+  const sideBW = 34;
+  const sideH = 56;
+  const sideCH = 34;
+  const tabSlotX = 14;
   const couponFilament: FilamentConfig = {
     ...filament,
     orientation: 'face-down',
@@ -7560,13 +7593,30 @@ export function buildSlideCouponVariantMeshes(
   });
   const efMm = layout.connectorElephantFootMm ?? DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM;
   const enableShiplap = layout.seamShiplap ?? true;
-  const fixture = makeCouponProcessedPanel(sideW * 2, sideH * 2, couponFilament);
+  const fixtureA = makeCouponProcessedPanel(sideAW * 2, sideH * 2, couponFilament);
+  const fixtureB = makeCouponProcessedPanel(sideBW * 2, sideH, couponFilament);
+  const fixtureC = makeCouponProcessedPanel(sideAW, sideCH * 2, couponFilament);
 
-  const builtA = buildPanelMultiMaterialParts(fixture, couponFilament, {
+  const builtA = buildPanelMultiMaterialParts(fixtureA, couponFilament, {
     segCol: 0,
     segRow: 0,
     segCols: 2,
     segRows: 2,
+    connectorStyle: 'slide-mixed',
+    slideSeamOrientation: 'vertical',
+    connectorClearanceMm: layout.connectorClearanceMm,
+    tabSlotWallClearanceMm: variant.slotWallClearanceMm,
+    overrideTabSlotPositions: [tabSlotX],
+    connectorElephantFootMm: efMm,
+    seamShiplap: enableShiplap,
+    edgeNotches: { side: 'top', count: variant.notchCount },
+  });
+
+  const builtB = buildPanelMultiMaterialParts(fixtureB, couponFilament, {
+    segCol: 1,
+    segRow: 0,
+    segCols: 2,
+    segRows: 1,
     connectorStyle: 'slide-mixed',
     slideSeamOrientation: 'vertical',
     connectorClearanceMm: layout.connectorClearanceMm,
@@ -7576,28 +7626,26 @@ export function buildSlideCouponVariantMeshes(
     edgeNotches: { side: 'top', count: variant.notchCount },
   });
 
-  const builtB = buildPanelMultiMaterialParts(fixture, couponFilament, {
-    segCol: 1,
+  const builtC = buildPanelMultiMaterialParts(fixtureC, couponFilament, {
+    segCol: 0,
     segRow: 1,
-    segCols: 2,
+    segCols: 1,
     segRows: 2,
     connectorStyle: 'slide-mixed',
     slideSeamOrientation: 'vertical',
     connectorClearanceMm: layout.connectorClearanceMm,
     tabSlotWallClearanceMm: variant.slotWallClearanceMm,
+    overrideTabSlotPositions: [tabSlotX],
     connectorElephantFootMm: efMm,
     seamShiplap: enableShiplap,
     edgeNotches: { side: 'bot', count: variant.notchCount },
   });
 
   const labelHeightMm = 0.4;
-  const charHeightMm = 4.5;
-  const labelTextA = `${variant.label} A`;
-  const labelTextB = `${variant.label} B`;
-  const originXA = 12;
-  const originXB = 28;
-  const textMeshA = buildEmbossedTextMesh(labelTextA, originXA, 44, geom.slabTopZMm, labelHeightMm, charHeightMm, 0.85);
-  const textMeshB = buildEmbossedTextMesh(labelTextB, originXB, 20, geom.slabTopZMm, labelHeightMm, charHeightMm, 0.85);
+  const charHeightMm = 3.6;
+  const textMeshA = buildEmbossedTextMesh(`${variant.label} A`, 7, 36, geom.slabTopZMm, labelHeightMm, charHeightMm, 0.72);
+  const textMeshB = buildEmbossedTextMesh(`${variant.label} B`, 13, 26, geom.slabTopZMm, labelHeightMm, charHeightMm, 0.72);
+  const textMeshC = buildEmbossedTextMesh(`${variant.label} C`, 11, 5, geom.slabTopZMm, labelHeightMm, charHeightMm, 0.72);
 
   const attachLabel = (parts: MultiMaterialPart[], labelMesh: MeshData): MultiMaterialPart[] => {
     const meshes = parts.map((p) => p.mesh);
@@ -7609,12 +7657,16 @@ export function buildSlideCouponVariantMeshes(
     variant,
     sideAParts: attachLabel(builtA.parts, textMeshA),
     sideBParts: attachLabel(builtB.parts, textMeshB),
+    sideCParts: attachLabel(builtC.parts, textMeshC),
     railMesh: buildSlideRailMesh(),
     retainerMesh: buildSlideRetainerMesh(),
     hookMesh: buildTabHookConnectorMesh(),
     wedgeMesh: buildTabHookWedgeMesh(),
-    sideWidthMm: sideW,
+    sideAWidthMm: sideAW,
+    sideBWidthMm: sideBW,
     sideHeightMm: sideH,
+    sideCHeightMm: sideCH,
+    tabSlotXMm: tabSlotX,
     slideSlotDepthMm: geom.pocketDepthMm,
     tabSlotDepthMm: TAB_SLOT_DEPTH_MM,
     totalZMm: geom.bossTopZMm,
@@ -7648,31 +7700,19 @@ export async function buildSlideConnectorTestCoupon3mf(
     const variant = SLIDE_COUPON_VARIANTS[i];
     const built = buildSlideCouponVariantMeshes(variant, layout, filament);
     const plateIndex = singlePlate ? 1 : i + 1;
-    const rowInPlate = singlePlate ? i : 0;
-    const rowsOnThisPlate = singlePlate ? SLIDE_COUPON_VARIANTS.length : 1;
-    const rowPitch = 76;
-    const totalGridH = (rowsOnThisPlate - 1) * rowPitch + built.sideHeightMm;
-    const rowY = -totalGridH * 0.5 + rowInPlate * rowPitch;
-    const midY = rowY + built.sideHeightMm * 0.5;
-
-    const sideAX = -119;
-    const sideBX = -38;
-    const railX = 52;
-    const retX = 74;
-    const h1X = 94;
-    const h2X = 107;
-    const w1X = 117;
-    const w2X = 123;
+    const colLeft = singlePlate ? (i - 1) * 84 - 39 : -39;
+    const yA = 16;
+    const yC = -22;
+    const midY = -50;
 
     const nameA = `coupon_${variant.id}_A`;
     const nameB = `coupon_${variant.id}_B`;
+    const nameC = `coupon_${variant.id}_C`;
     const nameR = `coupon_${variant.id}_rail`;
     const nameRet = `coupon_${variant.id}_retainer`;
-    const nameH1 = `coupon_${variant.id}_hook1`;
-    const nameH2 = `coupon_${variant.id}_hook2`;
-    const nameW1 = `coupon_${variant.id}_wedge1`;
-    const nameW2 = `coupon_${variant.id}_wedge2`;
-    objectNames.push(nameA, nameB, nameR, nameRet, nameH1, nameH2, nameW1, nameW2);
+    const nameH = `coupon_${variant.id}_hook`;
+    const nameW = `coupon_${variant.id}_wedge`;
+    objectNames.push(nameA, nameB, nameC, nameR, nameRet, nameH, nameW);
 
     const plateName = singlePlate ? 'Slide_Connector_Coupon' : `Slide_Coupon_${variant.id}`;
     groups.push({
@@ -7681,8 +7721,8 @@ export async function buildSlideConnectorTestCoupon3mf(
       plateName,
       widthMm: 0,
       heightMm: 0,
-      offsetX: sideAX,
-      offsetY: rowY,
+      offsetX: colLeft,
+      offsetY: yA,
       parts: built.sideAParts,
     });
     groups.push({
@@ -7691,9 +7731,19 @@ export async function buildSlideConnectorTestCoupon3mf(
       plateName,
       widthMm: 0,
       heightMm: 0,
-      offsetX: sideBX,
-      offsetY: rowY,
+      offsetX: colLeft + 44,
+      offsetY: yA,
       parts: built.sideBParts,
+    });
+    groups.push({
+      name: nameC,
+      plateIndex,
+      plateName,
+      widthMm: 0,
+      heightMm: 0,
+      offsetX: colLeft,
+      offsetY: yC,
+      parts: built.sideCParts,
     });
     groups.push({
       name: nameR,
@@ -7701,7 +7751,7 @@ export async function buildSlideConnectorTestCoupon3mf(
       plateName,
       widthMm: 0,
       heightMm: 0,
-      offsetX: railX,
+      offsetX: colLeft + 10,
       offsetY: midY,
       skipLayerRanges: true,
       parts: [{ name: nameR, mesh: built.railMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
@@ -7712,54 +7762,32 @@ export async function buildSlideConnectorTestCoupon3mf(
       plateName,
       widthMm: 0,
       heightMm: 0,
-      offsetX: retX,
+      offsetX: colLeft + 32,
       offsetY: midY,
       skipLayerRanges: true,
       parts: [{ name: nameRet, mesh: built.retainerMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
     });
     groups.push({
-      name: nameH1,
+      name: nameH,
       plateIndex,
       plateName,
       widthMm: 0,
       heightMm: 0,
-      offsetX: h1X,
+      offsetX: colLeft + 52,
       offsetY: midY,
       skipLayerRanges: true,
-      parts: [{ name: nameH1, mesh: built.hookMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
+      parts: [{ name: nameH, mesh: built.hookMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
     });
     groups.push({
-      name: nameH2,
+      name: nameW,
       plateIndex,
       plateName,
       widthMm: 0,
       heightMm: 0,
-      offsetX: h2X,
+      offsetX: colLeft + 65,
       offsetY: midY,
       skipLayerRanges: true,
-      parts: [{ name: nameH2, mesh: built.hookMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
-    });
-    groups.push({
-      name: nameW1,
-      plateIndex,
-      plateName,
-      widthMm: 0,
-      heightMm: 0,
-      offsetX: w1X,
-      offsetY: midY,
-      skipLayerRanges: true,
-      parts: [{ name: nameW1, mesh: built.wedgeMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
-    });
-    groups.push({
-      name: nameW2,
-      plateIndex,
-      plateName,
-      widthMm: 0,
-      heightMm: 0,
-      offsetX: w2X,
-      offsetY: midY,
-      skipLayerRanges: true,
-      parts: [{ name: nameW2, mesh: built.wedgeMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
+      parts: [{ name: nameW, mesh: built.wedgeMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
     });
   }
 

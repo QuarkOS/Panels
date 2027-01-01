@@ -17,7 +17,7 @@ All existing connector styles (`tab-hook`, `tab-dovetail`, `back-keys`, `none`) 
 Consistent with the decision to print connectors separately from cooling plates (plates shrink as they cool, losing accuracy on integrated features), the slide-in joint uses **two separate flat-printed parts** that lock into matching `45°` dovetail channels cut into the raised backing bosses of the two mating plates:
 
 1. **Slide Rail (`connector-slide-rail.stl`)**: A rigid U-bridged **double-dovetail key** (`16.80 mm` wide × `22.00 mm` long × `3.40 mm` tall). One leg seats into Plate A's `45°` dovetail channel and the other leg seats into Plate B's `45°` dovetail channel, joined across the seam by a solid **`1.80 mm`-thick × `10.80 mm`-wide** bridge.
-2. **Entry-Bay Retainer Clip (`connector-slide-retainer.stl`)**: A separate flat-printed compliant lock block (`16.60 mm` wide × `22.20 mm` body length, `22.80 mm` including detent nose, `3.20 mm` tall) that drops straight down (`-Z`) into the open entry bay behind the seated rail. Its `0.95 mm`-thick cantilever beam snaps `0.40 mm` beneath a `45°` end detent undercut at the far end of the bay, preventing the rail from sliding back out under vibration or inverted handling.
+2. **Entry-Bay Retainer Clip (`connector-slide-retainer.stl`)**: A separate flat-printed compliant lock block (`16.60 mm` wide × `22.20 mm` body length, `22.80 mm` including detent nose, `3.20 mm` tall) that drops straight down (`-Z`) into the open entry bay behind the seated rail. Its `0.95 mm`-thick cantilever beam snaps `0.40 mm` beneath a **flat `90°` horizontal bridged detent roof** (`u ∈ [2.20, 5.40 mm]`, `3.20 mm` straight anchored bridge span, `2.20 mm` thick solid roof at `dz = 1.40..3.60 mm`), preventing the rail from sliding back out with **zero cam-out force** under `+Z` lift.
 
 ### Why Separate Flat-Printed Instead of Integrated
 
@@ -46,8 +46,10 @@ Default 2-color print profile: `layerHeightMm = 0.08 mm`, `variableLayerHeights 
 | Dovetail flank angle (inner & outer) | `45°` | Exact `1:1` slope |
 | Closed stop clearance | `0.15 mm` | `SLIDE_STOP_CLEARANCE_MM = 0.15` |
 | Closed stop end wall thickness | `2.50 mm` | `SLIDE_STOP_WALL_MM = 2.5` |
-| Open entry bay length (top / bottom) | `22.60 mm` / `23.40 mm` | `22.0 + 0.6` (`+0.8` detent undercut) |
-| Bay detent undercut (`45°` ramp) | `0.80 mm` (`dz = 1.40..2.20 mm`) | `SLIDE_DETENT_UNDERCUT_MM = 0.8` |
+| Open entry bay length (top / detent pocket) | `22.60 mm` / `23.40 mm` | `22.0 + 0.6` (`+0.8` flat-roofed pocket) |
+| Retainer detent pocket span (`u`) | `2.20..5.40 mm` (`3.20 mm` bridge) | `SLIDE_DETENT_BAY_U0/U1_MM` |
+| Detent pocket ceiling height (`90°` flat) | `1.40 mm` (`2.20 mm` solid roof) | `zSlideRibTop` (`SLIDE_RIB_TOP_H_MM`) |
+| Detent pocket depth (`s`) | `0.80 mm` (`0.40 mm` nose capture) | `SLIDE_DETENT_UNDERCUT_MM = 0.8` |
 | Bay outer wall extra clearance | `0.20 mm` beyond channel outer base | `SLIDE_BAY_EXTRA_CLEAR_MM = 0.2` |
 | Entry bay outer end wall | `2.20 mm` | `SLIDE_ENTRY_END_WALL_MM = 2.2` |
 | Boss outer side wall | `2.20 mm` | `SLIDE_BOSS_OUTER_WALL_MM = 2.2` |
@@ -86,9 +88,9 @@ Tested with exact AABB-culled triangle-triangle intersection + point-in-mesh che
 - **`+perp` / `-perp` (pull-apart perpendicular to seam):** Both collide within `≤ clr + 0.10 mm` (blocked by `45°` dovetail legs and inner ribs).
 - **`+lift` (`+Z`, out of plane toward back):** Collides within `≤ clr + 0.10 mm` (blocked by `45°` dovetail capture).
 - **`-lift` (`-Z`, out of plane toward art face):** Collides within `≤ 0.10 mm` (blocked by channel floor over `0.60 mm` solid black floor).
-- **With retainer clip seated in the entry bay:** Retainer has **0 collisions** with the seated rail and physically blocks `+slide` travel (`0.50 mm` shift collides).
+- **With retainer clip seated in the entry bay:** Retainer has **0 collisions** with the seated rail and physically blocks `+slide` travel (`0.50 mm` shift collides). Under `+Z` lift, the retainer's flat `90°` top step (`z = 1.30 mm`, `dz = 1.35 mm`) hits the flat `90°` bridged detent ceiling (`dz = 1.40 mm`) within **`≤ 0.12 mm`** in pure compression/shear — **zero cam-out force component**. Earlier snap latches slipped out because `45°` retention ramps turned pull load into inward flexing force; replacing the entry-bay ramp with a flat `90°` bridged ceiling eliminates that failure mode while keeping the `45°` **bottom lead-in** (`z = 0..0.50 mm`) for effortless drop-in installation.
 
-To remove a locked slide rail intentionally, push the retainer's cantilever tab gently inward (`-y`) through its relief gap to clear the `0.40 mm` undercut, lift the retainer straight out (`+Z`), slide the rail `+slide` into the entry bay, and lift the rail straight out (`+Z`).
+To remove a locked slide rail intentionally, push the retainer's cantilever tab gently inward (`-y`) through its relief gap to clear the `0.40 mm` flat ceiling overhang, lift the retainer straight out (`+Z`), slide the rail `+slide` into the entry bay, and lift the rail straight out (`+Z`).
 
 ---
 
@@ -98,7 +100,7 @@ To remove a locked slide rail intentionally, push the retainer's cantilever tab 
 > Printed plates shrink more than small flat-printed connectors. Consistent with `DESIGN-TAB.md`, the design assumes **`0.075 mm` per side** plate shrinkage (`0.15 mm` total width shrinkage).
 
 - Default app setting (`connectorClearanceMm = 0.10 mm`) models channel walls at `0.10 + 0.075 = 0.175 mm` per side wider than the rail.
-- The test coupon (`slide-coupon.3mf`) sweeps **exact modeled wall clearance per side across `0.10`, `0.18`, and `0.25 mm`** (verified directly on the exported `.3mf` meshes).
+- The test coupon (`slide-coupon.3mf`) arranges **3 corner pieces per fit as an L** (`A` `40 × 56 mm`, `B` `34 × 56 mm`, `C` `40 × 34 mm`): **`A`+`B`** mate on a **facing vertical slide seam** (`y = 28.0 mm`), and **`A`+`C`** mate on a **facing horizontal `tab-hook` seam** (`x = 14.0 mm`), all with full unscaled joints. Modeled wall clearance sweeps across **`0.10`, `0.18`, and `0.25 mm` per side** (verified directly on both sides of each seam in the exported `.3mf`).
 
 ---
 
@@ -123,14 +125,14 @@ Formulas (`t = 0.95 mm`, `L_eff = 10.90 mm`, `h = 3.20 mm`, `δ = 0.40 mm` to pa
 - Stiffness: `k = (3 · E · I) / L_eff³ = 1.695 N/mm`
 - Normal flex force: `F_n = k · δ = 0.68 N`
 - Estimated insertion force (`45°` bottom lead-in, `μ = 0.20`): `F_ins = F_n · (1 + μ) / (1 - μ) = 1.02 N`
-- Seated bending strain: **`0.00%`** once snapped behind the `45°` undercut.
+- Seated bending strain: **`0.00%`** once snapped behind the flat `90°` bridged detent pocket.
 
 ---
 
 ## 6. Print Orientation & Support-Free Geometry
 
 - **Panel plates (face-down, art at `z = 0`, backing upward in `+Z`):**
-  - Slide channels have **zero horizontal bridges** and a maximum **`45°` inward slope** on the dovetail walls and entry-bay detent undercut.
+  - Slide channels have a maximum **`45°` inward slope** on the dovetail walls and a straight, fully anchored **`3.20 mm` flat bridge span** (`u ∈ [2.20, 5.40 mm]`, `2.20 mm` thick solid roof at `dz = 1.40..3.60 mm`) over the retainer's detent pocket.
   - Perpendicular `tab-hook` slots retain the `6.00 mm` straight anchored bridge span (`1.00 mm` thick roof at `dz = 2.00..3.00 mm`).
   - Continuous `45°` backing shiplap remains support-free with `0.20 mm` clearance.
 - **Separate connectors (flat on the bed, `z = 0`):**
@@ -152,8 +154,8 @@ PanelForge's backing shiplap places **male** tongues (protruding at upper Z) on 
 3. For each **slide seam** (vertical by default, horizontal when swapped):
    - Lower each **slide rail** straight down (`-Z`) into the open **entry bay** (`+Y` end on vertical seams, `+X` end on horizontal seams). Because entry bays open straight upward to the back of the panel (`+Z`), adjacent panels above or below **never block insertion**.
    - Slide the rail along **`-slide`** (`-Y` downward on vertical seams, `-X` leftward on horizontal seams) for `22.30 mm` until it bottoms against the closed stop wall.
-   - Drop the **retainer clip** straight down (`-Z`) into the now-empty entry bay until its nose snaps behind the `45°` end detent undercut.
+   - Drop the **retainer clip** straight down (`-Z`) into the now-empty entry bay until its nose snaps behind the flat `90°` bridged detent roof (`0.40 mm` horizontal capture, `0.05 mm` vertical clearance).
 4. For each **hook-tab seam** (horizontal by default, vertical when swapped):
    - Squeeze the `tab-hook` prongs gently inward, drop straight down (`-Z`) into both opposing slot mouths until all 4 hooks click behind the flat `90°` ledges, then press the **locking wedge** straight down (`-Z`) into the split flush with the boss top.
 
-This exact `2 × 2` last-panel sequence (`R2C2 → R2C1 → R1C2 → R1C1`, then 2-stage slide rail drops + slides, then locking wedges) is geometrically verified collision-free in `src/lib/__tests__/mesh3mf.test.ts` for both `'vertical'` and `'horizontal'` orientations.
+This full **20-object `2 × 2` assembly sequence** (4 plates + 4 slide rails + 4 flexed-then-snapped retainers + 4 squeezed-prong-then-seated hook tabs + 4 locking wedges, checked against all previously placed plates and connectors at every step) is geometrically verified collision-free in `src/lib/__tests__/mesh3mf.test.ts` for both `'vertical'` and `'horizontal'` orientations.
