@@ -84,11 +84,58 @@ export function computeWallBounds(panels: PanelConfig[], layout: LayoutConfig): 
   };
 }
 
-function getSourceDimensions(img: HTMLImageElement | HTMLCanvasElement): { w: number; h: number } {
-  if (img instanceof HTMLCanvasElement) {
+export type PanelImageSource = HTMLImageElement | HTMLCanvasElement | ImageBitmap;
+
+function getSourceDimensions(img: PanelImageSource): { w: number; h: number } {
+  if (typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement) {
     return { w: img.width, h: img.height };
   }
-  return { w: img.naturalWidth || img.width, h: img.naturalHeight || img.height };
+  if (typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap) {
+    return { w: img.width, h: img.height };
+  }
+  const htmlImg = img as HTMLImageElement;
+  return { w: htmlImg.naturalWidth || htmlImg.width, h: htmlImg.naturalHeight || htmlImg.height };
+}
+
+function createImageDataBuffer(
+  width: number,
+  height: number,
+  data?: Uint8ClampedArray<ArrayBuffer>
+): ImageData {
+  if (typeof ImageData !== 'undefined') {
+    return data ? new ImageData(data, width, height) : new ImageData(width, height);
+  }
+  return {
+    width,
+    height,
+    data: data ?? new Uint8ClampedArray(width * height * 4),
+    colorSpace: 'srgb',
+  } as ImageData;
+}
+
+/**
+ * Detect whether the current runtime can transfer an ImageBitmap to a Web Worker
+ * and sample it via OffscreenCanvas 2D context (including blur filter if needed).
+ */
+export function canUseOffscreenCanvasSampling(needsBlur: boolean): boolean {
+  if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap !== 'function') {
+    return false;
+  }
+  try {
+    const testCanvas = new OffscreenCanvas(1, 1);
+    const ctx = testCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return false;
+    if (needsBlur) {
+      if (!('filter' in ctx)) return false;
+      ctx.filter = 'blur(1px)';
+      if (typeof ctx.filter !== 'string' || !ctx.filter.includes('blur')) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -246,7 +293,7 @@ function buildToneLut(tone: ToneConfig): Float32Array {
 /**
  * Color ramp for the "Layer map" preview mode: deep slate-black -> cool blue -> cyan -> bright white.
  */
-function layerStepToMapColor(step: number, maxStep: number): [number, number, number] {
+export function layerStepToMapColor(step: number, maxStep: number): [number, number, number] {
   const t = maxStep > 0 ? step / maxStep : 0;
   if (t <= 0) return [18, 22, 29];
   if (t < 0.33) {
@@ -281,6 +328,58 @@ function makeEmptyImageData(): ImageData {
 }
 
 /**
+ * Builds a CSS linear-gradient matching `layerStepToMapColor` from backing (0) to peak detail layers.
+ */
+export function getLayerMapGradientCss(): string {
+  const stops = [0, 0.33, 0.66, 1].map((t) => {
+    const [r, g, b] = layerStepToMapColor(t * 100, 100);
+    return `rgb(${r}, ${g}, ${b}) ${Math.round(t * 100)}%`;
+  });
+  return `linear-gradient(90deg, ${stops.join(', ')})`;
+}
+
+export interface PanelGridGeometry {
+  bounds: WallBounds;
+  rect: WallBounds['panelRects'][number];
+  widthMm: number;
+  heightMm: number;
+  exactCols: number;
+  exactRows: number;
+  cols: number;
+  rows: number;
+}
+
+export function computePanelGridSize(
+  panel: PanelConfig,
+  allPanels: PanelConfig[],
+  layout: LayoutConfig,
+  filament: FilamentConfig,
+  options: { forExport?: boolean; maxPreviewDim?: number } = {}
+): PanelGridGeometry {
+  const bounds = computeWallBounds(allPanels, layout);
+  const rect = bounds.panelRects.find((r) => r.id === panel.id) ?? bounds.panelRects[0];
+  const widthMm = rect.width;
+  const heightMm = rect.height;
+
+  const exactCols = Math.max(2, Math.round(widthMm / Math.max(0.2, filament.resolutionMm)) + 1);
+  const exactRows = Math.max(2, Math.round(heightMm / Math.max(0.2, filament.resolutionMm)) + 1);
+
+  let cols = exactCols;
+  let rows = exactRows;
+
+  if (!options.forExport) {
+    const maxDim = options.maxPreviewDim ?? 220;
+    const scale = Math.min(1, maxDim / Math.max(cols, rows));
+    if (scale < 1) {
+      cols = Math.max(2, Math.round(cols * scale));
+      rows = Math.max(2, Math.round(rows * scale));
+    }
+  }
+
+  return { bounds, rect, widthMm, heightMm, exactCols, exactRows, cols, rows };
+}
+
+/**
  * Pure RGBA-to-ProcessedPanel core (DOM-free, usable in Web Workers and main thread).
  */
 export function processPanelRgba(
@@ -311,8 +410,8 @@ export function processPanelRgba(
   const colorCode = (id: 'black' | 'gray' | 'white') => (id === 'black' ? 0 : id === 'gray' ? 1 : 2);
 
   const buildPreview = !options.forExport;
-  const simulatedData = buildPreview ? new ImageData(cols, rows) : makeEmptyImageData();
-  const layerMapData = buildPreview ? new ImageData(cols, rows) : makeEmptyImageData();
+  const simulatedData = buildPreview ? createImageDataBuffer(cols, rows) : makeEmptyImageData();
+  const layerMapData = buildPreview ? createImageDataBuffer(cols, rows) : makeEmptyImageData();
   const simU32 = buildPreview ? new Uint32Array(simulatedData.data.buffer) : null;
   const mapU32 = buildPreview ? new Uint32Array(layerMapData.data.buffer) : null;
 
@@ -439,7 +538,7 @@ export function processPanelRgba(
 
   const sourceData =
     options.sourceData ??
-    (buildPreview ? new ImageData(new Uint8ClampedArray(srcBytes), cols, rows) : makeEmptyImageData());
+    (buildPreview ? createImageDataBuffer(cols, rows, new Uint8ClampedArray(srcBytes)) : makeEmptyImageData());
 
   return {
     id: panelId,
@@ -467,13 +566,13 @@ export function processPanelRgba(
  * buffers to Web Workers for parallel export.
  */
 export function samplePanelSourceRgba(
-  source: HTMLImageElement | HTMLCanvasElement,
+  source: PanelImageSource,
   panel: PanelConfig,
   allPanels: PanelConfig[],
   layout: LayoutConfig,
   filament: FilamentConfig,
   tone: ToneConfig,
-  options: { forExport?: boolean; maxPreviewDim?: number } = {}
+  options: { forExport?: boolean; maxPreviewDim?: number; preferOffscreen?: boolean } = {}
 ): {
   sourceData: ImageData;
   cols: number;
@@ -484,27 +583,29 @@ export function samplePanelSourceRgba(
   heightMm: number;
 } {
   const { w: srcW, h: srcH } = getSourceDimensions(source);
-  const bounds = computeWallBounds(allPanels, layout);
-  const rect = bounds.panelRects.find((r) => r.id === panel.id) ?? bounds.panelRects[0];
-  const widthMm = rect.width;
-  const heightMm = rect.height;
+  const { bounds, rect, widthMm, heightMm, exactCols, exactRows, cols, rows } = computePanelGridSize(
+    panel,
+    allPanels,
+    layout,
+    filament,
+    options
+  );
 
-  const exactCols = Math.max(2, Math.round(widthMm / Math.max(0.2, filament.resolutionMm)) + 1);
-  const exactRows = Math.max(2, Math.round(heightMm / Math.max(0.2, filament.resolutionMm)) + 1);
+  const useOffscreen =
+    typeof OffscreenCanvas !== 'undefined' &&
+    (options.preferOffscreen || typeof document === 'undefined');
 
-  let cols = exactCols;
-  let rows = exactRows;
-
-  if (!options.forExport) {
-    const maxDim = options.maxPreviewDim ?? 220;
-    const scale = Math.min(1, maxDim / Math.max(cols, rows));
-    if (scale < 1) {
-      cols = Math.max(2, Math.round(cols * scale));
-      rows = Math.max(2, Math.round(rows * scale));
+  let ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  if (useOffscreen) {
+    const offscreen = new OffscreenCanvas(cols, rows);
+    ctx = offscreen.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw new Error('Could not acquire 2D canvas context');
     }
+  } else {
+    ctx = getSharedOffscreenContext(cols, rows);
   }
 
-  const ctx = getSharedOffscreenContext(cols, rows);
   ctx.filter = 'none';
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, cols, rows);
@@ -588,18 +689,72 @@ export function samplePanelSourceRgba(
 }
 
 /**
- * Process a single panel into a discrete layer grid and 3 preview ImageDatas.
- * When `forExport` is true, uses exact mesh resolution (`panelWidth / resolutionMm`)
- * and skips generating preview ImageDatas.
+ * Sample the cropped source image pixels for a single panel into an ImageData of size (cols x rows).
+ * Uses OffscreenCanvas when running in a Web Worker (or when `preferOffscreen` is enabled),
+ * otherwise uses the shared HTMLCanvasElement on the main thread.
  */
-export function processPanel(
-  source: HTMLImageElement | HTMLCanvasElement,
+export function samplePanelImageData(
+  source: PanelImageSource,
+  panel: PanelConfig,
+  allPanels: PanelConfig[],
+  layout: LayoutConfig,
+  filament: FilamentConfig,
+  tone: ToneConfig,
+  options: { forExport?: boolean; maxPreviewDim?: number; preferOffscreen?: boolean } = {}
+): ImageData {
+  return samplePanelSourceRgba(source, panel, allPanels, layout, filament, tone, options).sourceData;
+}
+
+/**
+ * Pure pixel-to-layer processor operating on pre-sampled ImageData without any DOM dependencies.
+ * Safe to invoke inside Web Workers or Node/Vitest environments.
+ */
+export function processPanelFromImageData(
+  sourceData: ImageData,
   panel: PanelConfig,
   allPanels: PanelConfig[],
   layout: LayoutConfig,
   filament: FilamentConfig,
   tone: ToneConfig,
   options: { forExport?: boolean; maxPreviewDim?: number } = {}
+): ProcessedPanel {
+  const { widthMm, heightMm, exactCols, exactRows } = computePanelGridSize(
+    panel,
+    allPanels,
+    layout,
+    filament,
+    options
+  );
+  return processPanelRgba(
+    sourceData.data,
+    sourceData.width,
+    sourceData.height,
+    exactCols,
+    exactRows,
+    panel.id,
+    widthMm,
+    heightMm,
+    panel.yOffsetMm,
+    filament,
+    tone,
+    { forExport: options.forExport, sourceData }
+  );
+}
+
+/**
+ * Process a single panel into a discrete layer grid and 3 preview ImageDatas.
+ * When `forExport` is true, uses exact mesh resolution (`panelWidth / resolutionMm`)
+ * and skips generating preview ImageDatas.
+ * For interactive previews, caps grid resolution so dragging/sliders stay 60fps.
+ */
+export function processPanel(
+  source: PanelImageSource,
+  panel: PanelConfig,
+  allPanels: PanelConfig[],
+  layout: LayoutConfig,
+  filament: FilamentConfig,
+  tone: ToneConfig,
+  options: { forExport?: boolean; maxPreviewDim?: number; preferOffscreen?: boolean } = {}
 ): ProcessedPanel {
   const sampled = samplePanelSourceRgba(source, panel, allPanels, layout, filament, tone, options);
   return processPanelRgba(

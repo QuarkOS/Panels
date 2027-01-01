@@ -1118,6 +1118,13 @@ export function computeContentAwareSeamCuts(
   };
 }
 
+export {
+  computeSegmentDimensions,
+  getNormalizedSeamPositions,
+  type NormalizedSeamPositions,
+  type SegmentPhysicalDimensions,
+} from './panelPlanning';
+
 export function applySeamDarkEdgeToField(
   field: Float32Array,
   sCols: number,

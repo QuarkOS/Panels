@@ -8,6 +8,14 @@ export type PrintOrientation = 'face-down' | 'face-up';
 export type ConnectorStyle = 'tab-hook' | 'tab-dovetail' | 'back-keys' | 'none';
 export type PreviewQuality = 'fast' | 'sharp' | 'ultra';
 export type FilamentColorId = 'black' | 'gray' | 'white';
+export type StatusSeverity = 'info' | 'success' | 'error';
+
+export interface StatusNotice {
+  severity: StatusSeverity;
+  message: string;
+  onRetry?: () => void;
+  retryLabel?: string;
+}
 export type RampPairKey =
   | 'white-on-black'
   | 'white-on-gray'
@@ -180,3 +188,13 @@ export interface CalibrationProfile {
   calibrationMode: CalibrationMode;
   updatedAt: number;
 }
+
+export interface ExportProgress {
+  panelIndex: number;
+  totalPanels: number;
+  sectionIndex: number;
+  totalSections: number;
+  stage: string;
+  percent: number;
+}
+
