@@ -158,6 +158,18 @@ const DEFAULT_TONE: ToneConfig = {
   invert: false,
 };
 
+function createBlankArtworkCanvas(): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1800;
+  canvas.height = 780;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#0c0d10';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  return canvas;
+}
+
 function App() {
   const savedProfile = useMemo(() => loadCalibrationProfile(), []);
 
@@ -500,6 +512,7 @@ function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const configInputRef = useRef<HTMLInputElement>(null);
+  const blankCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewCacheRef = useRef<PanelPreviewCache | null>(null);
   if (!previewCacheRef.current) {
     previewCacheRef.current = new PanelPreviewCache(96);
@@ -877,6 +890,7 @@ function App() {
   const handleResetToSample = () => {
     recordUndoSnapshot();
     const sample = createSampleArtworkCanvas();
+    blankCanvasRef.current = null;
     setSourceCanvas(sample);
     setUsingSampleArt(true);
     setLayout((prev) => ({
@@ -896,6 +910,51 @@ function App() {
     setPendingBoxesPrompt(false);
     setViewMode('wall');
     showToast('Reset to sample artwork', true);
+  };
+
+  const handleStartFreshFromGuide = () => {
+    recordUndoSnapshot();
+    const blank = createBlankArtworkCanvas();
+    blankCanvasRef.current = blank;
+    setSourceCanvas(blank);
+    setUsingSampleArt(false);
+    setLayout((prev) => ({
+      ...prev,
+      mappingMode: 'wall',
+      imageScale: 1.0,
+      imagePanX: 0,
+      imagePanY: 0,
+    }));
+    setPanels((prev) => prev.map((p) => ({ ...p, cropBox: null })));
+    setPendingBoxesPrompt(false);
+    setViewMode('wall');
+    setGuideOpen(false);
+    showToast('Workspace cleared — upload or paste (Ctrl+V) your artwork', true);
+    fileInputRef.current?.click();
+  };
+
+  const handleStartWithPresetsFromGuide = () => {
+    setFilament((prev) => ({
+      ...prev,
+      orientation: 'face-down',
+      layerHeightMm: 0.08,
+      initialLayerHeightMm: 0.08,
+      variableLayerHeights: false,
+      baseLayers: 6,
+      whiteLayers: 10,
+      whiteTDMm: 4.5,
+      useGrayFilament: false,
+      calibrationMode: 'td',
+      profileName: 'Standard White PLA',
+    }));
+    if (blankCanvasRef.current && sourceCanvas === blankCanvasRef.current) {
+      blankCanvasRef.current = null;
+      setSourceCanvas(createSampleArtworkCanvas());
+      setUsingSampleArt(true);
+    }
+    setViewMode('wall');
+    setGuideOpen(false);
+    showToast('Applied Standard White PLA preset — ready to frame & export', false);
   };
 
   const handleCancelExport = useCallback(() => {
@@ -1150,6 +1209,8 @@ function App() {
             setGuideOpen(false);
             setCalibrationOpen(true);
           }}
+          onStartFresh={handleStartFreshFromGuide}
+          onStartWithPresets={handleStartWithPresetsFromGuide}
         />
       )}
 
