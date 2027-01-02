@@ -1,5 +1,6 @@
 import {
   assembleFastZipBlob,
+  assembleFastZipBytes,
   prepareFastZipEntry,
   type FastZipEntry,
   type PreparedFastZipEntry,
@@ -27,7 +28,10 @@ import {
   type Point2D,
   type PolyWithHoles,
 } from './vectorize';
-import { runBuildVoxelColumnMeshWasm } from './wasm/panelsWasm';
+import {
+  runBuildVoxelColumnMeshWasm,
+  runSerializeMeshXmlBodyWasm,
+} from './wasm/panelsWasm';
 import {
   CONNECTOR_MIN_BLACK_FLOOR_MM,
   DEFAULT_CONNECTOR_POCKET_DEPTH_MM,
@@ -2582,64 +2586,66 @@ function buildSeamChamferedVoxelColumnMesh(
     // No active chamfer — single full-panel greedy merge pass!
     greedyMergePass(loLayers, hiLayers, null, null);
   } else {
-    // Split into chamfered slice [lo, min(hi, efLayer)] and unchamfered slice [max(lo, efLayer), hi].
-    // The unchamfered slice (above efZ) has inset=0 everywhere and greedy-merges across the full panel.
-    // The chamfered slice greedy-merges within piecewise-linear seam-band zones so the tilted
-    // seam chamfer surface is 100% geometrically identical to per-cell prisms.
+    // Classify columns and rows into seam-band vs unchamfered interior.
+    // Outside maxBand, inset is 0 for all z, so interior cells (~98% of panel area)
+    // greedy-merge across full height without splitting at efLayer.
+    const maxBand = Math.min(Math.min(widthMm, heightMm) * 0.25, Math.max(0.8, efMm * 3));
+    const colZone = new Int32Array(cols);
+    for (let c = 0; c < cols; c++) {
+      const inLeft = seams.left && xPos[c] < maxBand - 1e-6;
+      const inRight = seams.right && xPos[c + 1] > widthMm - maxBand + 1e-6;
+      colZone[c] = inLeft || inRight ? -(c + 1) : 1;
+    }
+    const rowZone = new Int32Array(rows);
+    for (let r = 0; r < rows; r++) {
+      const inBot = seams.bot && yPos[r + 1] < maxBand - 1e-6;
+      const inTop = seams.top && yPos[r] > heightMm - maxBand + 1e-6;
+      rowZone[r] = inBot || inTop ? -(r + 1) : 1;
+    }
+
+    const intLo = new Uint8Array(cellCount);
+    const intHi = new Uint8Array(cellCount);
     const chamLo = new Uint8Array(cellCount);
     const chamHi = new Uint8Array(cellCount);
     const upperLo = new Uint8Array(cellCount);
     const upperHi = new Uint8Array(cellCount);
+    let hasIntCells = false;
     let hasChamCells = false;
     let hasUpperCells = false;
 
-    for (let i = 0; i < cellCount; i++) {
-      const lo = loLayers[i];
-      const hi = hiLayers[i];
-      if (hi <= lo) continue;
-      if (lo < efLayer) {
-        chamLo[i] = lo;
-        chamHi[i] = hi < efLayer ? hi : efLayer;
-        hasChamCells = true;
-      }
-      if (hi > efLayer) {
-        upperLo[i] = lo > efLayer ? lo : efLayer;
-        upperHi[i] = hi;
-        hasUpperCells = true;
+    for (let r = 0; r < rows; r++) {
+      const rowInBand = rowZone[r] < 0;
+      const rowOff = r * cols;
+      for (let c = 0; c < cols; c++) {
+        const i = rowOff + c;
+        const lo = loLayers[i];
+        const hi = hiLayers[i];
+        if (hi <= lo) continue;
+        if (!rowInBand && colZone[c] >= 0) {
+          intLo[i] = lo;
+          intHi[i] = hi;
+          hasIntCells = true;
+        } else {
+          if (lo < efLayer) {
+            chamLo[i] = lo;
+            chamHi[i] = hi < efLayer ? hi : efLayer;
+            hasChamCells = true;
+          }
+          if (hi > efLayer) {
+            upperLo[i] = lo > efLayer ? lo : efLayer;
+            upperHi[i] = hi;
+            hasUpperCells = true;
+          }
+        }
       }
     }
 
+    if (hasIntCells) {
+      greedyMergePass(intLo, intHi, null, null);
+    }
     if (hasChamCells) {
-      // Conservative outer band width covering all z in [0, efZ)
-      const maxBand = Math.min(Math.min(widthMm, heightMm) * 0.25, Math.max(0.8, efMm * 3));
-      const colZone = new Int32Array(cols);
-      for (let c = 0; c < cols; c++) {
-        const cx0 = xPos[c];
-        const cx1 = xPos[c + 1];
-        const inLeft = seams.left && cx0 < maxBand - 1e-6;
-        const inRight = seams.right && cx1 > widthMm - maxBand + 1e-6;
-        if (inLeft || inRight) {
-          // Keep narrow seam-band cells unmerged along the seam-normal axis to preserve exact chamfer slope
-          colZone[c] = -(c + 1);
-        } else {
-          colZone[c] = 1;
-        }
-      }
-      const rowZone = new Int32Array(rows);
-      for (let r = 0; r < rows; r++) {
-        const cy1 = yPos[r];
-        const cy0 = yPos[r + 1];
-        const inBot = seams.bot && cy0 < maxBand - 1e-6;
-        const inTop = seams.top && cy1 > heightMm - maxBand + 1e-6;
-        if (inBot || inTop) {
-          rowZone[r] = -(r + 1);
-        } else {
-          rowZone[r] = 1;
-        }
-      }
       greedyMergePass(chamLo, chamHi, colZone, rowZone);
     }
-
     if (hasUpperCells) {
       greedyMergePass(upperLo, upperHi, null, null);
     }
@@ -3935,77 +3941,89 @@ function buildObjectModelXmlBytes(
     pos += XML_MESH_OPEN.byteLength;
 
     const { vertices, triangles } = mesh;
-    const vLen = vertices.length;
-    for (let o = 0; o < vLen; ) {
-      // Reserve capacity for up to 256 vertices per batch (max ~96 bytes each + 4-byte frac write slack)
-      const batchEnd = o + 768 < vLen ? o + 768 : vLen;
-      const needed = pos + ((batchEnd - o) / 3) * 100 + 16;
-      if (needed > cap) {
-        buf = growXmlBuffer(buf, pos, needed);
+    const wroteWasm = runSerializeMeshXmlBodyWasm(vertices, triangles, (wasmView) => {
+      const bodyNeeded = pos + wasmView.byteLength;
+      if (bodyNeeded > cap) {
+        buf = growXmlBuffer(buf, pos, bodyNeeded);
         dv = new DataView(buf.buffer);
         cap = buf.byteLength;
       }
-      for (; o < batchEnd; o += 3) {
-        // '<vertex x="'
-        dv.setUint32(pos, 0x7265763c, true);
-        dv.setUint32(pos + 4, 0x20786574, true);
-        buf[pos + 8] = 120;
-        buf[pos + 9] = 61;
-        buf[pos + 10] = 34;
-        pos = writeFixed4Ascii(buf, dv, pos + 11, vertices[o]);
-        // '" y="'
-        dv.setUint32(pos, 0x3d792022, true);
-        buf[pos + 4] = 34;
-        pos = writeFixed4Ascii(buf, dv, pos + 5, vertices[o + 1]);
-        // '" z="'
-        dv.setUint32(pos, 0x3d7a2022, true);
-        buf[pos + 4] = 34;
-        pos = writeFixed4Ascii(buf, dv, pos + 5, vertices[o + 2]);
-        // '"/>\n'
-        dv.setUint32(pos, 0x0a3e2f22, true);
-        pos += 4;
+      buf.set(wasmView, pos);
+      pos += wasmView.byteLength;
+    });
+    if (!wroteWasm) {
+      const vLen = vertices.length;
+      for (let o = 0; o < vLen; ) {
+        // Reserve capacity for up to 256 vertices per batch (max ~96 bytes each + 4-byte frac write slack)
+        const batchEnd = o + 768 < vLen ? o + 768 : vLen;
+        const needed = pos + ((batchEnd - o) / 3) * 100 + 16;
+        if (needed > cap) {
+          buf = growXmlBuffer(buf, pos, needed);
+          dv = new DataView(buf.buffer);
+          cap = buf.byteLength;
+        }
+        for (; o < batchEnd; o += 3) {
+          // '<vertex x="'
+          dv.setUint32(pos, 0x7265763c, true);
+          dv.setUint32(pos + 4, 0x20786574, true);
+          buf[pos + 8] = 120;
+          buf[pos + 9] = 61;
+          buf[pos + 10] = 34;
+          pos = writeFixed4Ascii(buf, dv, pos + 11, vertices[o]);
+          // '" y="'
+          dv.setUint32(pos, 0x3d792022, true);
+          buf[pos + 4] = 34;
+          pos = writeFixed4Ascii(buf, dv, pos + 5, vertices[o + 1]);
+          // '" z="'
+          dv.setUint32(pos, 0x3d7a2022, true);
+          buf[pos + 4] = 34;
+          pos = writeFixed4Ascii(buf, dv, pos + 5, vertices[o + 2]);
+          // '"/>\n'
+          dv.setUint32(pos, 0x0a3e2f22, true);
+          pos += 4;
+        }
       }
-    }
 
-    if (pos + XML_VERTS_TO_TRIS.byteLength > cap) {
-      buf = growXmlBuffer(buf, pos, pos + XML_VERTS_TO_TRIS.byteLength);
-      dv = new DataView(buf.buffer);
-      cap = buf.byteLength;
-    }
-    buf.set(XML_VERTS_TO_TRIS, pos);
-    pos += XML_VERTS_TO_TRIS.byteLength;
-
-    const tLen = triangles.length;
-    for (let o = 0; o < tLen; ) {
-      // Reserve capacity for up to 256 triangles per batch (max ~80 bytes each)
-      const batchEnd = o + 768 < tLen ? o + 768 : tLen;
-      const needed = pos + ((batchEnd - o) / 3) * 84 + 16;
-      if (needed > cap) {
-        buf = growXmlBuffer(buf, pos, needed);
+      if (pos + XML_VERTS_TO_TRIS.byteLength > cap) {
+        buf = growXmlBuffer(buf, pos, pos + XML_VERTS_TO_TRIS.byteLength);
         dv = new DataView(buf.buffer);
         cap = buf.byteLength;
       }
-      for (; o < batchEnd; o += 3) {
-        // '<triangle v1="'
-        dv.setUint32(pos, 0x6972743c, true);
-        dv.setUint32(pos + 4, 0x6c676e61, true);
-        dv.setUint32(pos + 8, 0x31762065, true);
-        buf[pos + 12] = 61;
-        buf[pos + 13] = 34;
-        pos = writeUintAscii(buf, pos + 14, triangles[o]);
-        // '" v2="'
-        dv.setUint32(pos, 0x32762022, true);
-        buf[pos + 4] = 61;
-        buf[pos + 5] = 34;
-        pos = writeUintAscii(buf, pos + 6, triangles[o + 1]);
-        // '" v3="'
-        dv.setUint32(pos, 0x33762022, true);
-        buf[pos + 4] = 61;
-        buf[pos + 5] = 34;
-        pos = writeUintAscii(buf, pos + 6, triangles[o + 2]);
-        // '"/>\n'
-        dv.setUint32(pos, 0x0a3e2f22, true);
-        pos += 4;
+      buf.set(XML_VERTS_TO_TRIS, pos);
+      pos += XML_VERTS_TO_TRIS.byteLength;
+
+      const tLen = triangles.length;
+      for (let o = 0; o < tLen; ) {
+        // Reserve capacity for up to 256 triangles per batch (max ~80 bytes each)
+        const batchEnd = o + 768 < tLen ? o + 768 : tLen;
+        const needed = pos + ((batchEnd - o) / 3) * 84 + 16;
+        if (needed > cap) {
+          buf = growXmlBuffer(buf, pos, needed);
+          dv = new DataView(buf.buffer);
+          cap = buf.byteLength;
+        }
+        for (; o < batchEnd; o += 3) {
+          // '<triangle v1="'
+          dv.setUint32(pos, 0x6972743c, true);
+          dv.setUint32(pos + 4, 0x6c676e61, true);
+          dv.setUint32(pos + 8, 0x31762065, true);
+          buf[pos + 12] = 61;
+          buf[pos + 13] = 34;
+          pos = writeUintAscii(buf, pos + 14, triangles[o]);
+          // '" v2="'
+          dv.setUint32(pos, 0x32762022, true);
+          buf[pos + 4] = 61;
+          buf[pos + 5] = 34;
+          pos = writeUintAscii(buf, pos + 6, triangles[o + 1]);
+          // '" v3="'
+          dv.setUint32(pos, 0x33762022, true);
+          buf[pos + 4] = 61;
+          buf[pos + 5] = 34;
+          pos = writeUintAscii(buf, pos + 6, triangles[o + 2]);
+          // '"/>\n'
+          dv.setUint32(pos, 0x0a3e2f22, true);
+          pos += 4;
+        }
       }
     }
 
@@ -4186,11 +4204,11 @@ function buildBambuProjectSettings(
   return JSON.stringify(ps, null, 2);
 }
 
-export async function generateMultiMaterial3mfBlob(
+function prepareMultiMaterial3mfEntries(
   groups: ExportObjectGroup[],
   metadata: PrintMetadata,
   options?: { plateWidthMm?: number; plateHeightMm?: number }
-): Promise<Blob> {
+): Promise<PreparedFastZipEntry[]> {
   const preparedPromises: Array<Promise<PreparedFastZipEntry>> = [];
 
   const contentTypes = `<?xml version="1.0" encoding="UTF-8"?>
@@ -4435,7 +4453,24 @@ ${configObjects.join('\n')}${plateXmlChunks.length > 0 ? '\n' + plateXmlChunks.j
     preparedPromises.push(prepareFastZipEntry(entry));
   }
 
-  const prepared = await Promise.all(preparedPromises);
+  return Promise.all(preparedPromises);
+}
+
+export async function generateMultiMaterial3mfBytes(
+  groups: ExportObjectGroup[],
+  metadata: PrintMetadata,
+  options?: { plateWidthMm?: number; plateHeightMm?: number }
+): Promise<Uint8Array<ArrayBuffer>> {
+  const prepared = await prepareMultiMaterial3mfEntries(groups, metadata, options);
+  return assembleFastZipBytes(prepared);
+}
+
+export async function generateMultiMaterial3mfBlob(
+  groups: ExportObjectGroup[],
+  metadata: PrintMetadata,
+  options?: { plateWidthMm?: number; plateHeightMm?: number }
+): Promise<Blob> {
+  const prepared = await prepareMultiMaterial3mfEntries(groups, metadata, options);
   return assembleFastZipBlob(prepared);
 }
 
@@ -4616,7 +4651,7 @@ export async function exportPerPanelMultiPlateZip(
 
   const prepared: PreparedFastZipEntry[] = [];
   for (const proj of panelProjects) {
-    const { blob } = await buildMultiPlateProject3mf(
+    const { bytes } = await buildMultiPlateProject3mfBytes(
       proj.segments,
       layout,
       filament,
@@ -4625,7 +4660,7 @@ export async function exportPerPanelMultiPlateZip(
     prepared.push(
       await prepareFastZipEntry({
         name: `${proj.name}.3mf`,
-        data: blob,
+        data: bytes,
         compress: false, // Already DEFLATE-compressed .3mf
       })
     );
@@ -4646,12 +4681,12 @@ export async function exportPerPanelMultiPlateZip(
  * sits on its own dedicated build plate (Plate 1, Plate 2, ...), plus a final
  * plate containing all beveled bowtie connector keys merged into one clean object.
  */
-export async function buildMultiPlateProject3mf(
+function prepareMultiPlateProject3mfSpec(
   segmentGroups: ExportObjectGroup[],
   layout: LayoutConfig,
   filament: FilamentConfig,
   totalKeys: number
-): Promise<{ blob: Blob; plateCount: number }> {
+) {
   const allGroups: ExportObjectGroup[] = segmentGroups.map((g, i) => ({
     ...g,
     plateIndex: i + 1,
@@ -4670,26 +4705,54 @@ export async function buildMultiPlateProject3mf(
     allGroups.push(built.group);
   }
 
-  const blob = await generateMultiMaterial3mfBlob(
-    allGroups,
-    {
-      title: `Panel (${plateCount} plates)`,
-      orientation: filament.orientation,
-      layerHeightMm: filament.layerHeightMm,
-      initialLayerHeightMm: filament.initialLayerHeightMm,
-      variableLayerHeights: filament.variableLayerHeights,
-      earlyLayerHeightMm: filament.earlyLayerHeightMm,
-      backingLayerHeightMm: filament.backingLayerHeightMm,
-      baseLayers: filament.baseLayers,
-      bossExtraLayers,
-      whiteLayers: filament.whiteLayers,
-      useGrayFilament: paletteUsesGray(filament),
-      grayLayers: filament.grayLayers,
-      profileName: filament.profileName,
-    },
-    { plateWidthMm: layout.plateWidthMm, plateHeightMm: layout.plateHeightMm }
-  );
+  const metadata: PrintMetadata = {
+    title: `Panel (${plateCount} plates)`,
+    orientation: filament.orientation,
+    layerHeightMm: filament.layerHeightMm,
+    initialLayerHeightMm: filament.initialLayerHeightMm,
+    variableLayerHeights: filament.variableLayerHeights,
+    earlyLayerHeightMm: filament.earlyLayerHeightMm,
+    backingLayerHeightMm: filament.backingLayerHeightMm,
+    baseLayers: filament.baseLayers,
+    bossExtraLayers,
+    whiteLayers: filament.whiteLayers,
+    useGrayFilament: paletteUsesGray(filament),
+    grayLayers: filament.grayLayers,
+    profileName: filament.profileName,
+  };
+  const options = { plateWidthMm: layout.plateWidthMm, plateHeightMm: layout.plateHeightMm };
+  return { allGroups, metadata, options, plateCount };
+}
 
+export async function buildMultiPlateProject3mfBytes(
+  segmentGroups: ExportObjectGroup[],
+  layout: LayoutConfig,
+  filament: FilamentConfig,
+  totalKeys: number
+): Promise<{ bytes: Uint8Array<ArrayBuffer>; plateCount: number }> {
+  const { allGroups, metadata, options, plateCount } = prepareMultiPlateProject3mfSpec(
+    segmentGroups,
+    layout,
+    filament,
+    totalKeys
+  );
+  const bytes = await generateMultiMaterial3mfBytes(allGroups, metadata, options);
+  return { bytes, plateCount };
+}
+
+export async function buildMultiPlateProject3mf(
+  segmentGroups: ExportObjectGroup[],
+  layout: LayoutConfig,
+  filament: FilamentConfig,
+  totalKeys: number
+): Promise<{ blob: Blob; plateCount: number }> {
+  const { allGroups, metadata, options, plateCount } = prepareMultiPlateProject3mfSpec(
+    segmentGroups,
+    layout,
+    filament,
+    totalKeys
+  );
+  const blob = await generateMultiMaterial3mfBlob(allGroups, metadata, options);
   return { blob, plateCount };
 }
 
@@ -4920,12 +4983,12 @@ export async function generateAllPanelsZip(
   const prepared: PreparedFastZipEntry[] = [];
 
   for (const item of fileGroups) {
-    const blob = await generateMultiMaterial3mfBlob([item.group], {
+    const bytes = await generateMultiMaterial3mfBytes([item.group], {
       ...metadata,
       title: item.group.name,
     });
     prepared.push(
-      await prepareFastZipEntry({ name: item.filename, data: blob, compress: false })
+      await prepareFastZipEntry({ name: item.filename, data: bytes, compress: false })
     );
   }
 

@@ -110,8 +110,34 @@ export function WallCanvas({
     panelId: number;
     startY: number;
     startOffset: number;
+    lastEmittedOffset: number;
     pxPerMm: number;
+    minYMm: number;
+    totalWidthMm: number;
+    totalHeightMm: number;
   } | null>(null);
+  const kbDragLockRef = useRef<{
+    panelId: number;
+    startOffset: number;
+    pxPerMm: number;
+    minYMm: number;
+    totalWidthMm: number;
+    totalHeightMm: number;
+    timer: number | null;
+  } | null>(null);
+  const [, setKbLockVersion] = useState(0);
+  const seamOverlayCacheRef = useRef<
+    WeakMap<ProcessedPanel, { key: string; value: NormalizedSeamPositions }>
+  >(new WeakMap());
+  const lastSeamOverlaysRef = useRef<Record<number, NormalizedSeamPositions>>({});
+
+  useEffect(() => {
+    return () => {
+      if (kbDragLockRef.current?.timer !== null && kbDragLockRef.current?.timer !== undefined) {
+        window.clearTimeout(kbDragLockRef.current.timer);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -166,11 +192,17 @@ export function WallCanvas({
   const padY = 80;
   const availW = Math.max(120, viewportSize.w - padX);
   const availH = Math.max(120, viewportSize.h - padY);
-  const pxPerMm = Math.min(availW / Math.max(1, bounds.totalWidthMm), availH / Math.max(1, bounds.totalHeightMm));
+  const activeLock = dragState.current ?? kbDragLockRef.current;
+  const displayMinYMm = activeLock ? activeLock.minYMm : bounds.minYMm;
+  const displayTotalWidthMm = activeLock ? activeLock.totalWidthMm : bounds.totalWidthMm;
+  const displayTotalHeightMm = activeLock ? activeLock.totalHeightMm : bounds.totalHeightMm;
+  const pxPerMm = activeLock
+    ? activeLock.pxPerMm
+    : Math.min(availW / Math.max(1, bounds.totalWidthMm), availH / Math.max(1, bounds.totalHeightMm));
 
-  const frameW = bounds.totalWidthMm * pxPerMm;
-  const frameH = bounds.totalHeightMm * pxPerMm;
-  const centerLineY = (0 - bounds.minYMm) * pxPerMm;
+  const frameW = displayTotalWidthMm * pxPerMm;
+  const frameH = displayTotalHeightMm * pxPerMm;
+  const centerLineY = (0 - displayMinYMm) * pxPerMm;
   const maxDetailLayers = getTotalDetailLayers(filament);
 
   const selectedProcessed =
@@ -178,8 +210,26 @@ export function WallCanvas({
 
   const maxStep = getTotalDetailLayers(filament);
   const seamOverlays = useMemo(() => {
+    if (dragState.current !== null && Object.keys(lastSeamOverlaysRef.current).length > 0) {
+      return lastSeamOverlaysRef.current;
+    }
+    const seamConfigKey = [
+      layout.plateWidthMm,
+      layout.plateHeightMm,
+      layout.sectionsPerPanel,
+      layout.seamContentAware !== false ? 1 : 0,
+      layout.seamSearchWindowMm ?? 10,
+      maxStep,
+      filament.orientation,
+    ].join('|');
+    const cache = seamOverlayCacheRef.current;
     const overlays: Record<number, NormalizedSeamPositions> = {};
     for (const pp of processedPanels) {
+      const cached = cache.get(pp);
+      if (cached && cached.key === seamConfigKey) {
+        overlays[pp.id] = cached.value;
+        continue;
+      }
       const secPlan = computePanelSections(
         pp.heightMm,
         layout.plateWidthMm,
@@ -187,20 +237,24 @@ export function WallCanvas({
         pp.widthMm,
         layout.sectionsPerPanel
       );
+      let pos: NormalizedSeamPositions;
       if (secPlan.segRows <= 1 && secPlan.segCols <= 1) {
-        overlays[pp.id] = { rowFractions: [], colFractions: [] };
-        continue;
+        pos = { rowFractions: [], colFractions: [] };
+      } else {
+        const seamCuts = computeContentAwareSeamCuts(pp, secPlan, {
+          enabled: layout.seamContentAware !== false,
+          searchWindowMm: layout.seamSearchWindowMm ?? 10,
+          maxStep,
+          orientation: filament.orientation,
+          plateWidthMm: layout.plateWidthMm,
+          plateHeightMm: layout.plateHeightMm,
+        });
+        pos = getNormalizedSeamPositions(pp, seamCuts, filament.orientation);
       }
-      const seamCuts = computeContentAwareSeamCuts(pp, secPlan, {
-        enabled: layout.seamContentAware !== false,
-        searchWindowMm: layout.seamSearchWindowMm ?? 10,
-        maxStep,
-        orientation: filament.orientation,
-        plateWidthMm: layout.plateWidthMm,
-        plateHeightMm: layout.plateHeightMm,
-      });
-      overlays[pp.id] = getNormalizedSeamPositions(pp, seamCuts, filament.orientation);
+      cache.set(pp, { key: seamConfigKey, value: pos });
+      overlays[pp.id] = pos;
     }
+    lastSeamOverlaysRef.current = overlays;
     return overlays;
   }, [
     processedPanels,
@@ -221,12 +275,20 @@ export function WallCanvas({
     e.stopPropagation();
     onSelectPanel(panelId);
     onBeginGesture?.();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer events without active pointer capture
+    }
     dragState.current = {
       panelId,
       startY: e.clientY,
       startOffset: currentOffset,
+      lastEmittedOffset: currentOffset,
       pxPerMm,
+      minYMm: displayMinYMm,
+      totalWidthMm: displayTotalWidthMm,
+      totalHeightMm: displayTotalHeightMm,
     };
     onPanelDragChange?.(panelId);
   };
@@ -237,8 +299,10 @@ export function WallCanvas({
     const dyPx = ds.startY - e.clientY;
     const rawOffset = ds.startOffset + dyPx / Math.max(0.05, ds.pxPerMm);
     const step = e.shiftKey ? 1 : 5;
-    const snapped = Math.round(rawOffset / step) * step;
-    onUpdatePanelOffset(ds.panelId, clampPanelOffsetMm(snapped));
+    const snapped = clampPanelOffsetMm(Math.round(rawOffset / step) * step);
+    if (snapped === ds.lastEmittedOffset) return;
+    ds.lastEmittedOffset = snapped;
+    onUpdatePanelOffset(ds.panelId, snapped);
   };
 
   const handlePanelPointerUp = (e: React.PointerEvent) => {
@@ -284,6 +348,26 @@ export function WallCanvas({
       e.preventDefault();
       const direction: 1 | -1 = e.key === 'ArrowUp' ? 1 : -1;
       const nextOffset = stepPanelOffsetMm(currentOffset, direction, e.shiftKey);
+      if (!kbDragLockRef.current || kbDragLockRef.current.panelId !== panelId) {
+        if (kbDragLockRef.current?.timer !== null && kbDragLockRef.current?.timer !== undefined) {
+          window.clearTimeout(kbDragLockRef.current.timer);
+        }
+        kbDragLockRef.current = {
+          panelId,
+          startOffset: currentOffset,
+          pxPerMm,
+          minYMm: displayMinYMm,
+          totalWidthMm: displayTotalWidthMm,
+          totalHeightMm: displayTotalHeightMm,
+          timer: null,
+        };
+      } else if (kbDragLockRef.current.timer !== null) {
+        window.clearTimeout(kbDragLockRef.current.timer);
+      }
+      kbDragLockRef.current.timer = window.setTimeout(() => {
+        kbDragLockRef.current = null;
+        setKbLockVersion((v) => v + 1);
+      }, 220);
       onSelectPanel(panelId);
       onUpdatePanelOffset(panelId, nextOffset);
       const nextSign = nextOffset > 0 ? '+' : '';
@@ -527,8 +611,15 @@ export function WallCanvas({
             {bounds.panelRects.map((rect, i) => {
               const isSelected = rect.id === selectedPanelId;
               const isTabbable = rect.id === activePanelId;
+              const isActiveStaggerPanel = activeLock !== null && activeLock.panelId === rect.id;
               const left = rect.x * pxPerMm;
-              const top = (rect.y - bounds.minYMm) * pxPerMm;
+              const baseY = isActiveStaggerPanel
+                ? -activeLock.startOffset - rect.height / 2
+                : rect.y;
+              const top = (baseY - displayMinYMm) * pxPerMm;
+              const staggerDeltaPx = isActiveStaggerPanel
+                ? (activeLock.startOffset - rect.yOffsetMm) * pxPerMm
+                : 0;
               const w = rect.width * pxPerMm;
               const h = rect.height * pxPerMm;
               const roundedOffset = Math.round(rect.yOffsetMm);
@@ -556,12 +647,15 @@ export function WallCanvas({
                   aria-valuetext={`${sign}${roundedOffset} mm`}
                   aria-label={`Panel ${i + 1} of ${bounds.panelRects.length}, stagger offset ${sign}${roundedOffset} mm`}
                   tabIndex={isTabbable ? 0 : -1}
-                  className={`wall-panel ${isSelected ? 'selected' : ''}`}
+                  className={`wall-panel ${isSelected ? 'selected' : ''}${isActiveStaggerPanel ? ' dragging' : ''}`}
                   style={{
                     left: `${left}px`,
                     top: `${top}px`,
                     width: `${w}px`,
                     height: `${h}px`,
+                    transform: isActiveStaggerPanel
+                      ? `translate3d(0, ${staggerDeltaPx}px, 0)`
+                      : undefined,
                   }}
                   onFocus={() => {
                     if (!isSelected) onSelectPanel(rect.id);

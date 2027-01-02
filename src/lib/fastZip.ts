@@ -232,40 +232,91 @@ export function prepareFastZipEntry(entry: FastZipEntry): Promise<PreparedFastZi
   return toUint8Array(entry.data).then((raw) => compressPreparedRaw(nameBytes, raw, entry.compress));
 }
 
-/**
- * Assemble already-prepared entries into a standards-compliant ZIP Blob using
- * zero-copy Blob part arrays (avoiding copying compressed payloads into one buffer).
- */
-export async function assembleFastZipBlob(prepared: PreparedFastZipEntry[]): Promise<Blob> {
-  if (prepared.some((p) => p.fallbackEntry !== undefined)) {
-    const { default: JSZip } = await import('jszip');
-    const zip = new JSZip();
-    for (const item of prepared) {
-      const entry = item.fallbackEntry;
-      if (!entry) continue;
-      zip.file(entry.name, entry.data, {
-        compression: entry.compress === false ? 'STORE' : 'DEFLATE',
-        compressionOptions: { level: 1 },
-      });
-    }
-    return zip.generateAsync({ type: 'blob' });
+const MAX_ZIP32_ENTRIES = 0xffff;
+const MAX_ZIP32_NAME_BYTES = 0xffff;
+const MAX_ZIP32_SIZE = 0xffffffff;
+
+function writeLocalFileHeader(
+  view: DataView,
+  buf: Uint8Array,
+  pos: number,
+  item: PreparedFastZipEntry
+): void {
+  const nameLen = item.nameBytes.byteLength;
+  view.setUint32(pos, 0x04034b50, true); // Local file header signature
+  view.setUint16(pos + 4, 20, true); // Version needed (2.0)
+  view.setUint16(pos + 6, 0x0800, true); // UTF-8 filename flag
+  view.setUint16(pos + 8, item.method, true); // Compression method (0=STORE, 8=DEFLATE)
+  view.setUint16(pos + 10, 0, true); // Mod time
+  view.setUint16(pos + 12, 0x5421, true); // Mod date
+  view.setUint32(pos + 14, item.crc, true);
+  view.setUint32(pos + 18, item.compressedSize, true);
+  view.setUint32(pos + 22, item.uncompressedSize, true);
+  view.setUint16(pos + 26, nameLen, true);
+  view.setUint16(pos + 28, 0, true); // Extra field length
+  buf.set(item.nameBytes, pos + 30);
+}
+
+function writeCentralDirectoryAndEocd(
+  view: DataView,
+  buf: Uint8Array,
+  startPos: number,
+  prepared: PreparedFastZipEntry[],
+  localOffsets: Uint32Array,
+  cdStart: number,
+  cdTotal: number
+): void {
+  const count = prepared.length;
+  let pos = startPos;
+  for (let i = 0; i < count; i++) {
+    const item = prepared[i];
+    const nameLen = item.nameBytes.byteLength;
+    view.setUint32(pos, 0x02014b50, true); // Central directory signature
+    view.setUint16(pos + 4, 20, true); // Version made by
+    view.setUint16(pos + 6, 20, true); // Version needed
+    view.setUint16(pos + 8, 0x0800, true); // UTF-8 flag
+    view.setUint16(pos + 10, item.method, true);
+    view.setUint16(pos + 12, 0, true);
+    view.setUint16(pos + 14, 0x5421, true);
+    view.setUint32(pos + 16, item.crc, true);
+    view.setUint32(pos + 20, item.compressedSize, true);
+    view.setUint32(pos + 24, item.uncompressedSize, true);
+    view.setUint16(pos + 28, nameLen, true);
+    view.setUint16(pos + 30, 0, true); // Extra len
+    view.setUint16(pos + 32, 0, true); // Comment len
+    view.setUint16(pos + 34, 0, true); // Disk number
+    view.setUint16(pos + 36, 0, true); // Internal attrs
+    view.setUint32(pos + 38, 0, true); // External attrs
+    view.setUint32(pos + 42, localOffsets[i], true);
+    pos += 46;
+    buf.set(item.nameBytes, pos);
+    pos += nameLen;
   }
 
-  const MAX_ZIP32_ENTRIES = 0xffff;
-  const MAX_ZIP32_NAME_BYTES = 0xffff;
-  const MAX_ZIP32_SIZE = 0xffffffff;
+  // Write End of Central Directory record
+  view.setUint32(pos, 0x06054b50, true);
+  view.setUint16(pos + 4, 0, true);
+  view.setUint16(pos + 6, 0, true);
+  view.setUint16(pos + 8, count, true);
+  view.setUint16(pos + 10, count, true);
+  view.setUint32(pos + 12, cdTotal, true);
+  view.setUint32(pos + 16, cdStart, true);
+  view.setUint16(pos + 20, 0, true);
+}
 
+function computeZip32Layout(prepared: PreparedFastZipEntry[]): {
+  localOffsets: Uint32Array;
+  cdStart: number;
+  cdTotal: number;
+  totalLen: number;
+} {
   const count = prepared.length;
   if (count > MAX_ZIP32_ENTRIES) {
     throw new RangeError(`ZIP archive entry count (${count}) exceeds ZIP32 limit of ${MAX_ZIP32_ENTRIES}.`);
   }
-
   const localOffsets = new Uint32Array(count);
   let cdTotal = 0;
   let offset = 0;
-  const blobParts: BlobPart[] = [];
-
-  // Write local file headers and attach compressed payload chunks directly (zero-copy)
   for (let i = 0; i < count; i++) {
     const item = prepared[i];
     const nameLen = item.nameBytes.byteLength;
@@ -281,27 +332,6 @@ export async function assembleFastZipBlob(prepared: PreparedFastZipEntry[]): Pro
       throw new RangeError('ZIP archive offset exceeds ZIP32 4 GiB limit.');
     }
     localOffsets[i] = offset;
-
-    const header = new Uint8Array(30 + nameLen);
-    const view = new DataView(header.buffer);
-    view.setUint32(0, 0x04034b50, true); // Local file header signature
-    view.setUint16(4, 20, true); // Version needed (2.0)
-    view.setUint16(6, 0x0800, true); // UTF-8 filename flag
-    view.setUint16(8, item.method, true); // Compression method (0=STORE, 8=DEFLATE)
-    view.setUint16(10, 0, true); // Mod time
-    view.setUint16(12, 0x5421, true); // Mod date
-    view.setUint32(14, item.crc, true);
-    view.setUint32(18, item.compressedSize, true);
-    view.setUint32(22, item.uncompressedSize, true);
-    view.setUint16(26, nameLen, true);
-    view.setUint16(28, 0, true); // Extra field length
-    header.set(item.nameBytes, 30);
-
-    blobParts.push(header);
-    for (let c = 0; c < item.chunks.length; c++) {
-      blobParts.push(item.chunks[c] as Uint8Array<ArrayBuffer>);
-    }
-
     offset += 30 + nameLen + item.compressedSize;
     cdTotal += 46 + nameLen;
     if (
@@ -312,48 +342,88 @@ export async function assembleFastZipBlob(prepared: PreparedFastZipEntry[]): Pro
       throw new RangeError('ZIP archive size exceeds ZIP32 4 GiB limit.');
     }
   }
+  return { localOffsets, cdStart: offset, cdTotal, totalLen: offset + cdTotal + 22 };
+}
 
-  // Write central directory + End of Central Directory record into one compact tail buffer
-  const cdStart = offset;
-  const tail = new Uint8Array(cdTotal + 22);
-  const tailView = new DataView(tail.buffer);
-  let pos = 0;
+async function assembleFallbackJsZip(prepared: PreparedFastZipEntry[]) {
+  const { default: JSZip } = await import('jszip');
+  const zip = new JSZip();
+  for (const item of prepared) {
+    const entry = item.fallbackEntry;
+    if (!entry) continue;
+    zip.file(entry.name, entry.data, {
+      compression: entry.compress === false ? 'STORE' : 'DEFLATE',
+      compressionOptions: { level: 1 },
+    });
+  }
+  return zip;
+}
 
-  for (let i = 0; i < count; i++) {
-    const item = prepared[i];
-    const nameLen = item.nameBytes.byteLength;
-    tailView.setUint32(pos, 0x02014b50, true); // Central directory signature
-    tailView.setUint16(pos + 4, 20, true); // Version made by
-    tailView.setUint16(pos + 6, 20, true); // Version needed
-    tailView.setUint16(pos + 8, 0x0800, true); // UTF-8 flag
-    tailView.setUint16(pos + 10, item.method, true);
-    tailView.setUint16(pos + 12, 0, true);
-    tailView.setUint16(pos + 14, 0x5421, true);
-    tailView.setUint32(pos + 16, item.crc, true);
-    tailView.setUint32(pos + 20, item.compressedSize, true);
-    tailView.setUint32(pos + 24, item.uncompressedSize, true);
-    tailView.setUint16(pos + 28, nameLen, true);
-    tailView.setUint16(pos + 30, 0, true); // Extra len
-    tailView.setUint16(pos + 32, 0, true); // Comment len
-    tailView.setUint16(pos + 34, 0, true); // Disk number
-    tailView.setUint16(pos + 36, 0, true); // Internal attrs
-    tailView.setUint32(pos + 38, 0, true); // External attrs
-    tailView.setUint32(pos + 42, localOffsets[i], true);
-    pos += 46;
-    tail.set(item.nameBytes, pos);
-    pos += nameLen;
+/**
+ * Assemble already-prepared entries directly into a single exact-sized Uint8Array
+ * without creating an intermediate Blob (avoiding Blob -> ArrayBuffer round-trip copies).
+ */
+export async function assembleFastZipBytes(
+  prepared: PreparedFastZipEntry[]
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (prepared.some((p) => p.fallbackEntry !== undefined)) {
+    const zip = await assembleFallbackJsZip(prepared);
+    return (await zip.generateAsync({ type: 'uint8array' })) as Uint8Array<ArrayBuffer>;
   }
 
-  // Write End of Central Directory record
-  tailView.setUint32(pos, 0x06054b50, true);
-  tailView.setUint16(pos + 4, 0, true);
-  tailView.setUint16(pos + 6, 0, true);
-  tailView.setUint16(pos + 8, count, true);
-  tailView.setUint16(pos + 10, count, true);
-  tailView.setUint32(pos + 12, cdTotal, true);
-  tailView.setUint32(pos + 16, cdStart, true);
-  tailView.setUint16(pos + 20, 0, true);
+  const { localOffsets, cdStart, cdTotal, totalLen } = computeZip32Layout(prepared);
+  const out = new Uint8Array(totalLen);
+  const view = new DataView(out.buffer);
+  let pos = 0;
 
+  for (let i = 0; i < prepared.length; i++) {
+    const item = prepared[i];
+    writeLocalFileHeader(view, out, pos, item);
+    pos += 30 + item.nameBytes.byteLength;
+    for (let c = 0; c < item.chunks.length; c++) {
+      const chunk = item.chunks[c];
+      out.set(chunk, pos);
+      pos += chunk.byteLength;
+    }
+  }
+
+  writeCentralDirectoryAndEocd(view, out, cdStart, prepared, localOffsets, cdStart, cdTotal);
+  return out;
+}
+
+/**
+ * Assemble already-prepared entries into a standards-compliant ZIP Blob using
+ * zero-copy Blob part arrays (avoiding copying compressed payloads into one buffer).
+ */
+export async function assembleFastZipBlob(prepared: PreparedFastZipEntry[]): Promise<Blob> {
+  if (prepared.some((p) => p.fallbackEntry !== undefined)) {
+    const zip = await assembleFallbackJsZip(prepared);
+    return zip.generateAsync({ type: 'blob' });
+  }
+
+  const { localOffsets, cdStart, cdTotal } = computeZip32Layout(prepared);
+  const blobParts: BlobPart[] = [];
+
+  for (let i = 0; i < prepared.length; i++) {
+    const item = prepared[i];
+    const header = new Uint8Array(30 + item.nameBytes.byteLength);
+    writeLocalFileHeader(new DataView(header.buffer), header, 0, item);
+    blobParts.push(header);
+    for (let c = 0; c < item.chunks.length; c++) {
+      blobParts.push(item.chunks[c] as Uint8Array<ArrayBuffer>);
+    }
+  }
+
+  const tail = new Uint8Array(cdTotal + 22);
+  writeCentralDirectoryAndEocd(
+    new DataView(tail.buffer),
+    tail,
+    0,
+    prepared,
+    localOffsets,
+    cdStart,
+    cdTotal
+  );
   blobParts.push(tail);
   return new Blob(blobParts, { type: 'application/zip' });
 }

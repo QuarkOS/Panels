@@ -1,0 +1,224 @@
+namespace panels_wasm.xml_writer
+
+fn write_u32_ascii(mut out: [u8], start_pos: u64, val: u32) -> u64 {
+    let pos = start_pos
+    if val < 10 {
+        out[pos] = (48 + val).to_u8()
+        return pos + 1
+    }
+    if val < 100 {
+        out[pos] = (48 + val / 10).to_u8()
+        out[pos + 1] = (48 + val % 10).to_u8()
+        return pos + 2
+    }
+    if val < 1000 {
+        out[pos] = (48 + val / 100).to_u8()
+        out[pos + 1] = (48 + (val / 10) % 10).to_u8()
+        out[pos + 2] = (48 + val % 10).to_u8()
+        return pos + 3
+    }
+    if val < 10000 {
+        out[pos] = (48 + val / 1000).to_u8()
+        out[pos + 1] = (48 + (val / 100) % 10).to_u8()
+        out[pos + 2] = (48 + (val / 10) % 10).to_u8()
+        out[pos + 3] = (48 + val % 10).to_u8()
+        return pos + 4
+    }
+    if val < 100000 {
+        out[pos] = (48 + val / 10000).to_u8()
+        out[pos + 1] = (48 + (val / 1000) % 10).to_u8()
+        out[pos + 2] = (48 + (val / 100) % 10).to_u8()
+        out[pos + 3] = (48 + (val / 10) % 10).to_u8()
+        out[pos + 4] = (48 + val % 10).to_u8()
+        return pos + 5
+    }
+    if val < 1000000 {
+        out[pos] = (48 + val / 100000).to_u8()
+        out[pos + 1] = (48 + (val / 10000) % 10).to_u8()
+        out[pos + 2] = (48 + (val / 1000) % 10).to_u8()
+        out[pos + 3] = (48 + (val / 100) % 10).to_u8()
+        out[pos + 4] = (48 + (val / 10) % 10).to_u8()
+        out[pos + 5] = (48 + val % 10).to_u8()
+        return pos + 6
+    }
+    // General fallback for >= 1,000,000
+    let tmp: [u8; 10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let n = val
+    let len: u64 = 0
+    while n > 0 {
+        tmp[len] = (48 + n % 10).to_u8()
+        n = n / 10
+        len += 1
+    }
+    for i in 0..len {
+        out[pos + i] = tmp[len - 1 - i]
+    }
+    pos + len
+}
+
+fn write_fixed4_ascii(mut out: [u8], start_pos: u64, val_f32: f32) -> u64 {
+    let pos = start_pos
+    let val = val_f32.to_f64()
+    if !val.is_finite() {
+        out[pos] = 48
+        return pos + 1
+    }
+    let scaled_f = (val * 10000.0).round()
+    if scaled_f == 0.0 || !scaled_f.is_finite() {
+        out[pos] = 48
+        return pos + 1
+    }
+    let scaled: i64 = scaled_f.to_i64()
+    if scaled == 0 {
+        out[pos] = 48
+        return pos + 1
+    }
+    if scaled < 0 {
+        out[pos] = 45 // '-'
+        pos += 1
+        scaled = -scaled
+    }
+    let int_part = (scaled / 10000).to_u32()
+    let frac_part = (scaled % 10000).to_u32()
+    pos = write_u32_ascii(mut out, pos, int_part)
+    if frac_part != 0 {
+        out[pos] = 46 // '.'
+        pos += 1
+        let d0 = frac_part / 1000
+        let r0 = frac_part % 1000
+        let d1 = r0 / 100
+        let r1 = r0 % 100
+        let d2 = r1 / 10
+        let d3 = r1 % 10
+        out[pos] = (48 + d0).to_u8()
+        if d3 != 0 {
+            out[pos + 1] = (48 + d1).to_u8()
+            out[pos + 2] = (48 + d2).to_u8()
+            out[pos + 3] = (48 + d3).to_u8()
+            pos += 4
+        } else if d2 != 0 {
+            out[pos + 1] = (48 + d1).to_u8()
+            out[pos + 2] = (48 + d2).to_u8()
+            pos += 3
+        } else if d1 != 0 {
+            out[pos + 1] = (48 + d1).to_u8()
+            pos += 2
+        } else {
+            pos += 1
+        }
+    }
+    pos
+}
+
+/// Serialize a mesh's `<vertex .../>` list, `</vertices>\n<triangles>\n` separator,
+/// and `<triangle .../>` list directly into `out`. Returns total bytes written,
+/// or 0 if `out` does not have sufficient capacity.
+pub fn serialize_mesh_xml_body_impl(
+    vertices: [f32],
+    triangles: [u32],
+    mut out: [u8],
+) -> u32 {
+    let v_len = vertices.len()
+    let t_len = triangles.len()
+    let v_count = v_len / 3
+    let t_count = t_len / 3
+    let out_cap = out.len()
+    // Conservative upper bound: 96 bytes/vertex + 64 bytes/triangle + 64 bytes separator
+    if v_count * 96 + t_count * 64 + 64 > out_cap {
+        return 0
+    }
+
+    let pos: u64 = 0
+    let o: u64 = 0
+    while o + 2 < v_len {
+        // '<vertex x="'
+        out[pos] = 60
+        out[pos + 1] = 118
+        out[pos + 2] = 101
+        out[pos + 3] = 114
+        out[pos + 4] = 116
+        out[pos + 5] = 101
+        out[pos + 6] = 120
+        out[pos + 7] = 32
+        out[pos + 8] = 120
+        out[pos + 9] = 61
+        out[pos + 10] = 34
+        pos = write_fixed4_ascii(mut out, pos + 11, vertices[o])
+        // '" y="'
+        out[pos] = 34
+        out[pos + 1] = 32
+        out[pos + 2] = 121
+        out[pos + 3] = 61
+        out[pos + 4] = 34
+        pos = write_fixed4_ascii(mut out, pos + 5, vertices[o + 1])
+        // '" z="'
+        out[pos] = 34
+        out[pos + 1] = 32
+        out[pos + 2] = 122
+        out[pos + 3] = 61
+        out[pos + 4] = 34
+        pos = write_fixed4_ascii(mut out, pos + 5, vertices[o + 2])
+        // '"/>\n'
+        out[pos] = 34
+        out[pos + 1] = 47
+        out[pos + 2] = 62
+        out[pos + 3] = 10
+        pos += 4
+        o += 3
+    }
+
+    // '        </vertices>\n        <triangles>\n'
+    let sep: [u8; 40] = [
+        32, 32, 32, 32, 32, 32, 32, 32, 60, 47, 118, 101, 114, 116, 105, 99, 101, 115, 62, 10,
+        32, 32, 32, 32, 32, 32, 32, 32, 60, 116, 114, 105, 97, 110, 103, 108, 101, 115, 62, 10,
+    ]
+    for i in 0..40 {
+        out[pos + i] = sep[i]
+    }
+    pos += 40
+
+    let ti: u64 = 0
+    while ti + 2 < t_len {
+        // '<triangle v1="'
+        out[pos] = 60
+        out[pos + 1] = 116
+        out[pos + 2] = 114
+        out[pos + 3] = 105
+        out[pos + 4] = 97
+        out[pos + 5] = 110
+        out[pos + 6] = 103
+        out[pos + 7] = 108
+        out[pos + 8] = 101
+        out[pos + 9] = 32
+        out[pos + 10] = 118
+        out[pos + 11] = 49
+        out[pos + 12] = 61
+        out[pos + 13] = 34
+        pos = write_u32_ascii(mut out, pos + 14, triangles[ti])
+        // '" v2="'
+        out[pos] = 34
+        out[pos + 1] = 32
+        out[pos + 2] = 118
+        out[pos + 3] = 50
+        out[pos + 4] = 61
+        out[pos + 5] = 34
+        pos = write_u32_ascii(mut out, pos + 6, triangles[ti + 1])
+        // '" v3="'
+        out[pos] = 34
+        out[pos + 1] = 32
+        out[pos + 2] = 118
+        out[pos + 3] = 51
+        out[pos + 4] = 61
+        out[pos + 5] = 34
+        pos = write_u32_ascii(mut out, pos + 6, triangles[ti + 2])
+        // '"/>\n'
+        out[pos] = 34
+        out[pos + 1] = 47
+        out[pos + 2] = 62
+        out[pos + 3] = 10
+        pos += 4
+        ti += 3
+    }
+
+    pos.to_u32()
+}

@@ -279,7 +279,7 @@ describe('Blood WASM kernel parity', () => {
     // Both Blood WASM and the updated TS fallback perform seam-aware 2D greedy merging
     // (unmerged 40x20x3-color voxel columns would exceed 19,000 triangles).
     expect(wasmTris).toBeLessThan(2000);
-    expect(wasmTris).toBeLessThan(tsTris * 1.25);
+    expect(wasmTris).toBeLessThanOrEqual(tsTris);
 
     // Also verify buildVoxelColumnMesh parity directly
     const lo = new Uint8Array(16).fill(0);
@@ -290,5 +290,42 @@ describe('Blood WASM kernel parity', () => {
     const tSimple = buildVoxelColumnMesh(20, 20, 4, 4, 0.08, lo, hi);
     expect(wSimple.triangles.length).toBe(tSimple.triangles.length);
     expect(Math.abs(computeSignedVolume(wSimple) - computeSignedVolume(tSimple))).toBeLessThan(1e-3);
+  });
+
+  it('matches TypeScript fallback byte-for-byte for 3MF XML vertex/triangle serialization', async () => {
+    const { generateMultiMaterial3mfBytes } = await import('../mesh3mf');
+    const vertices = new Float32Array([
+      0, -0.00001, 12.5,
+      -3.25, 100.0004, 0.1234,
+      999.9999, 42, -0.08,
+    ]);
+    const triangles = new Uint32Array([0, 1, 2]);
+    const groups = [
+      {
+        name: 'xml_parity',
+        parts: [{ name: 'Black', mesh: { vertices, triangles }, extruder: 1 as const, colorHex: '#18181BFF' }],
+      },
+    ];
+    const meta = {
+      title: 'XML Parity',
+      orientation: 'face-down' as const,
+      layerHeightMm: 0.08,
+      baseLayers: 6,
+      whiteLayers: 10,
+      useGrayFilament: false,
+      grayLayers: 0,
+      profileName: 'ParityTest',
+    };
+
+    const JSZip = (await import('jszip')).default;
+    setPanelsWasmDisabledForTest(false);
+    const wasmZipBytes = await generateMultiMaterial3mfBytes(groups, meta);
+    const wasmXml = await (await JSZip.loadAsync(wasmZipBytes)).file('3D/Objects/object_1.model')!.async('string');
+
+    setPanelsWasmDisabledForTest(true);
+    const tsZipBytes = await generateMultiMaterial3mfBytes(groups, meta);
+    const tsXml = await (await JSZip.loadAsync(tsZipBytes)).file('3D/Objects/object_1.model')!.async('string');
+
+    expect(wasmXml).toBe(tsXml);
   });
 });

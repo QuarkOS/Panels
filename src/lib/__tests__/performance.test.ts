@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import earcut from 'earcut';
-import { assembleFastZipBlob, buildFastZipBlob, prepareFastZipEntry } from '../fastZip';
+import {
+  assembleFastZipBlob,
+  assembleFastZipBytes,
+  buildFastZipBlob,
+  prepareFastZipEntry,
+} from '../fastZip';
 import { extractContoursAtThreshold, triangulatePolyWithHoles, type Point2D } from '../vectorize';
 import { processPanelPixels, processPanelRgba } from '../imageProcessor';
 import { buildDualBackingPalette, getActiveCurve, getTotalDetailLayers } from '../calibration';
@@ -278,7 +283,9 @@ describe('Performance optimization parity & correctness', () => {
       prepareFastZipEntry({ name: 'c.txt', data: text, compress: true }),
     ]);
     const blob = await assembleFastZipBlob(prepared);
-    const loaded = await JSZip.loadAsync(await blob.arrayBuffer());
+    const bytes = await assembleFastZipBytes(prepared);
+    expect(bytesEqual(new Uint8Array(await blob.arrayBuffer()), bytes)).toBe(true);
+    const loaded = await JSZip.loadAsync(bytes);
 
     expect(bytesEqual(await loaded.file('a.bin')!.async('uint8array'), rawBin)).toBe(true);
     expect(bytesEqual(await loaded.file('b.bin')!.async('uint8array'), rawBin.subarray(0, 4096))).toBe(true);

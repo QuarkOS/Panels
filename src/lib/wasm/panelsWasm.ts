@@ -100,6 +100,14 @@ interface PanelsWasmExports {
     outTrisLen: number
   ) => number;
   mesh_result_free: (handle: bigint) => number;
+  serialize_mesh_xml_body?: (
+    vertsPtr: number,
+    vertsLen: number,
+    trisPtr: number,
+    trisLen: number,
+    outPtr: number,
+    outLen: number
+  ) => number;
 }
 
 let wasmExports: PanelsWasmExports | null = null;
@@ -244,6 +252,14 @@ class ScratchArena {
     if (len === 0) return { ptr: 0, len: 0 };
     const ptr = this.alloc(len, 16);
     new Uint8Array(this.ex.memory.buffer, ptr, len).set(src);
+    return { ptr, len };
+  }
+
+  allocCopyU32(src: Uint32Array): { ptr: number; len: number } {
+    const len = src.length;
+    if (len === 0) return { ptr: 0, len: 0 };
+    const ptr = this.alloc(len * 4, 16);
+    new Uint32Array(this.ex.memory.buffer, ptr, len).set(src);
     return { ptr, len };
   }
 
@@ -486,6 +502,36 @@ export function runBuildVoxelColumnMeshWasm(
         // Ignore cleanup errors
       }
     }
+    arena.freeAll();
+  }
+}
+
+export function runSerializeMeshXmlBodyWasm(
+  vertices: Float32Array,
+  triangles: Uint32Array,
+  writeToDest: (view: Uint8Array) => void
+): boolean {
+  const ex = getExports();
+  if (!ex || typeof ex.serialize_mesh_xml_body !== 'function') return false;
+  const vCount = Math.floor(vertices.length / 3);
+  const tCount = Math.floor(triangles.length / 3);
+  const outCap = vCount * 96 + tCount * 64 + 64;
+  if (outCap <= 0) return false;
+
+  const arena = new ScratchArena(ex);
+  try {
+    const vBuf = arena.allocCopyF32(vertices);
+    const tBuf = arena.allocCopyU32(triangles);
+    const outPtr = arena.alloc(outCap, 16);
+    const written =
+      ex.serialize_mesh_xml_body(vBuf.ptr, vBuf.len, tBuf.ptr, tBuf.len, outPtr, outCap) >>> 0;
+    if (written === 0 || written > outCap) return false;
+    writeToDest(new Uint8Array(ex.memory.buffer, outPtr, written));
+    return true;
+  } catch {
+    handleTrap();
+    return false;
+  } finally {
     arena.freeAll();
   }
 }

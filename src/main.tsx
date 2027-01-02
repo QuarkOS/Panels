@@ -4,7 +4,6 @@ import App from './App';
 import { ErrorBoundary, ErrorFallbackCard } from './components/ErrorBoundary';
 import { clearCalibrationProfile } from './lib/calibration';
 import { clearWorkspaceDraft } from './lib/workspaceStorage';
-import { initPanelsWasm } from './lib/wasm/panelsWasm';
 import './index.css';
 
 function Root() {
@@ -50,4 +49,4 @@ const mount = () => {
   );
 };
 
-initPanelsWasm().catch(() => false).finally(mount);
+mount();

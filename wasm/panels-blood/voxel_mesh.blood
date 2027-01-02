@@ -40,27 +40,6 @@ fn inset_coord(v: f64, span: f64, inset: f64, band: f64, has_lo: bool, has_hi: b
     out
 }
 
-// Classify an interval [a0, a1] (a0 <= a1) into a piecewise-linear zone of inset_coord.
-// Returns a unique negative ID if the interval straddles a breakpoint so it is never merged across it.
-fn axis_zone(a0: f64, a1: f64, span: f64, band: f64, has_lo: bool, has_hi: bool, idx: i32) -> i32 {
-    if has_lo && a0 < band && a1 > band {
-        return -1 - idx
-    }
-    if has_hi {
-        let hi_b = span - band
-        if a0 < hi_b && a1 > hi_b {
-            return -1 - idx
-        }
-    }
-    if has_lo && a1 <= band {
-        0
-    } else if has_hi && a0 >= span - band {
-        2
-    } else {
-        1
-    }
-}
-
 fn emit_prism(
     mut vertices: Vec<f32>,
     mut triangles: Vec<u32>,
@@ -224,6 +203,104 @@ fn emit_prism(
     triangles.push(v001)
 }
 
+fn emit_box(
+    mut vertices: Vec<f32>,
+    mut triangles: Vec<u32>,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    z0: f64,
+    z1: f64,
+) {
+    let base = (vertices.len() / 3).to_u32()
+    let z0f = z0.to_f32()
+    let z1f = z1.to_f32()
+    let x0f = x0.to_f32()
+    let x1f = x1.to_f32()
+    let y0f = y0.to_f32()
+    let y1f = y1.to_f32()
+
+    // b00, b10, b11, b01
+    vertices.push(x0f)
+    vertices.push(y0f)
+    vertices.push(z0f)
+    vertices.push(x1f)
+    vertices.push(y0f)
+    vertices.push(z0f)
+    vertices.push(x1f)
+    vertices.push(y1f)
+    vertices.push(z0f)
+    vertices.push(x0f)
+    vertices.push(y1f)
+    vertices.push(z0f)
+    // t00, t10, t11, t01
+    vertices.push(x0f)
+    vertices.push(y0f)
+    vertices.push(z1f)
+    vertices.push(x1f)
+    vertices.push(y0f)
+    vertices.push(z1f)
+    vertices.push(x1f)
+    vertices.push(y1f)
+    vertices.push(z1f)
+    vertices.push(x0f)
+    vertices.push(y1f)
+    vertices.push(z1f)
+
+    let v000 = base
+    let v100 = base + 1
+    let v110 = base + 2
+    let v010 = base + 3
+    let v001 = base + 4
+    let v101 = base + 5
+    let v111 = base + 6
+    let v011 = base + 7
+
+    // Top (+Z)
+    triangles.push(v001)
+    triangles.push(v101)
+    triangles.push(v111)
+    triangles.push(v001)
+    triangles.push(v111)
+    triangles.push(v011)
+    // Bottom (-Z)
+    triangles.push(v000)
+    triangles.push(v010)
+    triangles.push(v110)
+    triangles.push(v000)
+    triangles.push(v110)
+    triangles.push(v100)
+    // Left (-X)
+    triangles.push(v010)
+    triangles.push(v000)
+    triangles.push(v001)
+    triangles.push(v010)
+    triangles.push(v001)
+    triangles.push(v011)
+    // Right (+X)
+    triangles.push(v100)
+    triangles.push(v110)
+    triangles.push(v111)
+    triangles.push(v100)
+    triangles.push(v111)
+    triangles.push(v101)
+    // North (+Y)
+    triangles.push(v110)
+    triangles.push(v010)
+    triangles.push(v011)
+    triangles.push(v110)
+    triangles.push(v011)
+    triangles.push(v111)
+    // South (-Y)
+    triangles.push(v000)
+    triangles.push(v100)
+    triangles.push(v101)
+    triangles.push(v000)
+    triangles.push(v101)
+    triangles.push(v001)
+}
+
 pub fn build_voxel_column_mesh_impl(
     width_mm: f64,
     height_mm: f64,
@@ -256,7 +333,7 @@ pub fn build_voxel_column_mesh_impl(
     let any_seam = has_top || has_bot || has_left || has_right
 
     let ef_layer: u32 = 0
-    if ef_mm > 1e-6 && ef_z > 1e-6 {
+    if any_seam && ef_mm > 1e-6 && ef_z > 1e-6 {
         for i in 0..z_levels.len() {
             if z_levels[i] >= ef_z - 1e-5 {
                 ef_layer = i.to_u32()
@@ -264,6 +341,7 @@ pub fn build_voxel_column_mesh_impl(
             }
         }
     }
+    let has_chamfer = any_seam && ef_mm > 1e-6 && ef_z > 1e-6 && ef_layer > 0
 
     let use_x_edges = x_edges.len() == cols_u64 + 1
     let use_y_edges = y_edges.len() == rows_u64 + 1
@@ -291,8 +369,102 @@ pub fn build_voxel_column_mesh_impl(
     let vertices: Vec<f32> = Vec.with_capacity(1024)
     let triangles: Vec<u32> = Vec.with_capacity(1536)
 
+    if !has_chamfer {
+        // No active chamfer — single full-panel greedy merge pass!
+        for r in 0..rows_u64 {
+            for c in 0..cols_u64 {
+                let idx = r * cols_u64 + c
+                if visited[idx] != 0 {
+                    continue
+                }
+                let lo = lo_layers[idx]
+                let hi = hi_layers[idx]
+                if hi <= lo {
+                    continue
+                }
+
+                let w: u64 = 1
+                while c + w < cols_u64 {
+                    let n_idx = idx + w
+                    if visited[n_idx] != 0 || lo_layers[n_idx] != lo || hi_layers[n_idx] != hi {
+                        break
+                    }
+                    w += 1
+                }
+
+                let h: u64 = 1
+                while r + h < rows_u64 {
+                    let row_base = (r + h) * cols_u64 + c
+                    let matched = true
+                    for dc in 0..w {
+                        let n_idx = row_base + dc
+                        if visited[n_idx] != 0 || lo_layers[n_idx] != lo || hi_layers[n_idx] != hi {
+                            matched = false
+                            break
+                        }
+                    }
+                    if !matched {
+                        break
+                    }
+                    h += 1
+                }
+
+                for dr in 0..h {
+                    let row_base = (r + dr) * cols_u64 + c
+                    for dc in 0..w {
+                        visited[row_base + dc] = 1
+                    }
+                }
+
+                emit_box(
+                    mut vertices, mut triangles,
+                    x_stops[c], y_stops[r + h], x_stops[c + w], y_stops[r],
+                    z_at(lo.to_u32(), z_levels, layer_height_mm),
+                    z_at(hi.to_u32(), z_levels, layer_height_mm),
+                )
+            }
+        }
+
+        return VoxelMeshResult {
+            vertices
+            triangles
+        }
+    }
+
+    // Active chamfer: classify columns and rows into seam-band vs unchamfered interior.
+    // Outside max_band, inset_coord is the identity function for all z, so interior cells
+    // (~98% of panel area) need no Z split at ef_layer and greedy-merge across the full interior.
+    let max_band = seam_band(width_mm, height_mm, ef_mm)
+    let col_in_band: Vec<u8> = Vec.with_capacity(cols_u64)
+    for c in 0..cols_u64 {
+        let in_left = has_left && x_stops[c] < max_band - 1e-6
+        let in_right = has_right && x_stops[c + 1] > width_mm - max_band + 1e-6
+        if in_left || in_right {
+            col_in_band.push(1)
+        } else {
+            col_in_band.push(0)
+        }
+    }
+    let row_in_band: Vec<u8> = Vec.with_capacity(rows_u64)
     for r in 0..rows_u64 {
+        let in_bot = has_bot && y_stops[r + 1] < max_band - 1e-6
+        let in_top = has_top && y_stops[r] > height_mm - max_band + 1e-6
+        if in_bot || in_top {
+            row_in_band.push(1)
+        } else {
+            row_in_band.push(0)
+        }
+    }
+
+    // Pass 1: Interior cells (!col_in_band && !row_in_band) — unsplit full-height greedy merge
+    for r in 0..rows_u64 {
+        if row_in_band[r] != 0 {
+            continue
+        }
         for c in 0..cols_u64 {
+            if col_in_band[c] != 0 {
+                continue
+            }
             let idx = r * cols_u64 + c
             if visited[idx] != 0 {
                 continue
@@ -303,89 +475,24 @@ pub fn build_voxel_column_mesh_impl(
                 continue
             }
 
-            let lo_u32 = lo.to_u32()
-            let hi_u32 = hi.to_u32()
-            let z_lo = z_at(lo_u32, z_levels, layer_height_mm)
-            let split_ef = ef_layer > lo_u32 && ef_layer < hi_u32
-            let z_top = if split_ef {
-                z_at(ef_layer, z_levels, layer_height_mm)
-            } else {
-                z_at(hi_u32, z_levels, layer_height_mm)
-            }
-            let i_lo = inset_at(z_lo, ef_mm, ef_z)
-            let i_top = inset_at(z_top, ef_mm, ef_z)
-            let check_x_zones = any_seam && (has_left || has_right) && (i_lo > 1e-6 || i_top > 1e-6)
-            let check_y_zones = any_seam && (has_top || has_bot) && (i_lo > 1e-6 || i_top > 1e-6)
-
-            let band_lo = if i_lo > 1e-6 { seam_band(width_mm, height_mm, i_lo) } else { 0.0 }
-            let band_top = if i_top > 1e-6 { seam_band(width_mm, height_mm, i_top) } else { 0.0 }
-
-            let xz_lo0 = if check_x_zones && i_lo > 1e-6 {
-                axis_zone(x_stops[c], x_stops[c + 1], width_mm, band_lo, has_left, has_right, c.to_i32())
-            } else {
-                1
-            }
-            let xz_top0 = if check_x_zones && i_top > 1e-6 {
-                axis_zone(x_stops[c], x_stops[c + 1], width_mm, band_top, has_left, has_right, c.to_i32())
-            } else {
-                1
-            }
-
-            // Grow maximal rectangle width along row r
             let w: u64 = 1
             while c + w < cols_u64 {
-                let nc = c + w
+                if col_in_band[c + w] != 0 {
+                    break
+                }
                 let n_idx = idx + w
                 if visited[n_idx] != 0 || lo_layers[n_idx] != lo || hi_layers[n_idx] != hi {
                     break
                 }
-                if check_x_zones {
-                    if i_lo > 1e-6 {
-                        let xz = axis_zone(x_stops[nc], x_stops[nc + 1], width_mm, band_lo, has_left, has_right, nc.to_i32())
-                        if xz != xz_lo0 {
-                            break
-                        }
-                    }
-                    if i_top > 1e-6 {
-                        let xz = axis_zone(x_stops[nc], x_stops[nc + 1], width_mm, band_top, has_left, has_right, nc.to_i32())
-                        if xz != xz_top0 {
-                            break
-                        }
-                    }
-                }
                 w += 1
             }
 
-            let yz_lo0 = if check_y_zones && i_lo > 1e-6 {
-                axis_zone(y_stops[r + 1], y_stops[r], height_mm, band_lo, has_bot, has_top, r.to_i32())
-            } else {
-                1
-            }
-            let yz_top0 = if check_y_zones && i_top > 1e-6 {
-                axis_zone(y_stops[r + 1], y_stops[r], height_mm, band_top, has_bot, has_top, r.to_i32())
-            } else {
-                1
-            }
-
-            // Grow maximal rectangle height across rows r + h
             let h: u64 = 1
             while r + h < rows_u64 {
-                let nr = r + h
-                if check_y_zones {
-                    if i_lo > 1e-6 {
-                        let yz = axis_zone(y_stops[nr + 1], y_stops[nr], height_mm, band_lo, has_bot, has_top, nr.to_i32())
-                        if yz != yz_lo0 {
-                            break
-                        }
-                    }
-                    if i_top > 1e-6 {
-                        let yz = axis_zone(y_stops[nr + 1], y_stops[nr], height_mm, band_top, has_bot, has_top, nr.to_i32())
-                        if yz != yz_top0 {
-                            break
-                        }
-                    }
+                if row_in_band[r + h] != 0 {
+                    break
                 }
-                let row_base = nr * cols_u64 + c
+                let row_base = (r + h) * cols_u64 + c
                 let matched = true
                 for dc in 0..w {
                     let n_idx = row_base + dc
@@ -407,34 +514,182 @@ pub fn build_voxel_column_mesh_impl(
                 }
             }
 
-            let x0 = x_stops[c]
-            let x1 = x_stops[c + w]
-            let y1 = y_stops[r]
-            let y0 = y_stops[r + h]
-            let z_hi = z_at(hi_u32, z_levels, layer_height_mm)
+            emit_box(
+                mut vertices, mut triangles,
+                x_stops[c], y_stops[r + h], x_stops[c + w], y_stops[r],
+                z_at(lo.to_u32(), z_levels, layer_height_mm),
+                z_at(hi.to_u32(), z_levels, layer_height_mm),
+            )
+        }
+    }
 
-            if split_ef {
-                let z_ef = z_at(ef_layer, z_levels, layer_height_mm)
-                emit_prism(
-                    mut vertices, mut triangles,
-                    x0, y0, x1, y1, z_lo, z_ef,
-                    width_mm, height_mm, ef_mm, ef_z,
-                    has_top, has_bot, has_left, has_right,
-                )
-                emit_prism(
-                    mut vertices, mut triangles,
-                    x0, y0, x1, y1, z_ef, z_hi,
-                    width_mm, height_mm, ef_mm, ef_z,
-                    has_top, has_bot, has_left, has_right,
-                )
-            } else {
-                emit_prism(
-                    mut vertices, mut triangles,
-                    x0, y0, x1, y1, z_lo, z_hi,
-                    width_mm, height_mm, ef_mm, ef_z,
-                    has_top, has_bot, has_left, has_right,
-                )
+    // Pass 2a: Seam-band chamfered slice [lo, min(hi, ef_layer)]
+    // Keep cells unmerged along the seam-normal axis to preserve exact chamfer slope.
+    let ef_u8 = ef_layer.to_u8()
+    for r in 0..rows_u64 {
+        let rb = row_in_band[r]
+        for c in 0..cols_u64 {
+            let cb = col_in_band[c]
+            if rb == 0 && cb == 0 {
+                continue
             }
+            let idx = r * cols_u64 + c
+            if visited[idx] != 0 {
+                continue
+            }
+            let lo = lo_layers[idx]
+            let raw_hi = hi_layers[idx]
+            if raw_hi <= lo || lo >= ef_u8 {
+                continue
+            }
+            let hi = if raw_hi < ef_u8 { raw_hi } else { ef_u8 }
+
+            let w: u64 = 1
+            if cb == 0 {
+                while c + w < cols_u64 {
+                    if col_in_band[c + w] != 0 {
+                        break
+                    }
+                    let n_idx = idx + w
+                    let n_lo = lo_layers[n_idx]
+                    let n_raw_hi = hi_layers[n_idx]
+                    if visited[n_idx] != 0 || n_raw_hi <= n_lo || n_lo != lo {
+                        break
+                    }
+                    let n_hi = if n_raw_hi < ef_u8 { n_raw_hi } else { ef_u8 }
+                    if n_hi != hi {
+                        break
+                    }
+                    w += 1
+                }
+            }
+
+            let h: u64 = 1
+            if rb == 0 {
+                while r + h < rows_u64 {
+                    if row_in_band[r + h] != 0 {
+                        break
+                    }
+                    let row_base = (r + h) * cols_u64 + c
+                    let matched = true
+                    for dc in 0..w {
+                        let n_idx = row_base + dc
+                        let n_lo = lo_layers[n_idx]
+                        let n_raw_hi = hi_layers[n_idx]
+                        if visited[n_idx] != 0 || n_raw_hi <= n_lo || n_lo != lo {
+                            matched = false
+                            break
+                        }
+                        let n_hi = if n_raw_hi < ef_u8 { n_raw_hi } else { ef_u8 }
+                        if n_hi != hi {
+                            matched = false
+                            break
+                        }
+                    }
+                    if !matched {
+                        break
+                    }
+                    h += 1
+                }
+            }
+
+            for dr in 0..h {
+                let row_base = (r + dr) * cols_u64 + c
+                for dc in 0..w {
+                    visited[row_base + dc] = 1
+                }
+            }
+
+            emit_prism(
+                mut vertices, mut triangles,
+                x_stops[c], y_stops[r + h], x_stops[c + w], y_stops[r],
+                z_at(lo.to_u32(), z_levels, layer_height_mm),
+                z_at(hi.to_u32(), z_levels, layer_height_mm),
+                width_mm, height_mm, ef_mm, ef_z,
+                has_top, has_bot, has_left, has_right,
+            )
+        }
+    }
+
+    // Pass 2b: Seam-band upper slice [max(lo, ef_layer), hi] (inset = 0 everywhere, merge freely)
+    for r in 0..rows_u64 {
+        let rb = row_in_band[r]
+        for c in 0..cols_u64 {
+            let cb = col_in_band[c]
+            if rb == 0 && cb == 0 {
+                continue
+            }
+            let idx = r * cols_u64 + c
+            if visited[idx] == 2 {
+                continue
+            }
+            let raw_lo = lo_layers[idx]
+            let hi = hi_layers[idx]
+            if hi <= raw_lo || hi <= ef_u8 {
+                continue
+            }
+            let lo = if raw_lo > ef_u8 { raw_lo } else { ef_u8 }
+
+            let w: u64 = 1
+            while c + w < cols_u64 {
+                if rb == 0 && col_in_band[c + w] == 0 {
+                    break
+                }
+                let n_idx = idx + w
+                let n_raw_lo = lo_layers[n_idx]
+                let n_hi = hi_layers[n_idx]
+                if visited[n_idx] == 2 || n_hi <= n_raw_lo || n_hi != hi {
+                    break
+                }
+                let n_lo = if n_raw_lo > ef_u8 { n_raw_lo } else { ef_u8 }
+                if n_lo != lo {
+                    break
+                }
+                w += 1
+            }
+
+            let h: u64 = 1
+            while r + h < rows_u64 {
+                let n_rb = row_in_band[r + h]
+                let row_base = (r + h) * cols_u64 + c
+                let matched = true
+                for dc in 0..w {
+                    if n_rb == 0 && col_in_band[c + dc] == 0 {
+                        matched = false
+                        break
+                    }
+                    let n_idx = row_base + dc
+                    let n_raw_lo = lo_layers[n_idx]
+                    let n_hi = hi_layers[n_idx]
+                    if visited[n_idx] == 2 || n_hi <= n_raw_lo || n_hi != hi {
+                        matched = false
+                        break
+                    }
+                    let n_lo = if n_raw_lo > ef_u8 { n_raw_lo } else { ef_u8 }
+                    if n_lo != lo {
+                        matched = false
+                        break
+                    }
+                }
+                if !matched {
+                    break
+                }
+                h += 1
+            }
+
+            for dr in 0..h {
+                let row_base = (r + dr) * cols_u64 + c
+                for dc in 0..w {
+                    visited[row_base + dc] = 2
+                }
+            }
+
+            emit_box(
+                mut vertices, mut triangles,
+                x_stops[c], y_stops[r + h], x_stops[c + w], y_stops[r],
+                z_at(lo.to_u32(), z_levels, layer_height_mm),
+                z_at(hi.to_u32(), z_levels, layer_height_mm),
+            )
         }
     }
 
