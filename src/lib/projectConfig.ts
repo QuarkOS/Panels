@@ -32,6 +32,27 @@ const VALID_RAMP_PAIR_KEYS: readonly RampPairKey[] = [
   'black-on-gray',
   'gray-on-white',
 ];
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+const MAX_IMAGE_DATA_URL_LENGTH = 50 * 1024 * 1024;
+const MAX_PANEL_COUNT = 24;
+const MAX_CALIBRATION_STEPS = 256;
+const MAX_PROFILE_NAME_LENGTH = 200;
+
+function validateImageDataUrl(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') {
+    throw new Error('Config embedded image data must be a valid data URL or null.');
+  }
+  if (value.length > MAX_IMAGE_DATA_URL_LENGTH) {
+    throw new Error('Config embedded image data exceeds the maximum allowed size.');
+  }
+  if (!SAFE_IMAGE_DATA_URL_RE.test(value)) {
+    throw new Error(
+      'Config embedded image data must be a base64 PNG, JPEG, WebP, or GIF data URL.'
+    );
+  }
+  return value;
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -106,10 +127,14 @@ function requireEnum<T extends string>(
 function requireFiniteNumberArray(
   value: unknown,
   section: string,
-  label: string
+  label: string,
+  maxLength = MAX_CALIBRATION_STEPS
 ): number[] {
   if (!Array.isArray(value)) {
     throw new Error(`Invalid ${section}: ${label} must be a list of numbers.`);
+  }
+  if (value.length > maxLength) {
+    throw new Error(`Invalid ${section}: ${label} must have at most ${maxLength} entries.`);
   }
   return value.map((item, idx) => {
     if (typeof item !== 'number' || !Number.isFinite(item)) {
@@ -125,10 +150,10 @@ function validateCropBox(value: unknown, panelLabel: string): CropBox | null {
     throw new Error(`Invalid ${panelLabel}: crop box must be an object or null.`);
   }
   return {
-    x: requireFiniteNumber(value.x, panelLabel, 'crop box X'),
-    y: requireFiniteNumber(value.y, panelLabel, 'crop box Y'),
-    w: requireFiniteNumber(value.w, panelLabel, 'crop box width', { positive: true }),
-    h: requireFiniteNumber(value.h, panelLabel, 'crop box height', { positive: true }),
+    x: requireFiniteNumber(value.x, panelLabel, 'crop box X', { min: -10, max: 10 }),
+    y: requireFiniteNumber(value.y, panelLabel, 'crop box Y', { min: -10, max: 10 }),
+    w: requireFiniteNumber(value.w, panelLabel, 'crop box width', { positive: true, max: 10 }),
+    h: requireFiniteNumber(value.h, panelLabel, 'crop box height', { positive: true, max: 10 }),
   };
 }
 
@@ -136,20 +161,35 @@ function validatePanels(rawPanels: unknown): PanelConfig[] {
   if (!Array.isArray(rawPanels) || rawPanels.length === 0) {
     throw new Error('Project config must include at least one panel.');
   }
+  if (rawPanels.length > MAX_PANEL_COUNT) {
+    throw new Error(`Project config must include at most ${MAX_PANEL_COUNT} panels.`);
+  }
+  const seenIds = new Set<number>();
   return rawPanels.map((item, index) => {
     const label = `panel ${index + 1}`;
     if (!isPlainObject(item)) {
       throw new Error(`Invalid ${label}: panel entry must be an object.`);
     }
-    const id = requireFiniteNumber(item.id, label, 'panel ID', { integer: true, min: 1 });
-    const yOffsetMm = requireFiniteNumber(item.yOffsetMm, label, 'vertical offset');
+    const id = requireFiniteNumber(item.id, label, 'panel ID', {
+      integer: true,
+      min: 1,
+      max: 10000,
+    });
+    if (seenIds.has(id)) {
+      throw new Error(`Invalid ${label}: duplicate panel ID ${id}.`);
+    }
+    seenIds.add(id);
+    const yOffsetMm = requireFiniteNumber(item.yOffsetMm, label, 'vertical offset', {
+      min: -5000,
+      max: 5000,
+    });
     let heightMmOverride: number | null = null;
     if (item.heightMmOverride !== null && item.heightMmOverride !== undefined) {
       heightMmOverride = requireFiniteNumber(
         item.heightMmOverride,
         label,
         'panel height override',
-        { positive: true }
+        { positive: true, min: 5, max: 5000 }
       );
     }
     const cropBox = validateCropBox(item.cropBox, label);
@@ -176,32 +216,57 @@ function validateLayout(raw: unknown): LayoutConfig {
     2.2,
     section,
     'connector pocket depth',
-    { positive: true }
+    { positive: true, max: 50 }
   );
   const proudMm = optionalFiniteNumber(
     raw.connectorProudMm,
     0.6,
     section,
     'connector proud height',
-    { min: 0 }
+    { min: 0, max: 50 }
   );
 
   return {
-    panelCount: requireFiniteNumber(raw.panelCount, section, 'panel count', { integer: true, min: 1 }),
-    panelWidthMm: requireFiniteNumber(raw.panelWidthMm, section, 'panel width', { positive: true }),
-    panelHeightMm: requireFiniteNumber(raw.panelHeightMm, section, 'panel height', { positive: true }),
-    gapMm: requireFiniteNumber(raw.gapMm, section, 'panel gap', { min: 0 }),
-    plateWidthMm: requireFiniteNumber(raw.plateWidthMm, section, 'build plate width', { positive: true }),
-    plateHeightMm: requireFiniteNumber(raw.plateHeightMm, section, 'build plate height', { positive: true }),
+    panelCount: requireFiniteNumber(raw.panelCount, section, 'panel count', {
+      integer: true,
+      min: 1,
+      max: MAX_PANEL_COUNT,
+    }),
+    panelWidthMm: requireFiniteNumber(raw.panelWidthMm, section, 'panel width', {
+      positive: true,
+      min: 5,
+      max: 5000,
+    }),
+    panelHeightMm: requireFiniteNumber(raw.panelHeightMm, section, 'panel height', {
+      positive: true,
+      min: 5,
+      max: 5000,
+    }),
+    gapMm: requireFiniteNumber(raw.gapMm, section, 'panel gap', { min: 0, max: 1000 }),
+    plateWidthMm: requireFiniteNumber(raw.plateWidthMm, section, 'build plate width', {
+      positive: true,
+      min: 20,
+      max: 2000,
+    }),
+    plateHeightMm: requireFiniteNumber(raw.plateHeightMm, section, 'build plate height', {
+      positive: true,
+      min: 20,
+      max: 2000,
+    }),
     sectionsPerPanel: requireFiniteNumber(raw.sectionsPerPanel, section, 'sections per panel', {
       integer: true,
       min: 0,
+      max: 100,
     }),
     connectorStyle,
     connectorClearanceMm: requireFiniteNumber(raw.connectorClearanceMm, section, 'connector clearance', {
       min: 0,
+      max: 5,
     }),
-    connectorDrawMm: optionalFiniteNumber(raw.connectorDrawMm, 0.15, section, 'connector draw', { min: 0 }),
+    connectorDrawMm: optionalFiniteNumber(raw.connectorDrawMm, 0.15, section, 'connector draw', {
+      min: 0,
+      max: 5,
+    }),
     connectorPocketDepthMm: pocketDepthMm,
     connectorProudMm: proudMm,
     connectorRibHeightMm: optionalFiniteNumber(
@@ -209,14 +274,14 @@ function validateLayout(raw: unknown): LayoutConfig {
       pocketDepthMm + proudMm,
       section,
       'connector rib height',
-      { positive: true }
+      { positive: true, max: 100 }
     ),
     connectorElephantFootMm: optionalFiniteNumber(
       raw.connectorElephantFootMm,
       0,
       section,
       'elephant foot compensation',
-      { min: 0 }
+      { min: 0, max: 5 }
     ),
     seamContentAware: optionalBoolean(raw.seamContentAware, true, section, 'content-aware seam option'),
     seamSearchWindowMm: optionalFiniteNumber(
@@ -224,7 +289,7 @@ function validateLayout(raw: unknown): LayoutConfig {
       10,
       section,
       'seam search window',
-      { min: 0 }
+      { min: 0, max: 500 }
     ),
     seamShiplap: optionalBoolean(raw.seamShiplap, true, section, 'shiplap seam option'),
     seamDarkEdgeEnabled: optionalBoolean(raw.seamDarkEdgeEnabled, true, section, 'dark edge seam option'),
@@ -233,7 +298,7 @@ function validateLayout(raw: unknown): LayoutConfig {
       0.45,
       section,
       'dark edge width',
-      { min: 0 }
+      { min: 0, max: 50 }
     ),
     seamDarkEdgeThreshold: optionalFiniteNumber(
       raw.seamDarkEdgeThreshold,
@@ -243,9 +308,19 @@ function validateLayout(raw: unknown): LayoutConfig {
       { min: 0, max: 1 }
     ),
     mappingMode: requireEnum(raw.mappingMode, VALID_MAPPING_MODES, section, 'mapping mode'),
-    imageScale: requireFiniteNumber(raw.imageScale, section, 'image scale', { positive: true }),
-    imagePanX: requireFiniteNumber(raw.imagePanX, section, 'horizontal image pan'),
-    imagePanY: requireFiniteNumber(raw.imagePanY, section, 'vertical image pan'),
+    imageScale: requireFiniteNumber(raw.imageScale, section, 'image scale', {
+      positive: true,
+      min: 0.05,
+      max: 50,
+    }),
+    imagePanX: requireFiniteNumber(raw.imagePanX, section, 'horizontal image pan', {
+      min: -10,
+      max: 10,
+    }),
+    imagePanY: requireFiniteNumber(raw.imagePanY, section, 'vertical image pan', {
+      min: -10,
+      max: 10,
+    }),
   };
 }
 
@@ -254,7 +329,11 @@ function validateFilament(raw: unknown): FilamentConfig {
     throw new Error('Project config is missing a valid filament section.');
   }
   const section = 'filament settings';
-  const layerHeightMm = requireFiniteNumber(raw.layerHeightMm, section, 'layer height', { positive: true });
+  const layerHeightMm = requireFiniteNumber(raw.layerHeightMm, section, 'layer height', {
+    positive: true,
+    min: 0.02,
+    max: 2,
+  });
 
   let calibratedRamps: Partial<Record<RampPairKey, number[]>> | undefined;
   if (raw.calibratedRamps !== undefined) {
@@ -275,6 +354,9 @@ function validateFilament(raw: unknown): FilamentConfig {
     if (!Array.isArray(raw.activeRamps)) {
       throw new Error(`Invalid ${section}: active ramps must be a list.`);
     }
+    if (raw.activeRamps.length > VALID_RAMP_PAIR_KEYS.length) {
+      throw new Error(`Invalid ${section}: active ramps contains too many entries.`);
+    }
     activeRamps = raw.activeRamps.map((key) =>
       requireEnum(key, VALID_RAMP_PAIR_KEYS, section, 'active ramp pair')
     );
@@ -282,6 +364,11 @@ function validateFilament(raw: unknown): FilamentConfig {
 
   if (typeof raw.profileName !== 'string') {
     throw new Error(`Invalid ${section}: profile name must be text.`);
+  }
+  if (raw.profileName.length > MAX_PROFILE_NAME_LENGTH) {
+    throw new Error(
+      `Invalid ${section}: profile name must be at most ${MAX_PROFILE_NAME_LENGTH} characters.`
+    );
   }
 
   return {
@@ -292,7 +379,7 @@ function validateFilament(raw: unknown): FilamentConfig {
       layerHeightMm,
       section,
       'initial layer height',
-      { positive: true }
+      { positive: true, min: 0.02, max: 2 }
     ),
     variableLayerHeights: optionalBoolean(
       raw.variableLayerHeights,
@@ -305,21 +392,39 @@ function validateFilament(raw: unknown): FilamentConfig {
       0.06,
       section,
       'early layer height',
-      { positive: true }
+      { positive: true, min: 0.02, max: 2 }
     ),
     backingLayerHeightMm: optionalFiniteNumber(
       raw.backingLayerHeightMm,
       0.2,
       section,
       'backing layer height',
-      { positive: true }
+      { positive: true, min: 0.02, max: 2 }
     ),
-    baseLayers: requireFiniteNumber(raw.baseLayers, section, 'base layers', { integer: true, min: 1 }),
-    whiteLayers: requireFiniteNumber(raw.whiteLayers, section, 'white layers', { integer: true, min: 1 }),
-    whiteTDMm: requireFiniteNumber(raw.whiteTDMm, section, 'white transmission distance', { positive: true }),
+    baseLayers: requireFiniteNumber(raw.baseLayers, section, 'base layers', {
+      integer: true,
+      min: 1,
+      max: 200,
+    }),
+    whiteLayers: requireFiniteNumber(raw.whiteLayers, section, 'white layers', {
+      integer: true,
+      min: 1,
+      max: 200,
+    }),
+    whiteTDMm: requireFiniteNumber(raw.whiteTDMm, section, 'white transmission distance', {
+      positive: true,
+      max: 100,
+    }),
     useGrayFilament: requireBoolean(raw.useGrayFilament, section, 'gray filament toggle'),
-    grayLayers: requireFiniteNumber(raw.grayLayers, section, 'gray layers', { integer: true, min: 0 }),
-    grayTDMm: requireFiniteNumber(raw.grayTDMm, section, 'gray transmission distance', { positive: true }),
+    grayLayers: requireFiniteNumber(raw.grayLayers, section, 'gray layers', {
+      integer: true,
+      min: 0,
+      max: 200,
+    }),
+    grayTDMm: requireFiniteNumber(raw.grayTDMm, section, 'gray transmission distance', {
+      positive: true,
+      max: 100,
+    }),
     calibrationMode: requireEnum(raw.calibrationMode, VALID_CALIBRATION_MODES, section, 'calibration mode'),
     measuredSteps: requireFiniteNumberArray(raw.measuredSteps, section, 'measured steps'),
     measuredGraySteps:
@@ -336,8 +441,15 @@ function validateFilament(raw: unknown): FilamentConfig {
           ),
     calibratedRamps,
     activeRamps,
-    resolutionMm: requireFiniteNumber(raw.resolutionMm, section, 'resolution', { positive: true }),
-    curveSmoothing: requireFiniteNumber(raw.curveSmoothing, section, 'curve smoothing', { min: 0 }),
+    resolutionMm: requireFiniteNumber(raw.resolutionMm, section, 'resolution', {
+      positive: true,
+      min: 0.05,
+      max: 10,
+    }),
+    curveSmoothing: requireFiniteNumber(raw.curveSmoothing, section, 'curve smoothing', {
+      min: 0,
+      max: 10,
+    }),
     dithering: requireEnum(raw.dithering, VALID_DITHERING_MODES, section, 'dithering mode'),
     profileName: raw.profileName,
   };
@@ -349,12 +461,12 @@ function validateTone(raw: unknown): ToneConfig {
   }
   const section = 'tone settings';
   return {
-    brightness: requireFiniteNumber(raw.brightness, section, 'brightness'),
-    contrast: requireFiniteNumber(raw.contrast, section, 'contrast'),
-    gamma: requireFiniteNumber(raw.gamma, section, 'gamma', { positive: true }),
-    blackCrush: requireFiniteNumber(raw.blackCrush, section, 'black crush', { min: 0 }),
-    whiteClip: requireFiniteNumber(raw.whiteClip, section, 'white clip', { min: 0 }),
-    smoothing: requireFiniteNumber(raw.smoothing, section, 'smoothing', { min: 0 }),
+    brightness: requireFiniteNumber(raw.brightness, section, 'brightness', { min: -100, max: 100 }),
+    contrast: requireFiniteNumber(raw.contrast, section, 'contrast', { min: -100, max: 100 }),
+    gamma: requireFiniteNumber(raw.gamma, section, 'gamma', { positive: true, min: 0.1, max: 10 }),
+    blackCrush: requireFiniteNumber(raw.blackCrush, section, 'black crush', { min: 0, max: 100 }),
+    whiteClip: requireFiniteNumber(raw.whiteClip, section, 'white clip', { min: 0, max: 100 }),
+    smoothing: requireFiniteNumber(raw.smoothing, section, 'smoothing', { min: 0, max: 20 }),
     invert: requireBoolean(raw.invert, section, 'invert toggle'),
   };
 }
@@ -380,13 +492,7 @@ export function validateProjectConfig(parsed: unknown): ProjectConfigFile {
     throw new Error('Config is missing required sections (layout, panels, filament, tone).');
   }
 
-  if (
-    parsed.imageDataUrl !== null &&
-    parsed.imageDataUrl !== undefined &&
-    typeof parsed.imageDataUrl !== 'string'
-  ) {
-    throw new Error('Config embedded image data must be a valid data URL or null.');
-  }
+  const imageDataUrl = validateImageDataUrl(parsed.imageDataUrl);
 
   const layout = validateLayout(parsed.layout);
   const panels = validatePanels(parsed.panels);
@@ -396,7 +502,7 @@ export function validateProjectConfig(parsed: unknown): ProjectConfigFile {
   return {
     version: 1,
     savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : new Date().toISOString(),
-    imageDataUrl: parsed.imageDataUrl ?? null,
+    imageDataUrl,
     layout,
     panels,
     filament,
@@ -520,9 +626,20 @@ export function parseProjectConfig(jsonText: string): ProjectConfigFile {
  */
 export function loadImageFromDataUrl(dataUrl: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
+    let safeUrl: string | null;
+    try {
+      safeUrl = validateImageDataUrl(dataUrl);
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error('Invalid image data URL.'));
+      return;
+    }
+    if (!safeUrl) {
+      reject(new Error('Config embedded image data must be a valid data URL.'));
+      return;
+    }
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error('Could not decode embedded image from config.'));
-    img.src = dataUrl;
+    img.src = safeUrl;
   });
 }

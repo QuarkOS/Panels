@@ -41,6 +41,7 @@ export class ExportWorkerClient {
   private terminateWorker(): void {
     if (this.worker) {
       this.worker.onmessage = null;
+      this.worker.onmessageerror = null;
       this.worker.onerror = null;
       this.worker.terminate();
       this.worker = null;
@@ -169,6 +170,12 @@ export class ExportWorkerClient {
         if (jobId !== this.activeJobId) return;
         this.terminateWorker();
         params.onError(err.message || 'Export worker crashed');
+      };
+
+      worker.onmessageerror = () => {
+        if (jobId !== this.activeJobId) return;
+        this.terminateWorker();
+        params.onError('Export worker returned an unreadable message');
       };
 
       const request: ProtocolWorkerRequest = {

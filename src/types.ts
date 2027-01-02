@@ -48,6 +48,8 @@ export interface PanelConfig {
   cropBox: CropBox | null;
 }
 
+export const DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM = 0;
+
 export interface LayoutConfig {
   panelCount: number;
   panelWidthMm: number;

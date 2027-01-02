@@ -16,6 +16,7 @@ import {
   isTabConnectorStyle,
 } from '../lib/panelPlanning';
 import { PanelSwitcher } from './PanelSwitcher';
+import { handleTabListKeyDown } from './tablistKeyboard';
 
 interface PlatesPreviewProps {
   panels: PanelConfig[];
@@ -215,24 +216,28 @@ export function PlatesPreview({
           )}
           {isFaceDown && (
             <div className="segmented" role="tablist" aria-label="Plate view orientation">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!mirrorView}
-                className={`seg-btn ${!mirrorView ? 'active' : ''}`}
-                onClick={() => setMirrorView(false)}
-              >
-                Front view
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mirrorView}
-                className={`seg-btn ${mirrorView ? 'active' : ''}`}
-                onClick={() => setMirrorView(true)}
-              >
-                Print bed (mirrored)
-              </button>
+              {(
+                [
+                  { value: false, label: 'Front view' },
+                  { value: true, label: 'Print bed (mirrored)' },
+                ] as const
+              ).map((tab, idx) => {
+                const isSelected = mirrorView === tab.value;
+                return (
+                  <button
+                    key={tab.label}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    tabIndex={isSelected ? 0 : -1}
+                    className={`seg-btn ${isSelected ? 'active' : ''}`}
+                    onClick={() => setMirrorView(tab.value)}
+                    onKeyDown={(e) => handleTabListKeyDown(e, [false, true], idx, setMirrorView)}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

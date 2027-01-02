@@ -42,6 +42,7 @@
 }
 
 .brand-mark {
+  margin: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -487,13 +488,23 @@
 }
 
 .stage-mapping-select:focus {
-  outline: none;
   border-color: var(--text-dark);
 }
 
 .stage-mapping-select:focus-visible {
   outline: 2px solid var(--focus-ring-light);
   outline-offset: 2px;
+}
+
+.stage.stage-dark .stage-mapping-select:focus-visible {
+  outline-color: var(--focus-ring);
+}
+
+.stage-tabpanel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .stage.stage-dark .stage-mapping-select {
@@ -923,6 +934,7 @@ input[type='checkbox']:focus-visible,
 .preset-item:focus-visible,
 .cal-chip:focus-visible,
 .cal-var-toggle:focus-visible,
+.cal-ramp-select-btn:focus-visible,
 .collapsible-header:focus-visible,
 .link-inline:focus-visible,
 .project-menu-item:focus-visible,
@@ -930,10 +942,19 @@ input[type='checkbox']:focus-visible,
 .save-status-reset:focus-visible,
 .status-dismiss-btn:focus-visible,
 .action-toast-undo:focus-visible,
-.action-toast-dismiss:focus-visible,
-.cal-ramp-btn:focus-visible {
+.action-toast-dismiss:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+.relief-canvas-host:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -3px;
+}
+
+.input:focus-visible,
+.select:focus-visible {
+  border-color: var(--focus-ring);
 }
 
 .btn-light:focus-visible,
@@ -1269,10 +1290,12 @@ input[type='checkbox'] {
 }
 
 .link-inline {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   background: none;
   border: none;
   color: var(--text-light);
-  min-height: 24px;
   padding: 2px 4px;
   margin: -2px -4px;
   border-radius: 4px;
@@ -1306,12 +1329,43 @@ input[type='checkbox'] {
   padding: 18px;
 }
 
-.cal-panel h2 {
+.cal-panel h3 {
   margin: 0 0 8px;
   font-size: 15.5px;
   font-weight: 600;
   color: var(--text-light);
   letter-spacing: -0.015em;
+}
+
+.cal-ramp-row-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.cal-ramp-row-left input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cal-ramp-select-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  color: var(--text-light);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  border-radius: 4px;
 }
 
 .cal-panel p {
@@ -1434,21 +1488,6 @@ input[type='checkbox'] {
 .cal-ramp-row.selected {
   border-color: var(--accent-border);
   background: var(--accent-soft);
-}
-
-.cal-ramp-btn {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  background: none;
-  border: none;
-  padding: 2px 4px;
-  color: var(--text-light);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  text-align: left;
-  border-radius: 4px;
 }
 
 .cal-badge {
@@ -1799,7 +1838,7 @@ input[type='checkbox'] {
 
 .segmented-compact .seg-btn {
   min-height: 24px;
-  padding: 2px 8px;
+  padding: 3px 8px;
   font-size: 11.5px;
 }
 
@@ -1944,6 +1983,7 @@ input[type='checkbox'] {
 
 .plates-panel-switcher .seg-btn {
   min-height: 26px;
+  min-width: 24px;
   padding: 3px 9px;
 }
 
@@ -2032,7 +2072,7 @@ input[type='checkbox'] {
   font-weight: 600;
   letter-spacing: 0.01em;
   color: #ffffff;
-  background: rgba(220, 38, 38, 0.92);
+  background: rgba(185, 28, 28, 0.95);
   border: 1px solid rgba(254, 202, 202, 0.55);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
   pointer-events: none;
@@ -2403,6 +2443,7 @@ input[type='checkbox'] {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: 24px;
   margin-left: 4px;
   min-height: 24px;
   padding: 0 8px;

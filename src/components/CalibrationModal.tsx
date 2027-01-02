@@ -120,6 +120,7 @@ export function CalibrationModal({
 }: CalibrationModalProps) {
   const titleId = useId();
   const stepsIdPrefix = useId();
+  const setupIdPrefix = useId();
   const [draftFilamentParams, setDraftFilamentParams] = useState<DraftFilamentParams>(() => ({
     layerHeightMm: filament.layerHeightMm,
     initialLayerHeightMm: filament.initialLayerHeightMm,
@@ -795,7 +796,7 @@ export function CalibrationModal({
             </p>
           </div>
           <button type="button" className="btn" onClick={requestClose} aria-label="Close calibration">
-            <X size={16} />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 
@@ -828,31 +829,38 @@ export function CalibrationModal({
         <div className="cal-setup-bar">
           {(
             [
-              { label: 'Foreground (front)', value: foreground, onSelect: selectForeground },
-              { label: 'Background (backing)', value: background, onSelect: selectBackground },
+              { id: 'fg', label: 'Foreground (front)', value: foreground, onSelect: selectForeground },
+              { id: 'bg', label: 'Background (backing)', value: background, onSelect: selectBackground },
             ] as const
-          ).map((group) => (
-            <div key={group.label} className="cal-setup-group">
-              <span className="cal-setup-label">{group.label}</span>
-              <div className="cal-color-chips">
-                {COLOR_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className={`cal-chip ${group.value === opt.id ? 'active' : ''}`}
-                    aria-pressed={group.value === opt.id}
-                    onClick={() => group.onSelect(opt.id)}
-                  >
-                    <span className="cal-chip-dot" style={{ backgroundColor: opt.dot }} />
-                    <span>{opt.label}</span>
-                  </button>
-                ))}
+          ).map((group) => {
+            const groupLabelId = `${setupIdPrefix}-${group.id}`;
+            return (
+              <div key={group.label} className="cal-setup-group">
+                <span id={groupLabelId} className="cal-setup-label">{group.label}</span>
+                <div className="cal-color-chips" role="group" aria-labelledby={groupLabelId}>
+                  {COLOR_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`cal-chip ${group.value === opt.id ? 'active' : ''}`}
+                      aria-pressed={group.value === opt.id}
+                      onClick={() => group.onSelect(opt.id)}
+                    >
+                      <span
+                        className="cal-chip-dot"
+                        style={{ backgroundColor: opt.dot }}
+                        aria-hidden="true"
+                      />
+                      <span>{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
 
           <div className="cal-setup-group">
-            <span className="cal-setup-label">Variable layer height</span>
+            <span className="cal-setup-label" aria-hidden="true">Variable layer height</span>
             <button
               type="button"
               className={`cal-var-toggle ${draftFilament.variableLayerHeights ? 'active' : ''}`}
@@ -864,6 +872,7 @@ export function CalibrationModal({
               }
               aria-pressed={draftFilament.variableLayerHeights}
             >
+              <span className="sr-only">Variable layer height: </span>
               <strong>{draftFilament.variableLayerHeights ? 'On' : 'Off'}</strong>
               <span className="tabular">
                 {draftFilament.variableLayerHeights
@@ -877,9 +886,9 @@ export function CalibrationModal({
         <div className="calibration-grid">
           <section className="cal-panel">
             <div className="field-row" style={{ marginBottom: 8 }}>
-              <h2 style={{ margin: 0 }}>
+              <h3 style={{ margin: 0 }}>
                 1. {fgMeta.label} on {bgMeta.label}
-              </h2>
+              </h3>
               <span className={`cal-badge ${isActiveCalibrated ? 'ok' : ''}`}>
                 {isActiveCalibrated ? 'Calibrated' : 'Default curve'}
               </span>
@@ -924,7 +933,7 @@ export function CalibrationModal({
                       key={key}
                       className={`cal-ramp-row ${isSelected ? 'selected' : ''}`}
                     >
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer', flex: 1 }}>
+                      <div className="cal-ramp-row-left">
                         <input
                           type="checkbox"
                           checked={isChecked}
@@ -933,16 +942,16 @@ export function CalibrationModal({
                         />
                         <button
                           type="button"
-                          className="cal-ramp-btn"
-                          onClick={(e) => {
-                            e.preventDefault();
+                          className="cal-ramp-select-btn"
+                          aria-pressed={isSelected}
+                          onClick={() => {
                             setForeground(kFg);
                             setBackground(kBg);
                           }}
                         >
                           {COLOR_META[kFg].label} on {COLOR_META[kBg].label}
                         </button>
-                      </label>
+                      </div>
                       <span className={`cal-badge ${isCal ? 'ok' : ''}`}>
                         {isCal ? 'Calibrated' : 'Default'}
                       </span>
@@ -967,7 +976,7 @@ export function CalibrationModal({
           </section>
 
           <section className="cal-panel">
-            <h2>2. Sample photo &amp; save</h2>
+            <h3>2. Sample photo &amp; save</h3>
             <input
               ref={fileInputRef}
               type="file"

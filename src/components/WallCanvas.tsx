@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Upload } from 'lucide-react';
 import type {
   CropBox,
@@ -22,6 +22,7 @@ import {
 } from '../lib/panelPlanning';
 import { getSeamTooltip } from '../lib/connectorCopy';
 import { ErrorBoundary, ErrorFallbackCard } from './ErrorBoundary';
+import { handleTabListKeyDown } from './tablistKeyboard';
 
 const Preview3D = lazy(() => import('./Preview3D').then((m) => ({ default: m.Preview3D })));
 const CropCanvas = lazy(() => import('./CropCanvas').then((m) => ({ default: m.CropCanvas })));
@@ -92,6 +93,7 @@ export function WallCanvas({
   onBeginGesture,
   onEndGesture,
 }: WallCanvasProps) {
+  const viewTabsId = useId();
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRefs = useRef<Map<number, HTMLCanvasElement>>(new Map());
   const lastDrawnRef = useRef<Map<number, { canvas: HTMLCanvasElement; data: ImageData }>>(new Map());
@@ -303,6 +305,20 @@ export function WallCanvas({
   };
 
   const isDarkStage = viewMode !== 'wall';
+  const viewModeTabs: ReadonlyArray<{ id: ViewMode; label: string }> = [
+    { id: 'wall', label: 'Wall' },
+    { id: 'crop', label: 'Crop panels' },
+    { id: 'plates', label: 'Plates' },
+    { id: '3d', label: '3D' },
+  ];
+  const viewModeIds = viewModeTabs.map((t) => t.id);
+  const wallOverlayTabs: ReadonlyArray<{ id: WallOverlayMode; label: string }> = [
+    { id: 'simulated', label: 'Simulated' },
+    { id: 'layers', label: 'Layers' },
+    { id: 'source', label: 'Source' },
+  ];
+  const wallOverlayIds = wallOverlayTabs.map((t) => t.id);
+  const stagePanelId = `${viewTabsId}-stage-panel`;
 
   return (
     <main
@@ -322,42 +338,25 @@ export function WallCanvas({
           role="tablist"
           aria-label="View mode"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'wall'}
-            className={`seg-btn ${viewMode === 'wall' ? 'active' : ''}`}
-            onClick={() => onViewModeChange('wall')}
-          >
-            Wall
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'crop'}
-            className={`seg-btn ${viewMode === 'crop' ? 'active' : ''}`}
-            onClick={() => onViewModeChange('crop')}
-          >
-            Crop panels
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'plates'}
-            className={`seg-btn ${viewMode === 'plates' ? 'active' : ''}`}
-            onClick={() => onViewModeChange('plates')}
-          >
-            Plates
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === '3d'}
-            className={`seg-btn ${viewMode === '3d' ? 'active' : ''}`}
-            onClick={() => onViewModeChange('3d')}
-          >
-            3D
-          </button>
+          {viewModeTabs.map((tab, idx) => {
+            const isSelected = viewMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                id={`${viewTabsId}-tab-${tab.id}`}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                aria-controls={stagePanelId}
+                tabIndex={isSelected ? 0 : -1}
+                className={`seg-btn ${isSelected ? 'active' : ''}`}
+                onClick={() => onViewModeChange(tab.id)}
+                onKeyDown={(e) => handleTabListKeyDown(e, viewModeIds, idx, onViewModeChange)}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
 
         <div className="stage-meta tabular">
@@ -374,33 +373,25 @@ export function WallCanvas({
           </select>
           {viewMode === 'wall' && (
             <div className="segmented light" role="tablist" aria-label="Wall overlay">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={wallOverlay === 'simulated'}
-                className={`seg-btn ${wallOverlay === 'simulated' ? 'active' : ''}`}
-                onClick={() => onWallOverlayChange('simulated')}
-              >
-                Simulated
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={wallOverlay === 'layers'}
-                className={`seg-btn ${wallOverlay === 'layers' ? 'active' : ''}`}
-                onClick={() => onWallOverlayChange('layers')}
-              >
-                Layers
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={wallOverlay === 'source'}
-                className={`seg-btn ${wallOverlay === 'source' ? 'active' : ''}`}
-                onClick={() => onWallOverlayChange('source')}
-              >
-                Source
-              </button>
+              {wallOverlayTabs.map((tab, idx) => {
+                const isSelected = wallOverlay === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    tabIndex={isSelected ? 0 : -1}
+                    className={`seg-btn ${isSelected ? 'active' : ''}`}
+                    onClick={() => onWallOverlayChange(tab.id)}
+                    onKeyDown={(e) =>
+                      handleTabListKeyDown(e, wallOverlayIds, idx, onWallOverlayChange)
+                    }
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
           )}
           <span className="stage-dims-pill">
@@ -408,6 +399,13 @@ export function WallCanvas({
           </span>
         </div>
       </div>
+
+      <div
+        id={stagePanelId}
+        role="tabpanel"
+        aria-labelledby={`${viewTabsId}-tab-${viewMode}`}
+        className="stage-tabpanel"
+      >
 
       {viewMode === 'crop' ? (
         <ErrorBoundary
@@ -616,6 +614,7 @@ export function WallCanvas({
           </div>
         </div>
       )}
+      </div>
 
       {viewMode === 'wall' && wallOverlay === 'layers' && (
         <div className="layers-legend tabular" role="region" aria-label="Layers color scale">

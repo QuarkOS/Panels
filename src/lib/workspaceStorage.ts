@@ -1,4 +1,10 @@
-import type { FilamentConfig, LayoutConfig, PanelConfig, ToneConfig } from '../types';
+import {
+  DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM,
+  type FilamentConfig,
+  type LayoutConfig,
+  type PanelConfig,
+  type ToneConfig,
+} from '../types';
 
 const WORKSPACE_DB_NAME = 'panelforge_workspace_v1';
 const WORKSPACE_DB_VERSION = 1;
@@ -33,14 +39,14 @@ export function renderSourceToScaledCanvas(
   source: HTMLCanvasElement | HTMLImageElement,
   maxDim = 2400
 ): HTMLCanvasElement | null {
-  const srcW =
-    source instanceof HTMLCanvasElement
-      ? source.width
-      : source.naturalWidth || source.width;
-  const srcH =
-    source instanceof HTMLCanvasElement
-      ? source.height
-      : source.naturalHeight || source.height;
+  const isCanvas =
+    typeof HTMLCanvasElement !== 'undefined' && source instanceof HTMLCanvasElement;
+  const srcW = isCanvas
+    ? source.width
+    : (source as HTMLImageElement).naturalWidth || source.width;
+  const srcH = isCanvas
+    ? source.height
+    : (source as HTMLImageElement).naturalHeight || source.height;
   if (srcW <= 0 || srcH <= 0) return null;
 
   const scale = Math.min(1, maxDim / Math.max(1, Math.max(srcW, srcH)));
@@ -92,8 +98,15 @@ export function sourceToBlob(
     }
   });
 
-  sourceBlobCache.set(source, promise);
-  return promise;
+  const guardedPromise = promise.then((blob) => {
+    if (blob === null && sourceBlobCache.get(source) === guardedPromise) {
+      sourceBlobCache.delete(source);
+    }
+    return blob;
+  });
+
+  sourceBlobCache.set(source, guardedPromise);
+  return guardedPromise;
 }
 
 export function blobToImage(blob: Blob): Promise<HTMLImageElement> {
@@ -152,20 +165,55 @@ function openWorkspaceDb(): Promise<IDBDatabase> {
   });
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isValidPersistedPanel(value: unknown): value is PanelConfig {
+  if (!isPlainObject(value)) return false;
+  if (typeof value.id !== 'number' || !Number.isFinite(value.id)) return false;
+  if (typeof value.yOffsetMm !== 'number' || !Number.isFinite(value.yOffsetMm)) return false;
+  if (
+    value.heightMmOverride !== null &&
+    value.heightMmOverride !== undefined &&
+    (typeof value.heightMmOverride !== 'number' || !Number.isFinite(value.heightMmOverride))
+  ) {
+    return false;
+  }
+  if (value.cropBox !== null && value.cropBox !== undefined) {
+    if (!isPlainObject(value.cropBox)) return false;
+    const { x, y, w, h } = value.cropBox;
+    if (
+      typeof x !== 'number' ||
+      !Number.isFinite(x) ||
+      typeof y !== 'number' ||
+      !Number.isFinite(y) ||
+      typeof w !== 'number' ||
+      !Number.isFinite(w) ||
+      typeof h !== 'number' ||
+      !Number.isFinite(h)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function normalizePersistedDraft(raw: unknown): PersistedWorkspaceDraft | null {
-  if (!raw || typeof raw !== 'object') return null;
+  if (!isPlainObject(raw)) return null;
   const obj = raw as Partial<PersistedWorkspaceDraft>;
   if (
-    !obj.layout ||
+    !isPlainObject(obj.layout) ||
     !Array.isArray(obj.panels) ||
     obj.panels.length === 0 ||
-    !obj.filament ||
-    !obj.tone
+    !obj.panels.every(isValidPersistedPanel) ||
+    !isPlainObject(obj.filament) ||
+    !isPlainObject(obj.tone)
   ) {
     return null;
   }
 
-  const rawLayout = obj.layout;
+  const rawLayout = obj.layout as LayoutConfig;
   const pocketDepthMm = rawLayout.connectorPocketDepthMm ?? 2.2;
   const proudMm = rawLayout.connectorProudMm ?? 0.6;
   const rawStyle = rawLayout.connectorStyle;
@@ -184,7 +232,8 @@ export function normalizePersistedDraft(raw: unknown): PersistedWorkspaceDraft |
     connectorPocketDepthMm: pocketDepthMm,
     connectorProudMm: proudMm,
     connectorRibHeightMm: rawLayout.connectorRibHeightMm ?? pocketDepthMm + proudMm,
-    connectorElephantFootMm: rawLayout.connectorElephantFootMm ?? 0.15,
+    connectorElephantFootMm:
+      rawLayout.connectorElephantFootMm ?? DEFAULT_CONNECTOR_ELEPHANT_FOOT_MM,
     seamContentAware: rawLayout.seamContentAware ?? true,
     seamSearchWindowMm: rawLayout.seamSearchWindowMm ?? 10,
     seamShiplap: rawLayout.seamShiplap ?? true,
@@ -193,7 +242,7 @@ export function normalizePersistedDraft(raw: unknown): PersistedWorkspaceDraft |
     seamDarkEdgeThreshold: rawLayout.seamDarkEdgeThreshold ?? 0.35,
   };
 
-  const rawFilament = obj.filament;
+  const rawFilament = obj.filament as FilamentConfig;
   const filament: FilamentConfig = {
     ...rawFilament,
     initialLayerHeightMm: rawFilament.initialLayerHeightMm ?? rawFilament.layerHeightMm ?? 0.08,

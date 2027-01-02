@@ -44,7 +44,7 @@ function shallowEqualRecord(a: object, b: object): boolean {
   const bKeys = Object.keys(bRec);
   if (aKeys.length !== bKeys.length) return false;
   for (const key of aKeys) {
-    if (aRec[key] !== bRec[key]) return false;
+    if (!Object.prototype.hasOwnProperty.call(bRec, key) || aRec[key] !== bRec[key]) return false;
   }
   return true;
 }
@@ -84,18 +84,24 @@ export function areSnapshotsEqual(a: WorkspaceSnapshot, b: WorkspaceSnapshot): b
   return true;
 }
 
+function appendBounded(
+  stack: WorkspaceSnapshot[],
+  item: WorkspaceSnapshot,
+  maxSteps: number
+): WorkspaceSnapshot[] {
+  if (!Number.isFinite(maxSteps) || maxSteps <= 0) return [];
+  const limit = Math.floor(maxSteps);
+  return stack.length >= limit ? [...stack.slice(stack.length - limit + 1), item] : [...stack, item];
+}
+
 export function pushHistory(
   history: HistoryState,
   snapshot: WorkspaceSnapshot,
   maxSteps = MAX_HISTORY_STEPS
 ): HistoryState {
   const cloned = cloneSnapshot(snapshot);
-  const nextPast =
-    history.past.length >= maxSteps
-      ? [...history.past.slice(history.past.length - maxSteps + 1), cloned]
-      : [...history.past, cloned];
   return {
-    past: nextPast,
+    past: appendBounded(history.past, cloned, maxSteps),
     future: [],
   };
 }
@@ -111,14 +117,10 @@ export function undoHistory(
   const restored = cloneSnapshot(history.past[history.past.length - 1]);
   const nextPast = history.past.slice(0, -1);
   const currentCloned = cloneSnapshot(current);
-  const nextFuture =
-    history.future.length >= maxSteps
-      ? [...history.future.slice(history.future.length - maxSteps + 1), currentCloned]
-      : [...history.future, currentCloned];
   return {
     history: {
       past: nextPast,
-      future: nextFuture,
+      future: appendBounded(history.future, currentCloned, maxSteps),
     },
     restored,
   };
@@ -135,13 +137,9 @@ export function redoHistory(
   const restored = cloneSnapshot(history.future[history.future.length - 1]);
   const nextFuture = history.future.slice(0, -1);
   const currentCloned = cloneSnapshot(current);
-  const nextPast =
-    history.past.length >= maxSteps
-      ? [...history.past.slice(history.past.length - maxSteps + 1), currentCloned]
-      : [...history.past, currentCloned];
   return {
     history: {
-      past: nextPast,
+      past: appendBounded(history.past, currentCloned, maxSteps),
       future: nextFuture,
     },
     restored,

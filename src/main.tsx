@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary, ErrorFallbackCard } from './components/ErrorBoundary';
 import { clearCalibrationProfile } from './lib/calibration';
+import { clearWorkspaceDraft } from './lib/workspaceStorage';
 import { initPanelsWasm } from './lib/wasm/panelsWasm';
 import './index.css';
 
@@ -26,8 +27,12 @@ function Root() {
             } catch {
               // Ignore storage errors during crash recovery
             }
-            setResetKey((k) => k + 1);
-            reset();
+            clearWorkspaceDraft()
+              .catch(() => undefined)
+              .finally(() => {
+                setResetKey((k) => k + 1);
+                reset();
+              });
           }}
         />
       )}
