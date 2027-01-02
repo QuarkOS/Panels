@@ -481,7 +481,7 @@ export function Inspector({
                       if (preset) onApplyStaggerPreset(preset);
                     }}
                   >
-                    <option value="">Apply stagger preset…</option>
+                    <option value="">Choose preset…</option>
                     <option value="reference6">Reference</option>
                     <option value="wave">Wave</option>
                     <option value="alternating">Alternate</option>
@@ -573,9 +573,9 @@ export function Inspector({
                           })
                         }
                       >
-                        <option value="wall">Wall-locked (continuous)</option>
-                        <option value="boxes">Custom panel boxes</option>
-                        <option value="panel">Panel-locked (repeat)</option>
+                        <option value="wall">Wall-locked</option>
+                        <option value="boxes">Custom boxes</option>
+                        <option value="panel">Panel-locked</option>
                       </select>
                     )}
                   </Field>
@@ -855,7 +855,7 @@ export function Inspector({
                           onClick={() => setAdvancedSeamsOpen((v) => !v)}
                           aria-expanded={advancedSeamsOpen}
                         >
-                          <span>Advanced seam &amp; connector tuning</span>
+                          <span>Seam &amp; connector tuning</span>
                           {advancedSeamsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                         </button>
                         {advancedSeamsOpen && (
@@ -865,7 +865,7 @@ export function Inspector({
                               help={
                                 <HelpTip
                                   label="Connector fit clearance"
-                                  text="Extra gap around each connector so parts slide together cleanly without forcing. Increase if joints feel too tight."
+                                  text="Gap around connectors for sliding fit. Increase if joints feel tight."
                                 />
                               }
                               value={`${layout.connectorClearanceMm.toFixed(2)} mm`}
@@ -892,7 +892,7 @@ export function Inspector({
                                   help={
                                     <HelpTip
                                       label="Seam pull-tight preload"
-                                      text="Draws neighboring panel sections slightly closer as the key seats, closing hairline gaps along the seam."
+                                      text="Pulls adjacent sections together as the key seats to close seam gaps."
                                     />
                                   }
                                   value={`${(layout.connectorDrawMm ?? 0.15).toFixed(2)} mm`}
@@ -917,7 +917,7 @@ export function Inspector({
                                   help={
                                     <HelpTip
                                       label="Pocket depth"
-                                      text="How deeply the connector slot is recessed into the back of each panel section."
+                                      text="Depth of the connector recess in the panel back."
                                     />
                                   }
                                   value={`${connGeom.pocketDepthMm.toFixed(2)} mm (${connGeom.pocketDepthLayers}L)`}
@@ -947,7 +947,7 @@ export function Inspector({
                                   help={
                                     <HelpTip
                                       label="Key raised height"
-                                      text="How far the connector key stands above the back pocket to add stiffness across the joint."
+                                      text="Height the key protrudes past the pocket for joint stiffness."
                                     />
                                   }
                                   value={`${connGeom.proudMm.toFixed(2)} mm`}
@@ -980,7 +980,7 @@ export function Inspector({
                                   <span>Estimated plate shrinkage</span>
                                   <HelpTip
                                     label="Estimated plate shrinkage"
-                                    text="Built-in allowance for slight plastic cooling shrinkage along each plate edge so tabs stay aligned across seams."
+                                    text="Cooling shrinkage allowance along plate edges to keep tabs aligned."
                                   />
                                 </span>
                                 <span>{TAB_PLATE_SHRINKAGE_PER_SIDE_MM.toFixed(3)} mm/side</span>
@@ -991,7 +991,7 @@ export function Inspector({
                               help={
                                 <HelpTip
                                   label="First-layer seam chamfer"
-                                  text="Slightly bevels the bottom print edge along seams so first-layer squish (elephant foot) does not stop panels from meeting flush."
+                                  text="Bevels the bottom seam edge so elephant foot won't block flush joints."
                                 />
                               }
                               value={`${(layout.connectorElephantFootMm ?? 0).toFixed(2)} mm`}
@@ -1016,7 +1016,7 @@ export function Inspector({
                                 <span>Content-aware seam placement</span>
                                 <HelpTip
                                   label="Content-aware seam placement"
-                                  text="Nudges split lines toward darker or quieter regions of the image instead of cutting across bright detail."
+                                  text="Shifts split lines into darker, quieter image areas."
                                 />
                               </span>
                               <input
@@ -1051,7 +1051,7 @@ export function Inspector({
                                 <span>Stepped backing overlap</span>
                                 <HelpTip
                                   label="Stepped backing overlap"
-                                  text="Adds a stepped shiplap lip along the black backing joint so light cannot leak through the seam from behind."
+                                  text="Shiplap lip on the black backing to block light leaks at seams."
                                 />
                               </span>
                               <input
@@ -1065,7 +1065,7 @@ export function Inspector({
                                 <span>Darken seam edges</span>
                                 <HelpTip
                                   label="Darken seam edges"
-                                  text="Darkens a narrow strip along each seam in bright areas so the physical split blends in."
+                                  text="Darkens a thin strip along bright seams so splits blend in."
                                 />
                               </span>
                               <input
@@ -1166,7 +1166,7 @@ export function Inspector({
                             <span>Backing &amp; raised pad</span>
                             <HelpTip
                               label="Backing & raised pad"
-                              text="Solid black backing thickness plus any local raised pad added around connector slots so pockets stay deep enough."
+                              text="Black backing thickness plus local raised pad around connector slots."
                             />
                           </span>
                           <strong>
@@ -1181,7 +1181,7 @@ export function Inspector({
                             <span>Minimum black floor</span>
                             <HelpTip
                               label="Minimum black floor"
-                              text="Minimum solid black plastic remaining behind the artwork under connector pockets to stop light from bleeding through."
+                              text="Minimum solid black layer under pockets to prevent light bleed."
                             />
                           </span>
                           <strong>{connGeom.minBlackFloorMm.toFixed(2)} mm min</strong>
@@ -1191,7 +1191,7 @@ export function Inspector({
                             <span>Extra connector filament</span>
                             <HelpTip
                               label="Extra connector filament"
-                              text="Estimated extra height and black filament added by the raised connector pads around seam pockets."
+                              text="Extra height and black filament added by raised connector pads."
                             />
                           </span>
                           <strong>
@@ -1357,15 +1357,10 @@ export function Inspector({
                 onClick={onExportAllZip}
                 disabled={isExporting}
                 style={{ padding: '0 6px' }}
-                title="Flat ZIP of individual per-segment .3MF files for manual slicer layout"
+                title="Individual segment .3MF files for manual slicer layout"
               >
                 Flat .zip
               </button>
-            </div>
-            <div className="export-format-note">
-              {panels.length > 1
-                ? 'Bundle = 1 multi-plate .3MF/panel · Flat = unbundled segment files'
-                : '.3MF = all plates in 1 project · Flat = unbundled segment files'}
             </div>
           </div>
         )}

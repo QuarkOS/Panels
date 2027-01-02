@@ -24,7 +24,6 @@ interface WizardStep {
   readonly shortLabel: string;
   readonly title: string;
   readonly subtitle: string;
-  readonly actionSummary?: string;
   readonly details?: readonly string[];
 }
 
@@ -33,55 +32,47 @@ const WIZARD_STEPS: readonly WizardStep[] = [
     id: 'choose-path',
     shortLabel: 'Start',
     title: 'Choose how to start',
-    subtitle: 'Pick the fastest starting path for your multi-panel 3D wall art.',
+    subtitle: 'Start with your art, presets, or custom calibration.',
   },
   {
     id: 'orientation-layers',
     shortLabel: 'Orientation',
     title: 'Orientation & layers',
-    subtitle: 'Configure how your filament layers stack in the Print tab.',
-    actionSummary:
-      'Open the Print tab to choose Face-down Smooth PEI (AMS) or Face-up Layered relief, adjust Layer heights, and optionally enable Mid-Gray Filament (Slot 3).',
+    subtitle: 'Set print orientation and layer heights in the Print tab.',
     details: [
-      'Face-down · Smooth PEI (AMS) delivers a satin flat front face with flush multi-color layers.',
-      'Face-up · Layered relief builds tactile 3D surface depth from bottom to top.',
-      'Enable Mid-Gray Filament (Slot 3) for smoother midtone transitions across 3 filaments.',
+      'Face-down (AMS): smooth flat PEI front.',
+      'Face-up: tactile 3D layered relief.',
+      'Optional: enable Mid-Gray (Slot 3) for smoother midtones.',
     ],
   },
   {
     id: 'print-swatches',
     shortLabel: 'Swatches',
     title: 'Print calibration swatches',
-    subtitle: 'Print physical ramp swatches with your exact spools and nozzle.',
-    actionSummary:
-      'Download and print the calibration swatches for your filament setup so Panel can measure real translucency.',
+    subtitle: 'Print physical ramp swatches with your exact spools.',
     details: [
-      '2-color (Black & White): print White on Black.',
-      '3-color with Mid-Gray: print all 6 pairs — White on Gray, Gray on Black, White on Black, Gray on White, Black on White, and Black on Gray.',
+      '2-color: print White on Black.',
+      '3-color (with Gray): print all 6 pairs — White on Gray, Gray on Black, White on Black, Gray on White, Black on White, Black on Gray.',
     ],
   },
   {
     id: 'photo-sample',
     shortLabel: 'Sample',
     title: 'Photo-sample on White A4 paper',
-    subtitle: 'Capture your printed swatches under even light for accurate tone mapping.',
-    actionSummary:
-      'Rest each swatch flat on white A4 paper, paste (Ctrl+V) or upload the photo in Calibrate filament, drag the two endpoints across the ramp, and click Auto-calibrate vs A4.',
+    subtitle: 'Photograph each swatch flat on white A4 paper under even light.',
     details: [
-      'White A4 paper gives Panel a neutral reflectance reference so lighting stays consistent.',
-      'Drag the start and end handles cleanly across the stepped ramp before running Auto-calibrate vs A4.',
+      'Paste (Ctrl+V) or upload the photo in Calibrate filament.',
+      'Drag the endpoints across the ramp and click Auto-calibrate vs A4.',
     ],
   },
   {
     id: 'activate-export',
     shortLabel: 'Export',
-    title: 'Activate palettes, save & export',
-    subtitle: 'Lock in your measured palette and export ready-to-slice plates.',
-    actionSummary:
-      'Check the calibrated ramps in Active palettes, enter a profile name, click Save & apply, then frame your artwork and click Export .3MF.',
+    title: 'Save palette & export',
+    subtitle: 'Apply your measured palette and export ready-to-slice plates.',
     details: [
-      'Enable every calibrated ramp pair you want Panel to use in Active palettes.',
-      'Refine framing across Wall, Crop panels, Plates, and 3D views before clicking Export .3MF in the top bar.',
+      'Enable calibrated ramps in Active palettes, name your profile, and click Save & apply.',
+      'Frame your art across Wall, Crop, Plates, and 3D views, then click Export .3MF.',
     ],
   },
 ];
@@ -119,7 +110,7 @@ export function GuideModal({
         <div>
           <h2 id={titleId} className="modal-title-with-icon">
             <BookOpen size={17} aria-hidden="true" />
-            <span>Panel Workflow &amp; Calibration Guide</span>
+            <span>Panel Guide</span>
           </h2>
           <p className="guide-progress-label tabular">
             Step {stepIndex + 1} of {totalSteps} — {currentStep.title}
@@ -183,12 +174,9 @@ export function GuideModal({
                   <Upload size={18} />
                 </span>
                 <span className="guide-path-body">
-                  <span className="guide-path-title">
-                    Start with nothing (blank / upload your own)
-                  </span>
+                  <span className="guide-path-title">Upload your own image</span>
                   <span className="guide-path-desc">
-                    Clear the sample artwork and open the image picker so you can upload or paste
-                    (Ctrl+V) your own image immediately.
+                    Clear the sample and upload or paste (Ctrl+V) your artwork.
                   </span>
                 </span>
                 <ArrowRight size={15} className="guide-path-arrow" aria-hidden="true" />
@@ -209,10 +197,9 @@ export function GuideModal({
                   <Sparkles size={18} />
                 </span>
                 <span className="guide-path-body">
-                  <span className="guide-path-title">Start with our presets &amp; calibrations</span>
+                  <span className="guide-path-title">Start with presets</span>
                   <span className="guide-path-desc">
-                    Apply our ready-to-print Standard White PLA preset &amp; curve so you can frame,
-                    preview, and export right away without calibrating.
+                    Use the Standard White PLA preset to frame and export right away.
                   </span>
                 </span>
                 <ArrowRight size={15} className="guide-path-arrow" aria-hidden="true" />
@@ -227,10 +214,9 @@ export function GuideModal({
                   <SlidersHorizontal size={18} />
                 </span>
                 <span className="guide-path-body">
-                  <span className="guide-path-title">Calibrate yourself</span>
+                  <span className="guide-path-title">Calibrate your filament</span>
                   <span className="guide-path-desc">
-                    Walk step-by-step through orientation, printing calibration swatches, A4
-                    photo-sampling, and saving your custom filament palette.
+                    Print swatches and photo-sample your exact spools in 4 steps.
                   </span>
                 </span>
                 <ArrowRight size={15} className="guide-path-arrow" aria-hidden="true" />
@@ -246,9 +232,6 @@ export function GuideModal({
               <h3>{currentStep.title}</h3>
               <p className="guide-step-card-sub">{currentStep.subtitle}</p>
             </div>
-            {currentStep.actionSummary && (
-              <p className="guide-step-action">{currentStep.actionSummary}</p>
-            )}
             {currentStep.details && currentStep.details.length > 0 && (
               <ul className="guide-step-bullets">
                 {currentStep.details.map((detail) => (

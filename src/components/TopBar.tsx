@@ -188,10 +188,10 @@ export function TopBar({
           type="button"
           className="btn"
           onClick={onUploadClick}
-          title="Upload an image or press Ctrl+V anywhere to paste"
+          title="Upload image or paste (Ctrl+V)"
         >
           <Upload size={14} aria-hidden="true" />
-          <span>Load image</span>
+          <span>Upload</span>
         </button>
         <div className="topbar-menu-wrap" ref={projectMenuWrapRef}>
           <button
@@ -213,7 +213,7 @@ export function TopBar({
             }}
             aria-haspopup="menu"
             aria-expanded={projectMenuOpen}
-            title="Save or import project configuration"
+            title="Project config"
           >
             <FolderOpen size={14} aria-hidden="true" />
             <span>Project</span>
@@ -235,7 +235,7 @@ export function TopBar({
                 onClick={() => runProjectAction(onSaveConfig)}
               >
                 <Save size={14} aria-hidden="true" />
-                <span>Save config (.json)</span>
+                <span>Save config</span>
               </button>
               <button
                 type="button"
@@ -244,7 +244,7 @@ export function TopBar({
                 onClick={() => runProjectAction(onImportConfigClick)}
               >
                 <FolderOpen size={14} aria-hidden="true" />
-                <span>Import config (.json)</span>
+                <span>Import config</span>
               </button>
               {onOpenAiPrompt && (
                 <>
@@ -256,7 +256,7 @@ export function TopBar({
                     onClick={() => runProjectAction(onOpenAiPrompt)}
                   >
                     <Sparkles size={14} aria-hidden="true" />
-                    <span>AI Art Prompts</span>
+                    <span>AI Prompt</span>
                   </button>
                 </>
               )}
@@ -311,9 +311,9 @@ export function TopBar({
             aria-live="polite"
             title={
               saveStatus === 'unavailable'
-                ? saveError || 'Local IndexedDB storage is unavailable. Changes will not persist across reload.'
+                ? saveError || 'Local storage unavailable — changes will not persist.'
                 : saveStatus === 'restored'
-                  ? 'Your previous draft was restored automatically from local browser storage.'
+                  ? 'Restored previous draft from browser storage.'
                   : undefined
             }
           >
@@ -347,7 +347,7 @@ export function TopBar({
               type="button"
               className="btn btn-cancel"
               onClick={onCancelExport}
-              title="Cancel active export"
+              title="Cancel export"
             >
               <X size={14} />
               <span>Cancel</span>
@@ -360,7 +360,7 @@ export function TopBar({
                 type="button"
                 className="btn"
                 onClick={onOpenGuide}
-                title="Open Panel workflow & calibration guide"
+                title="Workflow & calibration guide"
               >
                 <HelpCircle size={14} aria-hidden="true" />
                 <span>Guide</span>
@@ -405,7 +405,7 @@ export function TopBar({
                   <div className="export-option-head">
                     <span className="export-option-title">
                       {isMultiPanel
-                        ? `All ${panelCount} panels — Multi-plate .3MF bundle (.zip)`
+                        ? `All ${panelCount} panels (.3MF bundle)`
                         : `Multi-plate .3MF (${firstPlates} plates)`}
                     </span>
                     <span className="export-option-badge">
@@ -414,8 +414,8 @@ export function TopBar({
                   </div>
                   <p className="export-option-desc">
                     {isMultiPanel
-                      ? 'Per-panel multi-plate .3MF projects bundled in a .zip — open each panel directly in Bambu Studio or OrcaSlicer.'
-                      : 'Single multi-plate .3MF project with all panel segments and connectors pre-arranged.'}
+                      ? 'One multi-plate .3MF per panel, ready for your slicer.'
+                      : 'All segments and connectors pre-arranged on plates.'}
                   </p>
                 </button>
 
@@ -432,7 +432,7 @@ export function TopBar({
                     <span className="export-option-badge">.3mf</span>
                   </div>
                   <p className="export-option-desc">
-                    Multi-plate .3MF project for the currently selected panel only.
+                    Selected panel only, ready to slice.
                   </p>
                 </button>
 
@@ -443,11 +443,11 @@ export function TopBar({
                   onClick={() => runExport(onExportAllZip)}
                 >
                   <div className="export-option-head">
-                    <span className="export-option-title">Flat segment archive (.zip)</span>
+                    <span className="export-option-title">Flat segment archive</span>
                     <span className="export-option-badge">.zip</span>
                   </div>
                   <p className="export-option-desc">
-                    Unbundled individual segment .3MF files in one .zip for manual slicer plate layout.
+                    Individual segment .3MF files for manual layout.
                   </p>
                 </button>
 
@@ -459,12 +459,12 @@ export function TopBar({
                 >
                   <div className="export-option-head">
                     <span className="export-option-title">
-                      Panel P{selectedPanelNumber} — Layered vectors (.svg)
+                      Panel P{selectedPanelNumber} — Layered vectors
                     </span>
                     <span className="export-option-badge">.svg</span>
                   </div>
                   <p className="export-option-desc">
-                    Smoothed 2D vector contours for the selected panel.
+                    2D vector contours for the selected panel.
                   </p>
                 </button>
               </div>

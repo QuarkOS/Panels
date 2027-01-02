@@ -476,15 +476,14 @@ export function AiPromptModal({ panelCount, onClose }: AiPromptModalProps) {
         <div>
           <h2 id={titleId} className="modal-title-with-icon">
             <Sparkles size={17} aria-hidden="true" />
-            <span>AI Art Prompt Builder</span>
+            <span>AI Prompt Builder</span>
           </h2>
           <p>
-            Tailored for your current{' '}
+            For your{' '}
             <strong className="tabular">
               {panelCount === 1 ? '1-panel' : `${panelCount}-panel`}
             </strong>{' '}
-            layout. Mix styles below, copy the prompt, then drop or paste (<code>Ctrl+V</code>)
-            the generated image onto the wall.
+            layout — copy, generate, then paste (<code>Ctrl+V</code>) onto the wall.
           </p>
         </div>
         <button
@@ -508,19 +507,19 @@ export function AiPromptModal({ panelCount, onClose }: AiPromptModalProps) {
 
         <div className="prompt-controls-stack">
           <ChipRadioGroup
-            label="Composition Flow"
+            label="Composition"
             options={AI_COMPOSITION_OPTIONS}
             value={composition}
             onChange={setComposition}
           />
           <ChipRadioGroup
-            label="Visual Style"
+            label="Style"
             options={AI_STYLE_OPTIONS}
             value={style}
             onChange={setStyle}
           />
           <ChipRadioGroup
-            label="Contrast & Tones"
+            label="Contrast"
             options={AI_CONTRAST_OPTIONS}
             value={contrast}
             onChange={setContrast}
@@ -528,7 +527,7 @@ export function AiPromptModal({ panelCount, onClose }: AiPromptModalProps) {
 
           <div className="prompt-control-group">
             <label htmlFor={subjectId} className="prompt-group-label">
-              Subject / Motif (optional)
+              Subject (optional)
             </label>
             <div className="prompt-subject-row">
               <input
@@ -537,7 +536,7 @@ export function AiPromptModal({ panelCount, onClose }: AiPromptModalProps) {
                 className="prompt-subject-input"
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
-                placeholder="e.g. mountain ridge, koi fish, origami cranes..."
+                placeholder="e.g. mountain ridge, koi fish, origami cranes"
               />
               {subject.length > 0 && (
                 <button
@@ -555,10 +554,7 @@ export function AiPromptModal({ panelCount, onClose }: AiPromptModalProps) {
 
         <section className="prompt-card" aria-label="Assembled AI prompt">
           <div className="prompt-card-head">
-            <div>
-              <h3>Live Assembled Prompt</h3>
-              <p>Updates automatically as you toggle composition, style, contrast, or subject.</p>
-            </div>
+            <h3>Prompt</h3>
             <button
               type="button"
               className={`btn ${copied ? 'btn-copied' : 'btn-primary'}`}
@@ -580,8 +576,7 @@ export function AiPromptModal({ panelCount, onClose }: AiPromptModalProps) {
           <pre className="prompt-code-box">{assembledPrompt}</pre>
           {copyError && (
             <p className="prompt-copy-fallback" role="alert">
-              Clipboard access is blocked in this browser. Select the prompt text above and press{' '}
-              <code>Ctrl+C</code>.
+              Clipboard blocked — select text above and press <code>Ctrl+C</code>.
             </p>
           )}
         </section>

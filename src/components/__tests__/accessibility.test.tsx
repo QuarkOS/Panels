@@ -383,7 +383,7 @@ describe('Accessibility & keyboard invariants', () => {
       expect(html).toContain('role="dialog"');
       expect(html).toContain('aria-modal="true"');
       expect(html).toContain('aria-labelledby=');
-      expect(html).toContain('AI Art Prompt Builder');
+      expect(html).toContain('AI Prompt Builder');
       expect(html).toContain('6-panel');
       expect(html).toContain('role="img"');
       expect(html).toContain('Live monochrome preview of 6 vertical wall panels');
@@ -393,7 +393,7 @@ describe('Accessibility & keyboard invariants', () => {
       expect(html).toContain('Continuous Cross-Panel Thread');
       expect(html).toContain('Chiaroscuro / Rim Light');
       expect(html).toContain('Sculpted Mid-Gray Depth');
-      expect(html).toContain('Subject / Motif (optional)');
+      expect(html).toContain('Subject (optional)');
       expect(html).toContain('aria-label="Close AI prompt builder"');
       expect(html).toContain('role="status"');
       expect(html).toContain('aria-live="polite"');
@@ -418,9 +418,9 @@ describe('Accessibility & keyboard invariants', () => {
       expect(step1Html).toContain('aria-labelledby=');
       expect(step1Html).toContain('Step 1 of 5');
       expect(step1Html).toContain('aria-current="step"');
-      expect(step1Html).toContain('Start with nothing (blank / upload your own)');
-      expect(step1Html).toContain('Start with our presets &amp; calibrations');
-      expect(step1Html).toContain('Calibrate yourself');
+      expect(step1Html).toContain('Upload your own image');
+      expect(step1Html).toContain('Start with presets');
+      expect(step1Html).toContain('Calibrate your filament');
       expect(step1Html).toContain('aria-label="Close guide"');
       expect(step1Html).toContain('role="status"');
 
@@ -460,7 +460,7 @@ describe('Accessibility & keyboard invariants', () => {
         <GuideModal onClose={() => {}} onOpenCalibration={() => {}} initialStep={4} />
       );
       expect(step5Html).toContain('Step 5 of 5');
-      expect(step5Html).toContain('Activate palettes, save &amp; export');
+      expect(step5Html).toContain('Save palette &amp; export');
       expect(step5Html).toContain('Save &amp; apply');
       expect(step5Html).toContain('Export .3MF');
       expect(step5Html).toContain('Calibrate filament');
