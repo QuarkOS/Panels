@@ -10,10 +10,12 @@ import type {
   RampPairKey,
 } from '../types';
 import {
+  ALL_RAMP_PAIR_KEYS,
   buildDualBackingPalette,
   FILAMENT_PRESETS,
   getActiveRampKeys,
   getLayerHeightSchedule,
+  RAMP_PAIR_LABELS,
   setGrayFilamentEnabled,
   toggleActiveRampKey,
 } from '../lib/calibration';
@@ -324,24 +326,23 @@ export function InspectorPrintTab({
             <span className="field-label">Active palettes</span>
             <span className="field-value tabular">{palette.length} tones</span>
           </div>
-          <div className="preset-row">
-            {(
-              [
-                { key: 'white-on-black' as RampPairKey, label: 'W / Black' },
-                { key: 'white-on-gray' as RampPairKey, label: 'W / Gray' },
-                { key: 'gray-on-black' as RampPairKey, label: 'G / Black' },
-              ]
-            ).map((item) => {
-              const isOn = activeRampKeys.includes(item.key);
+          <div className={`preset-row ${usesGray ? '' : 'cols-2'}`}>
+            {(usesGray
+              ? ALL_RAMP_PAIR_KEYS
+              : (['white-on-black', 'black-on-white'] as readonly RampPairKey[])
+            ).map((key) => {
+              const isOn = activeRampKeys.includes(key);
+              const meta = RAMP_PAIR_LABELS[key];
               return (
                 <button
-                  key={item.key}
+                  key={key}
                   type="button"
                   className={`preset-item ${isOn ? 'active' : ''}`}
                   aria-pressed={isOn}
-                  onClick={() => onFilamentChange(toggleActiveRampKey(filament, item.key))}
+                  title={meta.full}
+                  onClick={() => onFilamentChange(toggleActiveRampKey(filament, key))}
                 >
-                  {item.label}
+                  {meta.short}
                 </button>
               );
             })}

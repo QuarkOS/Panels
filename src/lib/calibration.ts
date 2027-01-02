@@ -250,16 +250,44 @@ export function computeTheoreticalCurve(
   return normalizeCurveMonotonic(curve);
 }
 
+export const ALL_RAMP_PAIR_KEYS: readonly RampPairKey[] = [
+  'white-on-gray',
+  'gray-on-black',
+  'white-on-black',
+  'gray-on-white',
+  'black-on-white',
+  'black-on-gray',
+];
+
+export const RAMP_PAIR_LABELS: Record<RampPairKey, { full: string; short: string }> = {
+  'white-on-gray': { full: 'White on Gray', short: 'W / Gray' },
+  'gray-on-black': { full: 'Gray on Black', short: 'G / Black' },
+  'white-on-black': { full: 'White on Black', short: 'W / Black' },
+  'gray-on-white': { full: 'Gray on White', short: 'G / White' },
+  'black-on-white': { full: 'Black on White', short: 'B / White' },
+  'black-on-gray': { full: 'Black on Gray', short: 'B / Gray' },
+};
+
+export function isDescendingRampPair(key: RampPairKey): boolean {
+  return key === 'gray-on-white' || key === 'black-on-white' || key === 'black-on-gray';
+}
+
 /**
- * Clamp and enforce non-decreasing order on a brightness curve.
+ * Clamp and enforce monotonic order on a brightness curve.
+ * Defaults to ascending (non-decreasing) for light-on-dark ramps; pass `'descending'`
+ * for dark-on-light ramps such as black-on-white, black-on-gray, and gray-on-white.
  */
-export function normalizeCurveMonotonic(steps: number[]): number[] {
-  if (steps.length === 0) return [0, 1];
+export function normalizeCurveMonotonic(
+  steps: number[],
+  direction: 'ascending' | 'descending' = 'ascending'
+): number[] {
+  if (steps.length === 0) return direction === 'descending' ? [1, 0] : [0, 1];
   const out: number[] = [];
-  let prev = 0;
+  let prev = direction === 'descending' ? 1 : 0;
   for (let i = 0; i < steps.length; i++) {
     const val = Math.max(0, Math.min(1, Number.isFinite(steps[i]) ? steps[i] : prev));
-    const clamped = i === 0 ? val : Math.max(prev, val);
+    const clamped =
+      i === 0 ? val : direction === 'descending' ? Math.min(prev, val) : Math.max(prev, val);
     out.push(clamped);
     prev = clamped;
   }
@@ -269,14 +297,25 @@ export function normalizeCurveMonotonic(steps: number[]): number[] {
 /**
  * Resample a measured curve array to match a target number of steps (`totalSteps + 1`).
  */
-export function resampleCurve(steps: number[], targetLength: number): number[] {
-  if (targetLength <= 1) return [0];
+export function resampleCurve(
+  steps: number[],
+  targetLength: number,
+  direction?: 'ascending' | 'descending'
+): number[] {
+  const effectiveDirection: 'ascending' | 'descending' =
+    direction ??
+    (steps.length >= 2 && steps[steps.length - 1] < steps[0] ? 'descending' : 'ascending');
+  if (targetLength <= 1) return [effectiveDirection === 'descending' ? 1 : 0];
   if (steps.length === 0) {
-    return Array.from({ length: targetLength }, (_, i) => i / (targetLength - 1));
+    return Array.from({ length: targetLength }, (_, i) =>
+      effectiveDirection === 'descending'
+        ? 1 - i / (targetLength - 1)
+        : i / (targetLength - 1)
+    );
   }
-  if (steps.length === targetLength) return normalizeCurveMonotonic(steps);
+  if (steps.length === targetLength) return normalizeCurveMonotonic(steps, effectiveDirection);
 
-  const src = normalizeCurveMonotonic(steps);
+  const src = normalizeCurveMonotonic(steps, effectiveDirection);
   const out: number[] = [];
   for (let i = 0; i < targetLength; i++) {
     const t = (i / (targetLength - 1)) * (src.length - 1);
@@ -285,7 +324,7 @@ export function resampleCurve(steps: number[], targetLength: number): number[] {
     const frac = t - lo;
     out.push(src[lo] * (1 - frac) + src[hi] * frac);
   }
-  return normalizeCurveMonotonic(out);
+  return normalizeCurveMonotonic(out, effectiveDirection);
 }
 
 /**
@@ -396,22 +435,23 @@ export function setGrayFilamentEnabled(
 
 export function getRampCurve(config: FilamentConfig, key: RampPairKey): number[] {
   const totalSteps = config.whiteLayers;
+  const dir = isDescendingRampPair(key) ? 'descending' : 'ascending';
   const fromMap = config.calibratedRamps?.[key];
   if (fromMap && fromMap.length >= 2) {
-    return resampleCurve(fromMap, totalSteps + 1);
+    return resampleCurve(fromMap, totalSteps + 1, dir);
   }
   if (key === 'white-on-black' && config.calibrationMode === 'measured' && config.measuredSteps.length >= 2) {
-    return resampleCurve(config.measuredSteps, totalSteps + 1);
+    return resampleCurve(config.measuredSteps, totalSteps + 1, 'ascending');
   }
   if (key === 'white-on-gray' && config.measuredGraySteps && config.measuredGraySteps.length >= 2) {
-    return resampleCurve(config.measuredGraySteps, totalSteps + 1);
+    return resampleCurve(config.measuredGraySteps, totalSteps + 1, 'ascending');
   }
   if (
     key === 'gray-on-black' &&
     config.measuredGrayOnBlackSteps &&
     config.measuredGrayOnBlackSteps.length >= 2
   ) {
-    return resampleCurve(config.measuredGrayOnBlackSteps, totalSteps + 1);
+    return resampleCurve(config.measuredGrayOnBlackSteps, totalSteps + 1, 'ascending');
   }
   const { foreground, background } = parseRampPairKey(key);
   return computeTheoreticalPairCurve(config, foreground, background);
@@ -571,7 +611,8 @@ export function samplePhotoAlongLine(
   y1: number,
   x2: number,
   y2: number,
-  stepCount: number
+  stepCount: number,
+  direction?: 'ascending' | 'descending'
 ): number[] {
   const { width, height, data } = imageData;
   const count = Math.max(2, stepCount);
@@ -606,22 +647,25 @@ export function samplePhotoAlongLine(
     raw.push(n > 0 ? sum / n : i / (count - 1));
   }
 
-  // Normalize relative to the sampled black (step 0) and white (step N-1)
-  // so lighting exposure in the phone photo doesn't skew the tone ramp.
-  const minVal = raw[0];
-  const maxVal = raw[raw.length - 1];
-  const span = maxVal - minVal;
+  const effectiveDirection: 'ascending' | 'descending' =
+    direction ?? (raw[raw.length - 1] < raw[0] ? 'descending' : 'ascending');
+
+  // Normalize relative to the sampled endpoints so lighting exposure in the phone photo
+  // doesn't skew the tone ramp, preserving ascending vs descending ramp polarity.
+  const loVal = effectiveDirection === 'descending' ? raw[raw.length - 1] : raw[0];
+  const hiVal = effectiveDirection === 'descending' ? raw[0] : raw[raw.length - 1];
+  const span = hiVal - loVal;
 
   if (Math.abs(span) < 0.02) {
-    return normalizeCurveMonotonic(raw);
+    return normalizeCurveMonotonic(raw, effectiveDirection);
   }
 
   const normalized = raw.map((v) => {
-    const u = (v - minVal) / span;
+    const u = (v - loVal) / span;
     return Math.max(0, Math.min(1, u * 0.94 + 0.03));
   });
 
-  return normalizeCurveMonotonic(normalized);
+  return normalizeCurveMonotonic(normalized, effectiveDirection);
 }
 
 export interface A4SampleResult {
@@ -673,7 +717,8 @@ export function samplePhotoWithA4Reference(
   x2: number,
   y2: number,
   stepCount: number,
-  paperOffsetFraction = 0.18
+  paperOffsetFraction = 0.18,
+  direction?: 'ascending' | 'descending'
 ): A4SampleResult {
   const count = Math.max(2, stepCount);
   const dx = x2 - x1;
@@ -714,13 +759,15 @@ export function samplePhotoWithA4Reference(
 
   // True A4-referenced linear reflectance for each step
   const refl = swatchLinear.map((s, i) => Math.max(0, Math.min(1.0, s / paperSamplesLinear[i])));
-  const maxRefl = refl[refl.length - 1] ?? 0.9;
+  const maxRefl = refl.length > 0 ? Math.max(...refl) : 0.9;
   const maxReflectancePct = Math.round(Math.max(0, Math.min(1, maxRefl)) * 100);
 
   // Convert linear reflectance directly to perceived sRGB [0..1] and enforce monotonicity
   const srgbCurve = refl.map((r) => Math.max(0, Math.min(1, linearToSrgb(r))));
+  const effectiveDirection: 'ascending' | 'descending' =
+    direction ?? (srgbCurve[srgbCurve.length - 1] < srgbCurve[0] ? 'descending' : 'ascending');
   return {
-    curve: normalizeCurveMonotonic(srgbCurve),
+    curve: normalizeCurveMonotonic(srgbCurve, effectiveDirection),
     lightingDriftPct,
     maxReflectancePct,
     paperSamplesLinear,

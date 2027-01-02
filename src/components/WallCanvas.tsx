@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Upload } from 'lucide-react';
+import { HelpCircle, Sparkles, Upload } from 'lucide-react';
 import type {
   CropBox,
   FilamentConfig,
@@ -54,6 +54,8 @@ interface WallCanvasProps {
   onWallOverlayChange: (overlay: WallOverlayMode) => void;
   onPreviewQualityChange: (q: PreviewQuality) => void;
   onUploadClick: () => void;
+  onOpenAiPrompt?: () => void;
+  onOpenGuide?: () => void;
   onImageFile: (file: File) => void;
   onConfigFile: (file: File) => void;
   onUnsupportedFile: (file: File) => void;
@@ -87,6 +89,8 @@ export function WallCanvas({
   onWallOverlayChange,
   onPreviewQualityChange,
   onUploadClick,
+  onOpenAiPrompt,
+  onOpenGuide,
   onImageFile,
   onConfigFile,
   onUnsupportedFile,
@@ -647,6 +651,26 @@ export function WallCanvas({
                   <Upload size={12} aria-hidden="true" />
                   <span>Upload</span>
                 </button>
+                {onOpenAiPrompt && (
+                  <button
+                    type="button"
+                    className="sample-secondary-btn"
+                    onClick={onOpenAiPrompt}
+                  >
+                    <Sparkles size={12} aria-hidden="true" />
+                    <span>AI Prompt</span>
+                  </button>
+                )}
+                {onOpenGuide && (
+                  <button
+                    type="button"
+                    className="sample-secondary-btn"
+                    onClick={onOpenGuide}
+                  >
+                    <HelpCircle size={12} aria-hidden="true" />
+                    <span>Guide</span>
+                  </button>
+                )}
               </div>
             ) : (
               <span>Drag panels vertically to stagger</span>
