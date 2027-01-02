@@ -343,11 +343,11 @@ export function PlatesPreview({
                         <g key={i}>
                           <polygon
                             points={`${cx - 3},${cy - 18} ${cx + 3},${cy - 18} ${cx + 4.2},${cy - 14.5} ${cx + 4.2},${cy - 12.4} ${cx + 3},${cy - 12.4} ${cx + 3},${cy + 12.4} ${cx + 4.2},${cy + 12.4} ${cx + 4.2},${cy + 14.5} ${cx + 3},${cy + 18} ${cx - 3},${cy + 18} ${cx - 4.2},${cy + 14.5} ${cx - 4.2},${cy + 12.4} ${cx - 3},${cy + 12.4} ${cx - 3},${cy - 12.4} ${cx - 4.2},${cy - 12.4} ${cx - 4.2},${cy - 14.5}`}
-                            fill="#e5e7eb"
-                            stroke="#60a5fa"
+                            fill="#e4e4e7"
+                            stroke="#a1a1aa"
                             strokeWidth="0.6"
                           />
-                          <rect x={cx + 5.4} y={cy - 15} width={3.2} height={30} fill="#cbd5e1" stroke="#60a5fa" strokeWidth="0.5" />
+                          <rect x={cx + 5.4} y={cy - 15} width={3.2} height={30} fill="#d4d4d8" stroke="#a1a1aa" strokeWidth="0.5" />
                         </g>
                       );
                     }
@@ -356,8 +356,8 @@ export function PlatesPreview({
                         <polygon
                           key={i}
                           points={`${cx - 5.5},${cy - 16} ${cx + 5.5},${cy - 16} ${cx + 3},${cy - 2.5} ${cx + 3},${cy + 2.5} ${cx + 5.5},${cy + 16} ${cx - 5.5},${cy + 16} ${cx - 3},${cy + 2.5} ${cx - 3},${cy - 2.5}`}
-                          fill="#e5e7eb"
-                          stroke="#60a5fa"
+                          fill="#e4e4e7"
+                          stroke="#a1a1aa"
                           strokeWidth="0.6"
                         />
                       );
@@ -366,8 +366,8 @@ export function PlatesPreview({
                       <polygon
                         key={i}
                         points={`${cx - 5.6},${cy - 11.5} ${cx + 5.6},${cy - 11.5} ${cx + 2.8},${cy} ${cx + 5.6},${cy + 11.5} ${cx - 5.6},${cy + 11.5} ${cx - 2.8},${cy}`}
-                        fill="#e5e7eb"
-                        stroke="#60a5fa"
+                        fill="#e4e4e7"
+                        stroke="#a1a1aa"
                         strokeWidth="0.6"
                       />
                     );

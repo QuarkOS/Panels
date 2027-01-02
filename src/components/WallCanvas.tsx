@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Upload } from 'lucide-react';
 import type {
   CropBox,
   FilamentConfig,
@@ -51,6 +52,7 @@ interface WallCanvasProps {
   onViewModeChange: (mode: ViewMode) => void;
   onWallOverlayChange: (overlay: WallOverlayMode) => void;
   onPreviewQualityChange: (q: PreviewQuality) => void;
+  onUploadClick: () => void;
   onImageFile: (file: File) => void;
   onConfigFile: (file: File) => void;
   onUnsupportedFile: (file: File) => void;
@@ -83,6 +85,7 @@ export function WallCanvas({
   onViewModeChange,
   onWallOverlayChange,
   onPreviewQualityChange,
+  onUploadClick,
   onImageFile,
   onConfigFile,
   onUnsupportedFile,
@@ -400,7 +403,7 @@ export function WallCanvas({
               </button>
             </div>
           )}
-          <span>
+          <span className="stage-dims-pill">
             {(bounds.totalWidthMm / 10).toFixed(1)} × {(bounds.totalHeightMm / 10).toFixed(1)} cm
           </span>
         </div>
@@ -630,7 +633,17 @@ export function WallCanvas({
       <div className="stage-footer-bar">
         <div className="sample-notice">
           {usingSampleArt ? (
-            <span>Showing sample artwork. Press Ctrl+V to paste or drop any image.</span>
+            <div className="sample-pill">
+              <span>Sample artwork · Drop an image or press Ctrl+V</span>
+              <button
+                type="button"
+                className="sample-upload-btn"
+                onClick={onUploadClick}
+              >
+                <Upload size={12} aria-hidden="true" />
+                <span>Upload</span>
+              </button>
+            </div>
           ) : (
             <span>Drag panels vertically to stagger. Dashed lines mark connector seams.</span>
           )}

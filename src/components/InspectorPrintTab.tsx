@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Field } from './Field';
 import { HelpTip } from './HelpTip';
 import type {
@@ -43,6 +45,7 @@ export function InspectorPrintTab({
   onFilamentChange,
   onOpenCalibration,
 }: InspectorPrintTabProps) {
+  const [advancedMeshOpen, setAdvancedMeshOpen] = useState(false);
   const activeRampKeys = getActiveRampKeys(filament);
   const palette = buildDualBackingPalette(filament);
   const schedule = getLayerHeightSchedule(filament);
@@ -304,17 +307,8 @@ export function InspectorPrintTab({
                 <button
                   key={item.key}
                   type="button"
-                  className="preset-item"
+                  className={`preset-item ${isOn ? 'active' : ''}`}
                   aria-pressed={isOn}
-                  style={
-                    isOn
-                      ? {
-                          borderColor: 'var(--accent)',
-                          backgroundColor: 'rgba(37, 99, 235, 0.2)',
-                          color: 'var(--text-light)',
-                        }
-                      : undefined
-                  }
                   onClick={() => onFilamentChange(toggleActiveRampKey(filament, item.key))}
                 >
                   {item.label}
@@ -340,92 +334,111 @@ export function InspectorPrintTab({
       </div>
 
       <div className="section">
-        <Field
-          label="Export grid (mm)"
-          value={`${filament.resolutionMm.toFixed(2)} mm · ${
-            filament.resolutionMm <= 0.25
-              ? 'Ultra'
-              : filament.resolutionMm <= 0.45
-                ? 'Fine'
-                : filament.resolutionMm <= 0.75
-                  ? 'Standard'
-                  : 'Fast'
-          }`}
-          footer={
-            selectedPanel ? (
-              <div className="field-row tabular" style={{ marginTop: 4, color: 'var(--text-muted)', fontSize: 11.5 }}>
-                <span>P{selectedIndex + 1} export mesh</span>
-                <span>
-                  {Math.max(2, Math.round(layout.panelWidthMm / Math.max(0.2, filament.resolutionMm)) + 1)}×
-                  {Math.max(2, Math.round(getPanelHeightMm(selectedPanel, layout) / Math.max(0.2, filament.resolutionMm)) + 1)} cells
-                </span>
-              </div>
-            ) : null
-          }
+        <button
+          type="button"
+          className="collapsible-header"
+          onClick={() => setAdvancedMeshOpen((v) => !v)}
+          aria-expanded={advancedMeshOpen}
         >
-          {(id) => (
-            <input
-              id={id}
-              type="range"
-              {...sliderGestureProps}
-              min={0.2}
-              max={1.2}
-              step={0.05}
-              value={filament.resolutionMm}
-              onChange={(e) => onFilamentChange({ resolutionMm: Number(e.target.value) })}
-            />
-          )}
-        </Field>
+          <span>Mesh &amp; dithering</span>
+          <span className="collapsible-meta">
+            <span className="plate-status-badge tabular">
+              {filament.resolutionMm.toFixed(2)} mm · {filament.dithering === 'bayer' ? 'Dither' : 'Clean'}
+            </span>
+            {advancedMeshOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+          </span>
+        </button>
 
-        <Field
-          label="Curve smoothing (SVG)"
-          value={
-            filament.curveSmoothing === 0
-              ? 'Raw'
-              : filament.curveSmoothing === 1
-                ? 'Light'
-                : filament.curveSmoothing === 2
-                  ? 'Smooth'
-                  : 'Ultra'
-          }
-        >
-          {(id) => (
-            <input
-              id={id}
-              type="range"
-              {...sliderGestureProps}
-              min={0}
-              max={3}
-              step={1}
-              value={filament.curveSmoothing}
-              onChange={(e) => onFilamentChange({ curveSmoothing: Number(e.target.value) })}
-            />
-          )}
-        </Field>
-
-        <Field
-          label="Dithering"
-          help={
-            <HelpTip
-              label="Dithering"
-              text="Clean steps keep crisp flat bands between layers. Ordered pattern dither mixes neighboring layer steps in a fine grid to smooth gradual shading."
-            />
-          }
-        >
-          {(id) => (
-            <select
-              id={id}
-              className="select"
-              value={filament.dithering}
-              onChange={(e) =>
-                onFilamentChange({ dithering: e.target.value as 'none' | 'bayer' })
+        {advancedMeshOpen && (
+          <div style={{ marginTop: 12 }}>
+            <Field
+              label="Export grid (mm)"
+              value={`${filament.resolutionMm.toFixed(2)} mm · ${
+                filament.resolutionMm <= 0.25
+                  ? 'Ultra'
+                  : filament.resolutionMm <= 0.45
+                    ? 'Fine'
+                    : filament.resolutionMm <= 0.75
+                      ? 'Standard'
+                      : 'Fast'
+              }`}
+              footer={
+                selectedPanel ? (
+                  <div className="field-row tabular" style={{ marginTop: 4, color: 'var(--text-muted)', fontSize: 11.5 }}>
+                    <span>P{selectedIndex + 1} export mesh</span>
+                    <span>
+                      {Math.max(2, Math.round(layout.panelWidthMm / Math.max(0.2, filament.resolutionMm)) + 1)}×
+                      {Math.max(2, Math.round(getPanelHeightMm(selectedPanel, layout) / Math.max(0.2, filament.resolutionMm)) + 1)} cells
+                    </span>
+                  </div>
+                ) : null
               }
             >
-              <option value="none">Clean steps</option>
-              <option value="bayer">Ordered pattern dither</option>
-            </select>
-          )}
-        </Field>
+              {(id) => (
+                <input
+                  id={id}
+                  type="range"
+                  {...sliderGestureProps}
+                  min={0.2}
+                  max={1.2}
+                  step={0.05}
+                  value={filament.resolutionMm}
+                  onChange={(e) => onFilamentChange({ resolutionMm: Number(e.target.value) })}
+                />
+              )}
+            </Field>
+
+            <Field
+              label="Curve smoothing (SVG)"
+              value={
+                filament.curveSmoothing === 0
+                  ? 'Raw'
+                  : filament.curveSmoothing === 1
+                    ? 'Light'
+                    : filament.curveSmoothing === 2
+                      ? 'Smooth'
+                      : 'Ultra'
+              }
+            >
+              {(id) => (
+                <input
+                  id={id}
+                  type="range"
+                  {...sliderGestureProps}
+                  min={0}
+                  max={3}
+                  step={1}
+                  value={filament.curveSmoothing}
+                  onChange={(e) => onFilamentChange({ curveSmoothing: Number(e.target.value) })}
+                />
+              )}
+            </Field>
+
+            <Field
+              label="Dithering"
+              help={
+                <HelpTip
+                  label="Dithering"
+                  text="Clean steps keep crisp flat bands between layers. Ordered pattern dither mixes neighboring layer steps in a fine grid to smooth gradual shading."
+                />
+              }
+            >
+              {(id) => (
+                <select
+                  id={id}
+                  className="select"
+                  value={filament.dithering}
+                  onChange={(e) =>
+                    onFilamentChange({ dithering: e.target.value as 'none' | 'bayer' })
+                  }
+                >
+                  <option value="none">Clean steps</option>
+                  <option value="bayer">Ordered pattern dither</option>
+                </select>
+              )}
+            </Field>
+          </div>
+        )}
       </div>
 
       <div className="summary-box tabular">

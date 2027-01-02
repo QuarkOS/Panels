@@ -118,8 +118,21 @@ export function Inspector({
   onEndGesture,
 }: InspectorProps) {
   const [sizeMode, setSizeMode] = useState<'wall' | 'panel'>('wall');
-  const [toneOpen, setToneOpen] = useState(true);
+  const [toneOpen, setToneOpen] = useState(false);
   const [plateFitOpen, setPlateFitOpen] = useState(false);
+  const [advancedSeamsOpen, setAdvancedSeamsOpen] = useState(false);
+
+  const hasFramingOrToneEdits =
+    layout.mappingMode !== 'wall' ||
+    layout.imageScale !== 1.0 ||
+    layout.imagePanX !== 0 ||
+    layout.imagePanY !== 0 ||
+    tone.brightness !== 0 ||
+    tone.contrast !== 10 ||
+    tone.blackCrush !== 0 ||
+    tone.whiteClip !== 0 ||
+    tone.smoothing !== 0 ||
+    tone.invert;
 
   const sliderGestureProps = {
     onPointerDown: () => onBeginGesture?.(),
@@ -508,8 +521,13 @@ export function Inspector({
                 onClick={() => setToneOpen((v) => !v)}
                 aria-expanded={toneOpen}
               >
-                <span>Framing &amp; tone adjustments</span>
-                {toneOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                <span>Framing &amp; tone</span>
+                <span className="collapsible-meta">
+                  {hasFramingOrToneEdits && (
+                    <span className="plate-status-badge active">Adjusted</span>
+                  )}
+                  {toneOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                </span>
               </button>
 
               {toneOpen && (
@@ -811,43 +829,153 @@ export function Inspector({
                   {hasPanelSplits &&
                     filament.orientation === 'face-down' &&
                     isConnectorEnabled(layout.connectorStyle) && (
-                      <>
-                        <Field
-                          label="Connector fit clearance"
-                          help={
-                            <HelpTip
-                              label="Connector fit clearance"
-                              text="Extra gap around each connector so parts slide together cleanly without forcing. Increase if joints feel too tight."
-                            />
-                          }
-                          value={`${layout.connectorClearanceMm.toFixed(2)} mm`}
+                      <div className="subsection-divider" style={{ marginBottom: 12 }}>
+                        <button
+                          type="button"
+                          className="collapsible-header sub"
+                          onClick={() => setAdvancedSeamsOpen((v) => !v)}
+                          aria-expanded={advancedSeamsOpen}
                         >
-                          {(id) => (
-                            <input
-                              id={id}
-                              type="range"
-                              {...sliderGestureProps}
-                              min={0.05}
-                              max={0.35}
-                              step={0.05}
-                              value={layout.connectorClearanceMm}
-                              onChange={(e) =>
-                                onLayoutChange({ connectorClearanceMm: Number(e.target.value) })
-                              }
-                            />
-                          )}
-                        </Field>
-                        {layout.connectorStyle === 'back-keys' && (
-                          <>
+                          <span>Advanced seam &amp; connector tuning</span>
+                          {advancedSeamsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        </button>
+                        {advancedSeamsOpen && (
+                          <div style={{ marginTop: 10 }}>
                             <Field
-                              label="Seam pull-tight preload"
+                              label="Connector fit clearance"
                               help={
                                 <HelpTip
-                                  label="Seam pull-tight preload"
-                                  text="Draws neighboring panel sections slightly closer as the key seats, closing hairline gaps along the seam."
+                                  label="Connector fit clearance"
+                                  text="Extra gap around each connector so parts slide together cleanly without forcing. Increase if joints feel too tight."
                                 />
                               }
-                              value={`${(layout.connectorDrawMm ?? 0.15).toFixed(2)} mm`}
+                              value={`${layout.connectorClearanceMm.toFixed(2)} mm`}
+                            >
+                              {(id) => (
+                                <input
+                                  id={id}
+                                  type="range"
+                                  {...sliderGestureProps}
+                                  min={0.05}
+                                  max={0.35}
+                                  step={0.05}
+                                  value={layout.connectorClearanceMm}
+                                  onChange={(e) =>
+                                    onLayoutChange({ connectorClearanceMm: Number(e.target.value) })
+                                  }
+                                />
+                              )}
+                            </Field>
+                            {layout.connectorStyle === 'back-keys' && (
+                              <>
+                                <Field
+                                  label="Seam pull-tight preload"
+                                  help={
+                                    <HelpTip
+                                      label="Seam pull-tight preload"
+                                      text="Draws neighboring panel sections slightly closer as the key seats, closing hairline gaps along the seam."
+                                    />
+                                  }
+                                  value={`${(layout.connectorDrawMm ?? 0.15).toFixed(2)} mm`}
+                                >
+                                  {(id) => (
+                                    <input
+                                      id={id}
+                                      type="range"
+                                      {...sliderGestureProps}
+                                      min={0}
+                                      max={0.3}
+                                      step={0.05}
+                                      value={layout.connectorDrawMm ?? 0.15}
+                                      onChange={(e) =>
+                                        onLayoutChange({ connectorDrawMm: Number(e.target.value) })
+                                      }
+                                    />
+                                  )}
+                                </Field>
+                                <Field
+                                  label="Pocket depth"
+                                  help={
+                                    <HelpTip
+                                      label="Pocket depth"
+                                      text="How deeply the connector slot is recessed into the back of each panel section."
+                                    />
+                                  }
+                                  value={`${connGeom.pocketDepthMm.toFixed(2)} mm (${connGeom.pocketDepthLayers}L)`}
+                                >
+                                  {(id) => (
+                                    <input
+                                      id={id}
+                                      type="range"
+                                      {...sliderGestureProps}
+                                      min={0.8}
+                                      max={3.6}
+                                      step={0.2}
+                                      value={layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM}
+                                      onChange={(e) => {
+                                        const depth = Number(e.target.value);
+                                        const proud = layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM;
+                                        onLayoutChange({
+                                          connectorPocketDepthMm: depth,
+                                          connectorRibHeightMm: depth + proud,
+                                        });
+                                      }}
+                                    />
+                                  )}
+                                </Field>
+                                <Field
+                                  label="Key raised height"
+                                  help={
+                                    <HelpTip
+                                      label="Key raised height"
+                                      text="How far the connector key stands above the back pocket to add stiffness across the joint."
+                                    />
+                                  }
+                                  value={`${connGeom.proudMm.toFixed(2)} mm`}
+                                >
+                                  {(id) => (
+                                    <input
+                                      id={id}
+                                      type="range"
+                                      {...sliderGestureProps}
+                                      min={0}
+                                      max={2.0}
+                                      step={0.1}
+                                      value={layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM}
+                                      onChange={(e) => {
+                                        const proud = Number(e.target.value);
+                                        const depth = layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM;
+                                        onLayoutChange({
+                                          connectorProudMm: proud,
+                                          connectorRibHeightMm: depth + proud,
+                                        });
+                                      }}
+                                    />
+                                  )}
+                                </Field>
+                              </>
+                            )}
+                            {isTabConnectorStyle(layout.connectorStyle) && (
+                              <div className="field-row tabular" style={{ marginBottom: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                                <span className="label-with-help">
+                                  <span>Estimated plate shrinkage</span>
+                                  <HelpTip
+                                    label="Estimated plate shrinkage"
+                                    text="Built-in allowance for slight plastic cooling shrinkage along each plate edge so tabs stay aligned across seams."
+                                  />
+                                </span>
+                                <span>{TAB_PLATE_SHRINKAGE_PER_SIDE_MM.toFixed(3)} mm/side</span>
+                              </div>
+                            )}
+                            <Field
+                              label="First-layer seam chamfer"
+                              help={
+                                <HelpTip
+                                  label="First-layer seam chamfer"
+                                  text="Slightly bevels the bottom print edge along seams so first-layer squish (elephant foot) does not stop panels from meeting flush."
+                                />
+                              }
+                              value={`${(layout.connectorElephantFootMm ?? 0).toFixed(2)} mm`}
                             >
                               {(id) => (
                                 <input
@@ -857,231 +985,134 @@ export function Inspector({
                                   min={0}
                                   max={0.3}
                                   step={0.05}
-                                  value={layout.connectorDrawMm ?? 0.15}
+                                  value={layout.connectorElephantFootMm ?? 0}
                                   onChange={(e) =>
-                                    onLayoutChange({ connectorDrawMm: Number(e.target.value) })
+                                    onLayoutChange({ connectorElephantFootMm: Number(e.target.value) })
                                   }
                                 />
                               )}
                             </Field>
-                            <Field
-                              label="Pocket depth"
-                              help={
+                            <label className="checkbox-row">
+                              <span className="label-with-help">
+                                <span>Content-aware seam placement</span>
                                 <HelpTip
-                                  label="Pocket depth"
-                                  text="How deeply the connector slot is recessed into the back of each panel section."
+                                  label="Content-aware seam placement"
+                                  text="Nudges split lines toward darker or quieter regions of the image instead of cutting across bright detail."
                                 />
-                              }
-                              value={`${connGeom.pocketDepthMm.toFixed(2)} mm (${connGeom.pocketDepthLayers}L)`}
-                            >
-                              {(id) => (
-                                <input
-                                  id={id}
-                                  type="range"
-                                  {...sliderGestureProps}
-                                  min={0.8}
-                                  max={3.6}
-                                  step={0.2}
-                                  value={layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM}
-                                  onChange={(e) => {
-                                    const depth = Number(e.target.value);
-                                    const proud = layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM;
-                                    onLayoutChange({
-                                      connectorPocketDepthMm: depth,
-                                      connectorRibHeightMm: depth + proud,
-                                    });
-                                  }}
-                                />
-                              )}
-                            </Field>
-                            <Field
-                              label="Key raised height"
-                              help={
-                                <HelpTip
-                                  label="Key raised height"
-                                  text="How far the connector key stands above the back pocket to add stiffness across the joint."
-                                />
-                              }
-                              value={`${connGeom.proudMm.toFixed(2)} mm`}
-                            >
-                              {(id) => (
-                                <input
-                                  id={id}
-                                  type="range"
-                                  {...sliderGestureProps}
-                                  min={0}
-                                  max={2.0}
-                                  step={0.1}
-                                  value={layout.connectorProudMm ?? DEFAULT_CONNECTOR_PROUD_MM}
-                                  onChange={(e) => {
-                                    const proud = Number(e.target.value);
-                                    const depth = layout.connectorPocketDepthMm ?? DEFAULT_CONNECTOR_POCKET_DEPTH_MM;
-                                    onLayoutChange({
-                                      connectorProudMm: proud,
-                                      connectorRibHeightMm: depth + proud,
-                                    });
-                                  }}
-                                />
-                              )}
-                            </Field>
-                          </>
-                        )}
-                        {isTabConnectorStyle(layout.connectorStyle) && (
-                          <div className="field-row tabular" style={{ marginBottom: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
-                            <span className="label-with-help">
-                              <span>Estimated plate shrinkage</span>
-                              <HelpTip
-                                label="Estimated plate shrinkage"
-                                text="Built-in allowance for slight plastic cooling shrinkage along each plate edge so tabs stay aligned across seams."
-                              />
-                            </span>
-                            <span>{TAB_PLATE_SHRINKAGE_PER_SIDE_MM.toFixed(3)} mm/side</span>
-                          </div>
-                        )}
-                        <Field
-                          label="First-layer seam chamfer"
-                          help={
-                            <HelpTip
-                              label="First-layer seam chamfer"
-                              text="Slightly bevels the bottom print edge along seams so first-layer squish (elephant foot) does not stop panels from meeting flush."
-                            />
-                          }
-                          value={`${(layout.connectorElephantFootMm ?? 0).toFixed(2)} mm`}
-                        >
-                          {(id) => (
-                            <input
-                              id={id}
-                              type="range"
-                              {...sliderGestureProps}
-                              min={0}
-                              max={0.3}
-                              step={0.05}
-                              value={layout.connectorElephantFootMm ?? 0}
-                              onChange={(e) =>
-                                onLayoutChange({ connectorElephantFootMm: Number(e.target.value) })
-                              }
-                            />
-                          )}
-                        </Field>
-                        <label className="checkbox-row">
-                          <span className="label-with-help">
-                            <span>Content-aware seam placement</span>
-                            <HelpTip
-                              label="Content-aware seam placement"
-                              text="Nudges split lines toward darker or quieter regions of the image instead of cutting across bright detail."
-                            />
-                          </span>
-                          <input
-                            type="checkbox"
-                            checked={layout.seamContentAware ?? true}
-                            onChange={(e) => onLayoutChange({ seamContentAware: e.target.checked })}
-                          />
-                        </label>
-                        {(layout.seamContentAware ?? true) && (
-                          <Field
-                            label="Seam search window"
-                            value={`±${(layout.seamSearchWindowMm ?? 10).toFixed(0)} mm`}
-                          >
-                            {(id) => (
+                              </span>
                               <input
-                                id={id}
-                                type="range"
-                                {...sliderGestureProps}
-                                min={0}
-                                max={20}
-                                step={1}
-                                value={layout.seamSearchWindowMm ?? 10}
-                                onChange={(e) =>
-                                  onLayoutChange({ seamSearchWindowMm: Number(e.target.value) })
-                                }
+                                type="checkbox"
+                                checked={layout.seamContentAware ?? true}
+                                onChange={(e) => onLayoutChange({ seamContentAware: e.target.checked })}
                               />
+                            </label>
+                            {(layout.seamContentAware ?? true) && (
+                              <Field
+                                label="Seam search window"
+                                value={`±${(layout.seamSearchWindowMm ?? 10).toFixed(0)} mm`}
+                              >
+                                {(id) => (
+                                  <input
+                                    id={id}
+                                    type="range"
+                                    {...sliderGestureProps}
+                                    min={0}
+                                    max={20}
+                                    step={1}
+                                    value={layout.seamSearchWindowMm ?? 10}
+                                    onChange={(e) =>
+                                      onLayoutChange({ seamSearchWindowMm: Number(e.target.value) })
+                                    }
+                                  />
+                                )}
+                              </Field>
                             )}
-                          </Field>
-                        )}
-                        <label className="checkbox-row">
-                          <span className="label-with-help">
-                            <span>Stepped backing overlap</span>
-                            <HelpTip
-                              label="Stepped backing overlap"
-                              text="Adds a stepped shiplap lip along the black backing joint so light cannot leak through the seam from behind."
-                            />
-                          </span>
-                          <input
-                            type="checkbox"
-                            checked={layout.seamShiplap ?? true}
-                            onChange={(e) => onLayoutChange({ seamShiplap: e.target.checked })}
-                          />
-                        </label>
-                        <label className="checkbox-row">
-                          <span className="label-with-help">
-                            <span>Darken seam edges</span>
-                            <HelpTip
-                              label="Darken seam edges"
-                              text="Darkens a narrow strip along each seam in bright areas so the physical split blends in."
-                            />
-                          </span>
-                          <input
-                            type="checkbox"
-                            checked={layout.seamDarkEdgeEnabled ?? true}
-                            onChange={(e) => onLayoutChange({ seamDarkEdgeEnabled: e.target.checked })}
-                          />
-                        </label>
-                        {(layout.seamDarkEdgeEnabled ?? true) && (
-                          <div className="grid-2 field">
-                            <Field
-                              label="Band"
-                              value={`${(layout.seamDarkEdgeWidthMm ?? 0.45).toFixed(2)} mm`}
-                              className=""
-                            >
-                              {(id) => (
-                                <input
-                                  id={id}
-                                  type="range"
-                                  {...sliderGestureProps}
-                                  min={0.2}
-                                  max={0.8}
-                                  step={0.05}
-                                  value={layout.seamDarkEdgeWidthMm ?? 0.45}
-                                  onChange={(e) =>
-                                    onLayoutChange({ seamDarkEdgeWidthMm: Number(e.target.value) })
-                                  }
+                            <label className="checkbox-row">
+                              <span className="label-with-help">
+                                <span>Stepped backing overlap</span>
+                                <HelpTip
+                                  label="Stepped backing overlap"
+                                  text="Adds a stepped shiplap lip along the black backing joint so light cannot leak through the seam from behind."
                                 />
-                              )}
-                            </Field>
-                            <Field
-                              label="Threshold"
-                              value={`${(layout.seamDarkEdgeThreshold ?? 0.35).toFixed(2)}`}
-                              className=""
-                            >
-                              {(id) => (
-                                <input
-                                  id={id}
-                                  type="range"
-                                  {...sliderGestureProps}
-                                  min={0.1}
-                                  max={0.6}
-                                  step={0.05}
-                                  value={layout.seamDarkEdgeThreshold ?? 0.35}
-                                  onChange={(e) =>
-                                    onLayoutChange({ seamDarkEdgeThreshold: Number(e.target.value) })
-                                  }
+                              </span>
+                              <input
+                                type="checkbox"
+                                checked={layout.seamShiplap ?? true}
+                                onChange={(e) => onLayoutChange({ seamShiplap: e.target.checked })}
+                              />
+                            </label>
+                            <label className="checkbox-row">
+                              <span className="label-with-help">
+                                <span>Darken seam edges</span>
+                                <HelpTip
+                                  label="Darken seam edges"
+                                  text="Darkens a narrow strip along each seam in bright areas so the physical split blends in."
                                 />
-                              )}
-                            </Field>
+                              </span>
+                              <input
+                                type="checkbox"
+                                checked={layout.seamDarkEdgeEnabled ?? true}
+                                onChange={(e) => onLayoutChange({ seamDarkEdgeEnabled: e.target.checked })}
+                              />
+                            </label>
+                            {(layout.seamDarkEdgeEnabled ?? true) && (
+                              <div className="grid-2 field">
+                                <Field
+                                  label="Band"
+                                  value={`${(layout.seamDarkEdgeWidthMm ?? 0.45).toFixed(2)} mm`}
+                                  className=""
+                                >
+                                  {(id) => (
+                                    <input
+                                      id={id}
+                                      type="range"
+                                      {...sliderGestureProps}
+                                      min={0.2}
+                                      max={0.8}
+                                      step={0.05}
+                                      value={layout.seamDarkEdgeWidthMm ?? 0.45}
+                                      onChange={(e) =>
+                                        onLayoutChange({ seamDarkEdgeWidthMm: Number(e.target.value) })
+                                      }
+                                    />
+                                  )}
+                                </Field>
+                                <Field
+                                  label="Threshold"
+                                  value={`${(layout.seamDarkEdgeThreshold ?? 0.35).toFixed(2)}`}
+                                  className=""
+                                >
+                                  {(id) => (
+                                    <input
+                                      id={id}
+                                      type="range"
+                                      {...sliderGestureProps}
+                                      min={0.1}
+                                      max={0.6}
+                                      step={0.05}
+                                      value={layout.seamDarkEdgeThreshold ?? 0.35}
+                                      onChange={(e) =>
+                                        onLayoutChange({ seamDarkEdgeThreshold: Number(e.target.value) })
+                                      }
+                                    />
+                                  )}
+                                </Field>
+                              </div>
+                            )}
+                            <div className="field">
+                              <button
+                                type="button"
+                                className="btn btn-full"
+                                onClick={onExportConnectorCoupon}
+                                disabled={isExporting}
+                              >
+                                <Download size={13} />
+                                <span>Connector test coupon (.3mf)</span>
+                              </button>
+                            </div>
                           </div>
                         )}
-                        <div className="field">
-                          <button
-                            type="button"
-                            className="btn btn-full"
-                            onClick={onExportConnectorCoupon}
-                            disabled={isExporting}
-                          >
-                            <Download size={13} />
-                            <span>Connector test coupon (.3mf)</span>
-                          </button>
-                        </div>
-                      </>
+                      </div>
                     )}
 
                   <div className="summary-box tabular" style={{ padding: '8px 10px' }}>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Focus, RotateCcw } from 'lucide-react';
 import * as THREE from 'three';
 import type {
@@ -54,6 +54,8 @@ export function Preview3D({
 }: Preview3DProps) {
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const threeRef = useRef<ThreeRuntime | null>(null);
+  const qualitySelectId = useId();
+  const depthSliderId = useId();
   const [showBack, setShowBack] = useState(false);
   const [exaggeration, setExaggeration] = useState(filament.orientation === 'face-down' ? 1.5 : 3.5);
   const [webglError, setWebglError] = useState<string | null>(null);
@@ -97,7 +99,7 @@ export function Preview3D({
 
     setWebglError(null);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setClearColor(0x14171c, 1);
+    renderer.setClearColor(0x0f1013, 1);
     canvasHost.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -110,11 +112,11 @@ export function Preview3D({
     const key = new THREE.DirectionalLight(0xffffff, 1.15);
     key.position.set(180, 260, 220);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0x9ec5ff, 0.45);
+    const rim = new THREE.DirectionalLight(0xe4e4e7, 0.45);
     rim.position.set(-200, -140, 140);
     scene.add(rim);
 
-    const grid = new THREE.GridHelper(600, 24, 0x2a2f38, 0x1e222a);
+    const grid = new THREE.GridHelper(600, 24, 0x26282e, 0x1a1c21);
     grid.position.y = -4;
     scene.add(grid);
 
@@ -298,7 +300,7 @@ export function Preview3D({
             (filament.variableLayerHeights ? filament.backingLayerHeightMm : lh) *
             exaggeration
         );
-        const seamMat = new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.4 });
+        const seamMat = new THREE.MeshStandardMaterial({ color: 0xe4e4e7, roughness: 0.4 });
         const pocketMat = new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.9 });
 
         for (const seam of seamGeomData.seams) {
@@ -482,31 +484,34 @@ export function Preview3D({
             <button
               type="button"
               className="btn"
-              style={{ height: 26, padding: '0 10px' }}
+              style={{ minHeight: 28, height: 28, padding: '0 10px' }}
               onClick={() => setShowBack((v) => !v)}
             >
-              <RotateCcw size={12} />
+              <RotateCcw size={12} aria-hidden="true" />
               <span>{showBack ? 'Showing back (pockets)' : 'Flip to back'}</span>
             </button>
           )}
           <button
             type="button"
             className="btn"
-            style={{ height: 26, padding: '0 10px' }}
+            style={{ minHeight: 28, height: 28, padding: '0 10px' }}
             onClick={handleResetView}
           >
-            <Focus size={12} />
+            <Focus size={12} aria-hidden="true" />
             <span>Reset view</span>
           </button>
-          <span>{panel.cols}×{panel.rows} px</span>
-          <span>{panel.maxZMm.toFixed(2)} mm thick</span>
+          <span className="relief-control-meta">{panel.cols}×{panel.rows} px</span>
+          <span className="relief-control-meta">{panel.maxZMm.toFixed(2)} mm thick</span>
         </div>
         <div className="relief-control" style={{ gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span>Quality</span>
+            <label htmlFor={qualitySelectId} className="relief-control-label">
+              Quality
+            </label>
             <select
+              id={qualitySelectId}
               className="select"
-              style={{ height: 26, padding: '0 8px', width: 'auto' }}
+              style={{ height: 28, padding: '0 8px', width: 'auto' }}
               value={previewQuality}
               onChange={(e) => onPreviewQualityChange(e.target.value as PreviewQuality)}
             >
@@ -516,15 +521,18 @@ export function Preview3D({
             </select>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span>Depth</span>
+            <label htmlFor={depthSliderId} className="relief-control-label">
+              Depth
+            </label>
             <input
+              id={depthSliderId}
               type="range"
               min={1}
               max={8}
               step={0.5}
               value={exaggeration}
               onChange={(e) => setExaggeration(Number(e.target.value))}
-              style={{ width: 80 }}
+              style={{ width: 84 }}
             />
             <span className="tabular">{exaggeration.toFixed(1)}×</span>
           </div>

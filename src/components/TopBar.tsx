@@ -65,17 +65,26 @@ export function TopBar({
   onResetToSample,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement>(null);
+  const projectMenuWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen && !projectMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (menuOpen && menuWrapRef.current && !menuWrapRef.current.contains(target)) {
         setMenuOpen(false);
+      }
+      if (projectMenuOpen && projectMenuWrapRef.current && !projectMenuWrapRef.current.contains(target)) {
+        setProjectMenuOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setProjectMenuOpen(false);
+      }
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -83,10 +92,15 @@ export function TopBar({
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [menuOpen]);
+  }, [menuOpen, projectMenuOpen]);
 
   const runExport = (fn: () => void) => {
     setMenuOpen(false);
+    fn();
+  };
+
+  const runProjectAction = (fn: () => void) => {
+    setProjectMenuOpen(false);
     fn();
   };
 
@@ -125,24 +139,64 @@ export function TopBar({
           <Upload size={14} />
           <span>Load image</span>
         </button>
-        <button
-          type="button"
-          className="btn"
-          onClick={onSaveConfig}
-          title="Save image, custom panel boxes, and all settings as a .json config"
-        >
-          <Save size={14} />
-          <span>Save config</span>
-        </button>
-        <button
-          type="button"
-          className="btn"
-          onClick={onImportConfigClick}
-          title="Import a previously saved .json config file"
-        >
-          <FolderOpen size={14} />
-          <span>Import config</span>
-        </button>
+
+        <div className="topbar-menu-wrap" ref={projectMenuWrapRef}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setMenuOpen(false);
+              setProjectMenuOpen((v) => !v);
+            }}
+            aria-haspopup="menu"
+            aria-expanded={projectMenuOpen}
+            title="Save or import project configuration"
+          >
+            <FolderOpen size={14} />
+            <span>Project</span>
+            <ChevronDown size={13} />
+          </button>
+
+          {projectMenuOpen && (
+            <div className="project-popover" role="menu" aria-label="Project options">
+              <button
+                type="button"
+                role="menuitem"
+                className="project-menu-item"
+                onClick={() => runProjectAction(onSaveConfig)}
+              >
+                <Save size={14} />
+                <span>Save config (.json)</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="project-menu-item"
+                onClick={() => runProjectAction(onImportConfigClick)}
+              >
+                <FolderOpen size={14} />
+                <span>Import config (.json)</span>
+              </button>
+              {showResetSample && (
+                <>
+                  <div className="project-menu-divider" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="project-menu-item"
+                    onClick={() => runProjectAction(onResetToSample)}
+                  >
+                    <RotateCcw size={14} />
+                    <span>Reset to sample</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <span className="topbar-divider" aria-hidden="true" />
+
         <div className="topbar-history" role="group" aria-label="History">
           <button
             type="button"
