@@ -132,7 +132,7 @@ async function deflateRawNativeChunks(raw: Uint8Array): Promise<{ chunks: Uint8A
   const nodeZlib = getNodeZlib();
   if (nodeZlib) {
     const compressed = await new Promise<Uint8Array>((resolve, reject) => {
-      nodeZlib.deflateRaw(raw, { level: 1, chunkSize: 256 * 1024, memLevel: 9 }, (err, result) => {
+      nodeZlib.deflateRaw(raw, { level: 1, chunkSize: 1024 * 1024, memLevel: 9 }, (err, result) => {
         if (err) reject(err);
         else resolve(new Uint8Array(result.buffer, result.byteOffset, result.byteLength));
       });
@@ -177,9 +177,9 @@ function compressPreparedRaw(
   raw: Uint8Array,
   compress: boolean | undefined
 ): Promise<PreparedFastZipEntry> {
-  const crc = crc32(raw);
   const shouldCompress = compress !== false && raw.byteLength > 64;
   if (!shouldCompress) {
+    const crc = crc32(raw);
     return Promise.resolve({
       nameBytes,
       uncompressedSize: raw.byteLength,
@@ -189,7 +189,11 @@ function compressPreparedRaw(
       chunks: [raw],
     });
   }
-  return deflateRawNativeChunks(raw).then(({ chunks, totalLen }) => ({
+  // Dispatch background deflate synchronously first so compression starts immediately,
+  // then compute CRC-32 on the JS thread in a microtask while libuv/browser threads compress.
+  const deflatePromise = deflateRawNativeChunks(raw);
+  const crcPromise = Promise.resolve().then(() => crc32(raw));
+  return Promise.all([deflatePromise, crcPromise]).then(([{ chunks, totalLen }, crc]) => ({
     nameBytes,
     uncompressedSize: raw.byteLength,
     compressedSize: totalLen,
@@ -361,6 +365,15 @@ export async function assembleFastZipBlob(prepared: PreparedFastZipEntry[]): Pro
  * Falls back transparently to dynamically-imported JSZip if unavailable.
  */
 export async function buildFastZipBlob(entries: FastZipEntry[]): Promise<Blob> {
+  const hasBlob =
+    typeof Blob !== 'undefined' && entries.some((entry) => entry.data instanceof Blob);
+  if (hasBlob) {
+    const prepared: PreparedFastZipEntry[] = [];
+    for (const entry of entries) {
+      prepared.push(await prepareFastZipEntry(entry));
+    }
+    return assembleFastZipBlob(prepared);
+  }
   const prepared = await Promise.all(entries.map(prepareFastZipEntry));
   return assembleFastZipBlob(prepared);
 }
