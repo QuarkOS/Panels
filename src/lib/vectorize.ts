@@ -633,29 +633,526 @@ export function extractContoursAtThreshold(
   return assembleContourPolygons(loops, children, depth, widthMm, heightMm);
 }
 
+const STRIP_HOLE_THRESHOLD = 32;
+const TARGET_HOLES_PER_STRIP = 20;
+const CUT_NUDGE_EPS = 1e-6;
+
+function signedAreaIdx(ring: number[], coords: number[]): number {
+  let sum = 0;
+  const n = ring.length;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const ai = ring[j] * 2;
+    const bi = ring[i] * 2;
+    sum += coords[ai] * coords[bi + 1] - coords[bi] * coords[ai + 1];
+  }
+  return sum * 0.5;
+}
+
+function pointInPolygonIdx(px: number, py: number, ring: number[], coords: number[]): boolean {
+  let inside = false;
+  const n = ring.length;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = coords[ring[i] * 2];
+    const yi = coords[ring[i] * 2 + 1];
+    const xj = coords[ring[j] * 2];
+    const yj = coords[ring[j] * 2 + 1];
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/** Find a strictly interior point of a CW hole ring (polygon interior is left, hole interior is right). */
+function getHoleInteriorPoint(ring: number[], coords: number[]): { x: number; y: number } {
+  const n = ring.length;
+  for (let i = 0; i < n; i++) {
+    const a = ring[i] * 2;
+    const b = ring[(i + 1) % n] * 2;
+    const dx = coords[b] - coords[a];
+    const dy = coords[b + 1] - coords[a + 1];
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-9) continue;
+    const mx = 0.5 * (coords[a] + coords[b]);
+    const my = 0.5 * (coords[a + 1] + coords[b + 1]);
+    // Right-hand normal points into a CW ring
+    const inv = 1 / len;
+    const nx = dy * inv;
+    const ny = -dx * inv;
+    for (const frac of [1e-4, 1e-5, 1e-3]) {
+      const eps = Math.min(frac, len * 0.1);
+      const tx = mx + nx * eps;
+      const ty = my + ny * eps;
+      if (pointInPolygonIdx(tx, ty, ring, coords)) {
+        return { x: tx, y: ty };
+      }
+    }
+  }
+  // Fallback: centroid of ring vertices
+  let sx = 0;
+  let sy = 0;
+  for (let i = 0; i < n; i++) {
+    sx += coords[ring[i] * 2];
+    sy += coords[ring[i] * 2 + 1];
+  }
+  return { x: sx / Math.max(1, n), y: sy / Math.max(1, n) };
+}
+
+function nudgeCutAwayFromVertices(yCut: number, sortedYs: Float64Array, minY: number, maxY: number): number {
+  const n = sortedYs.length;
+  let lo = 0;
+  let hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sortedYs[mid] < yCut) lo = mid + 1;
+    else hi = mid;
+  }
+  const nearBelow = lo > 0 ? Math.abs(yCut - sortedYs[lo - 1]) : Infinity;
+  const nearAbove = lo < n ? Math.abs(sortedYs[lo] - yCut) : Infinity;
+  if (nearBelow >= CUT_NUDGE_EPS && nearAbove >= CUT_NUDGE_EPS) {
+    return yCut;
+  }
+  // Search outward for the closest gap >= 2 * CUT_NUDGE_EPS
+  for (let offset = 0; offset < n; offset++) {
+    const upIdx = lo + offset;
+    if (upIdx > 0 && upIdx < n) {
+      const gap = sortedYs[upIdx] - sortedYs[upIdx - 1];
+      if (gap >= CUT_NUDGE_EPS * 2.5) {
+        const cand = 0.5 * (sortedYs[upIdx - 1] + sortedYs[upIdx]);
+        if (cand > minY + CUT_NUDGE_EPS && cand < maxY - CUT_NUDGE_EPS) return cand;
+      }
+    }
+    const dnIdx = lo - 1 - offset;
+    if (dnIdx > 0 && dnIdx < n) {
+      const gap = sortedYs[dnIdx] - sortedYs[dnIdx - 1];
+      if (gap >= CUT_NUDGE_EPS * 2.5) {
+        const cand = 0.5 * (sortedYs[dnIdx - 1] + sortedYs[dnIdx]);
+        if (cand > minY + CUT_NUDGE_EPS && cand < maxY - CUT_NUDGE_EPS) return cand;
+      }
+    }
+  }
+  return yCut;
+}
+
+interface CutCrossing {
+  x: number;
+  vIdx: number;
+  /** 0 = DOWN (above -> below), 1 = UP (below -> above) */
+  dir: 0 | 1;
+}
+
+function triangulateLeafRings(
+  rings: number[][],
+  coords: number[],
+  outIndices: number[]
+): void {
+  const outers: Array<{ ring: number[]; area: number; minX: number; maxX: number; minY: number; maxY: number }> = [];
+  const holes: number[][] = [];
+
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r];
+    if (ring.length < 3) continue;
+    const area = signedAreaIdx(ring, coords);
+    if (area > 1e-12) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < ring.length; i++) {
+        const x = coords[ring[i] * 2];
+        const y = coords[ring[i] * 2 + 1];
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      outers.push({ ring, area, minX, maxX, minY, maxY });
+    } else if (area < -1e-12) {
+      holes.push(ring);
+    }
+  }
+
+  if (outers.length === 0) return;
+
+  const emitSingle = (outerRing: number[], assignedHoles: number[][]) => {
+    const localCoords: number[] = [];
+    const globalMap: number[] = [];
+    const holeIndices: number[] = [];
+    for (let i = 0; i < outerRing.length; i++) {
+      const gi = outerRing[i];
+      globalMap.push(gi);
+      localCoords.push(coords[gi * 2], coords[gi * 2 + 1]);
+    }
+    for (let h = 0; h < assignedHoles.length; h++) {
+      const hr = assignedHoles[h];
+      if (hr.length < 3) continue;
+      holeIndices.push(globalMap.length);
+      for (let i = 0; i < hr.length; i++) {
+        const gi = hr[i];
+        globalMap.push(gi);
+        localCoords.push(coords[gi * 2], coords[gi * 2 + 1]);
+      }
+    }
+    const tris = earcut(localCoords, holeIndices.length > 0 ? holeIndices : undefined, 2);
+    for (let i = 0; i < tris.length; i++) {
+      outIndices.push(globalMap[tris[i]]);
+    }
+  };
+
+  if (outers.length === 1) {
+    emitSingle(outers[0].ring, holes);
+    return;
+  }
+
+  // Sort smallest area first so nested islands match their immediate containing outer ring
+  outers.sort((a, b) => a.area - b.area);
+  const holesByOuter: number[][][] = outers.map(() => []);
+
+  for (let h = 0; h < holes.length; h++) {
+    const hr = holes[h];
+    const pt = getHoleInteriorPoint(hr, coords);
+    for (let o = 0; o < outers.length; o++) {
+      const cand = outers[o];
+      if (pt.x < cand.minX - 1e-9 || pt.x > cand.maxX + 1e-9 || pt.y < cand.minY - 1e-9 || pt.y > cand.maxY + 1e-9) {
+        continue;
+      }
+      if (pointInPolygonIdx(pt.x, pt.y, cand.ring, coords)) {
+        holesByOuter[o].push(hr);
+        break;
+      }
+    }
+  }
+
+  for (let o = 0; o < outers.length; o++) {
+    emitSingle(outers[o].ring, holesByOuter[o]);
+  }
+}
+
+function splitAndTriangulateStrips(
+  rings: number[][],
+  cuts: number[],
+  cLo: number,
+  cHi: number,
+  coords: number[],
+  steinerSources: Array<[number, number, number]>,
+  outIndices: number[]
+): boolean {
+  if (rings.length === 0) return true;
+  if (cLo >= cHi) {
+    triangulateLeafRings(rings, coords, outIndices);
+    return true;
+  }
+
+  const mid = (cLo + cHi) >>> 1;
+  const yCut = cuts[mid];
+
+  const belowRings: number[][] = [];
+  const aboveRings: number[][] = [];
+  const crossings: CutCrossing[] = [];
+  // Below chains start at a DOWN crossing (vIdx) and end at an UP crossing (vIdx)
+  const belowChainByStart = new Map<number, number[]>();
+  // Above chains start at an UP crossing (vIdx) and end at a DOWN crossing (vIdx)
+  const aboveChainByStart = new Map<number, number[]>();
+
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r];
+    const n = ring.length;
+    if (n < 3) continue;
+
+    let hasBelow = false;
+    let hasAbove = false;
+    for (let i = 0; i < n; i++) {
+      const y = coords[ring[i] * 2 + 1];
+      if (y < yCut) hasBelow = true;
+      else hasAbove = true;
+    }
+
+    if (!hasBelow) {
+      aboveRings.push(ring);
+      continue;
+    }
+    if (!hasAbove) {
+      belowRings.push(ring);
+      continue;
+    }
+
+    // Ring crosses yCut: split into alternating below/above open chains between crossings
+    // Find first crossing edge so we start cleanly at a crossing
+    let firstCrossIdx = -1;
+    for (let i = 0; i < n; i++) {
+      const u = ring[i];
+      const v = ring[(i + 1) % n];
+      if ((coords[u * 2 + 1] < yCut) !== (coords[v * 2 + 1] < yCut)) {
+        firstCrossIdx = i;
+        break;
+      }
+    }
+    if (firstCrossIdx === -1) continue;
+
+    let curChain: number[] = [];
+    let curSideBelow = false;
+    let firstStartVIdx = -1;
+
+    for (let step = 0; step < n; step++) {
+      const i = (firstCrossIdx + step) % n;
+      const u = ring[i];
+      const v = ring[(i + 1) % n];
+      const yu = coords[u * 2 + 1];
+      const yv = coords[v * 2 + 1];
+      const uBelow = yu < yCut;
+      const vBelow = yv < yCut;
+
+      if (step > 0) {
+        curChain.push(u);
+      }
+
+      if (uBelow !== vBelow) {
+        const t = (yCut - yu) / (yv - yu);
+        const ix = coords[u * 2] + t * (coords[v * 2] - coords[u * 2]);
+        const sIdx = coords.length / 2;
+        coords.push(ix, yCut);
+        steinerSources.push([u, v, t]);
+        const dir: 0 | 1 = uBelow ? 1 : 0; // below->above is UP (1), above->below is DOWN (0)
+        crossings.push({ x: ix, vIdx: sIdx, dir });
+
+        if (step === 0) {
+          firstStartVIdx = sIdx;
+          curSideBelow = vBelow;
+          curChain = [sIdx];
+        } else {
+          curChain.push(sIdx);
+          if (curSideBelow) {
+            belowChainByStart.set(curChain[0], curChain);
+          } else {
+            aboveChainByStart.set(curChain[0], curChain);
+          }
+          curSideBelow = vBelow;
+          curChain = [sIdx];
+        }
+      }
+    }
+
+    // Close the final chain through ring[firstCrossIdx] back to firstStartVIdx
+    if (firstStartVIdx !== -1) {
+      curChain.push(ring[firstCrossIdx]);
+      curChain.push(firstStartVIdx);
+      if (curSideBelow) {
+        belowChainByStart.set(curChain[0], curChain);
+      } else {
+        aboveChainByStart.set(curChain[0], curChain);
+      }
+    }
+  }
+
+  if (crossings.length > 0) {
+    if ((crossings.length & 1) !== 0) return false;
+
+    crossings.sort((a, b) => a.x - b.x);
+
+    // Resolve equal-x ties (e.g. holes touching x=0 or x=widthMm) by alternating DOWN (even) / UP (odd)
+    const tieEps = 1e-10;
+    let i = 0;
+    while (i < crossings.length) {
+      let j = i + 1;
+      while (j < crossings.length && crossings[j].x - crossings[i].x <= tieEps) j++;
+      if (j - i > 1) {
+        for (let k = i; k < j; k++) {
+          const wantDir: 0 | 1 = (k & 1) === 0 ? 0 : 1;
+          if (crossings[k].dir !== wantDir) {
+            let swapIdx = -1;
+            for (let m = k + 1; m < j; m++) {
+              if (crossings[m].dir === wantDir) {
+                swapIdx = m;
+                break;
+              }
+            }
+            if (swapIdx === -1) return false;
+            const tmp = crossings[k];
+            crossings[k] = crossings[swapIdx];
+            crossings[swapIdx] = tmp;
+          }
+        }
+      }
+      i = j;
+    }
+
+    // Verify strict DOWN/UP alternation along yCut
+    const belowJump = new Map<number, number>(); // UP vIdx -> paired DOWN vIdx
+    const aboveJump = new Map<number, number>(); // DOWN vIdx -> paired UP vIdx
+    for (let k = 0; k < crossings.length; k += 2) {
+      const cDown = crossings[k];
+      const cUp = crossings[k + 1];
+      if (cDown.dir !== 0 || cUp.dir !== 1) return false;
+      belowJump.set(cUp.vIdx, cDown.vIdx);
+      aboveJump.set(cDown.vIdx, cUp.vIdx);
+    }
+
+    // Stitch closed below rings
+    const visitedBelow = new Set<number>();
+    for (const startDown of belowChainByStart.keys()) {
+      if (visitedBelow.has(startDown)) continue;
+      const loop: number[] = [];
+      let cur = startDown;
+      let guard = 0;
+      const maxSteps = belowChainByStart.size + 1;
+      while (!visitedBelow.has(cur)) {
+        if (++guard > maxSteps) return false;
+        visitedBelow.add(cur);
+        const chain = belowChainByStart.get(cur);
+        if (!chain) return false;
+        for (let p = 0; p < chain.length; p++) {
+          loop.push(chain[p]);
+        }
+        const endUp = chain[chain.length - 1];
+        const nextDown = belowJump.get(endUp);
+        if (nextDown === undefined) return false;
+        cur = nextDown;
+      }
+      if (cur !== startDown) return false;
+      if (loop.length >= 3) belowRings.push(loop);
+    }
+
+    // Stitch closed above rings
+    const visitedAbove = new Set<number>();
+    for (const startUp of aboveChainByStart.keys()) {
+      if (visitedAbove.has(startUp)) continue;
+      const loop: number[] = [];
+      let cur = startUp;
+      let guard = 0;
+      const maxSteps = aboveChainByStart.size + 1;
+      while (!visitedAbove.has(cur)) {
+        if (++guard > maxSteps) return false;
+        visitedAbove.add(cur);
+        const chain = aboveChainByStart.get(cur);
+        if (!chain) return false;
+        for (let p = 0; p < chain.length; p++) {
+          loop.push(chain[p]);
+        }
+        const endDown = chain[chain.length - 1];
+        const nextUp = aboveJump.get(endDown);
+        if (nextUp === undefined) return false;
+        cur = nextUp;
+      }
+      if (cur !== startUp) return false;
+      if (loop.length >= 3) aboveRings.push(loop);
+    }
+  }
+
+  return (
+    splitAndTriangulateStrips(belowRings, cuts, cLo, mid, coords, steinerSources, outIndices) &&
+    splitAndTriangulateStrips(aboveRings, cuts, mid + 1, cHi, coords, steinerSources, outIndices)
+  );
+}
+
 /**
  * Triangulate a 2D polygon with optional holes using `earcut`.
+ * For polygons with >= 32 holes, partitions into horizontal strips before calling `earcut`
+ * to eliminate quadratic O(H * V) hole-bridging while sharing exact cut-line Steiner vertices
+ * across adjacent strips (zero T-junctions).
  * Returns flat vertex list `[x0, y0, ...]` and triangle index triples `[a, b, c, ...]`.
  */
 export function triangulatePolyWithHoles(
   outer: Point2D[],
   holes: Point2D[][]
-): { coords: number[]; indices: number[] } {
+): { coords: number[]; indices: number[]; steinerSources?: Array<[number, number, number]> } {
   const coords: number[] = [];
   const holeIndices: number[] = [];
 
   for (const p of outer) {
     coords.push(p.x, p.y);
   }
+
+  let validHoleCount = 0;
   for (const hole of holes) {
     if (hole.length < 3) continue;
     holeIndices.push(coords.length / 2);
     for (const p of hole) {
       coords.push(p.x, p.y);
     }
+    validHoleCount++;
   }
 
-  const indices = earcut(coords, holeIndices.length > 0 ? holeIndices : undefined, 2);
+  if (validHoleCount < STRIP_HOLE_THRESHOLD || outer.length < 3) {
+    const indices = earcut(coords, holeIndices.length > 0 ? holeIndices : undefined, 2);
+    return { coords, indices };
+  }
+
+  // Build index rings (outer CCW, holes CW) and collect hole Y-centroids
+  const baseCoordLen = coords.length;
+  const outerRing: number[] = new Array(outer.length);
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < outer.length; i++) {
+    outerRing[i] = i;
+    const y = outer[i].y;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  if (signedAreaIdx(outerRing, coords) < 0) outerRing.reverse();
+
+  const rings: number[][] = [outerRing];
+  const holeCentroidYs = new Float64Array(validHoleCount);
+  let hIdx = 0;
+  let vCursor = outer.length;
+  for (const hole of holes) {
+    if (hole.length < 3) continue;
+    const hr: number[] = new Array(hole.length);
+    let sy = 0;
+    for (let i = 0; i < hole.length; i++) {
+      hr[i] = vCursor++;
+      const y = hole[i].y;
+      sy += y;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    if (signedAreaIdx(hr, coords) > 0) hr.reverse();
+    rings.push(hr);
+    holeCentroidYs[hIdx++] = sy / hole.length;
+  }
+
+  holeCentroidYs.sort();
+
+  const numStrips = Math.max(2, Math.round(validHoleCount / TARGET_HOLES_PER_STRIP));
+  const totalVerts = coords.length / 2;
+  const sortedYs = new Float64Array(totalVerts);
+  for (let i = 0; i < totalVerts; i++) {
+    sortedYs[i] = coords[i * 2 + 1];
+  }
+  sortedYs.sort();
+
+  const cuts: number[] = [];
+  for (let s = 1; s < numStrips; s++) {
+    const qIdx = Math.min(validHoleCount - 1, Math.floor((s * validHoleCount) / numStrips));
+    const rawCut = holeCentroidYs[qIdx];
+    const nudged = nudgeCutAwayFromVertices(rawCut, sortedYs, minY, maxY);
+    if (
+      nudged > minY + CUT_NUDGE_EPS &&
+      nudged < maxY - CUT_NUDGE_EPS &&
+      (cuts.length === 0 || nudged - cuts[cuts.length - 1] > CUT_NUDGE_EPS * 4)
+    ) {
+      cuts.push(nudged);
+    }
+  }
+
+  if (cuts.length === 0) {
+    const indices = earcut(coords, holeIndices, 2);
+    return { coords, indices };
+  }
+
+  const steinerSources: Array<[number, number, number]> = [];
+  const outIndices: number[] = [];
+  const ok = splitAndTriangulateStrips(rings, cuts, 0, cuts.length, coords, steinerSources, outIndices);
+  if (ok) {
+    return {
+      coords,
+      indices: outIndices,
+      steinerSources: steinerSources.length > 0 ? steinerSources : undefined,
+    };
+  }
+
+  // Safe fallback to single-call earcut on degenerate inputs
+  coords.length = baseCoordLen;
+  const indices = earcut(coords, holeIndices, 2);
   return { coords, indices };
 }
 

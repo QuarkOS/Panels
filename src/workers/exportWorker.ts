@@ -2,13 +2,20 @@ import type { ExportObjectGroup, ExportProgress, ProcessedPanel } from '../types
 import { getTotalDetailLayers } from '../lib/calibration';
 import { processPanel, processPanelFromImageData } from '../lib/imageProcessor';
 import {
+  assembleFastZipBlob,
+  prepareFastZipEntry,
+  type PreparedFastZipEntry,
+} from '../lib/fastZip';
+import {
+  buildAllPanelsZipMetadata,
+  buildAllZipConnectorEntry,
   buildConnectorTestCoupon3mf,
   buildMultiPlateProject3mf,
   buildPanelMultiMaterialParts,
+  buildPrintInstructions,
   computeContentAwareSeamCuts,
   computePanelSections,
-  exportPerPanelMultiPlateZip,
-  generateAllPanelsZip,
+  generateMultiMaterial3mfBlob,
   isConnectorEnabled,
 } from '../lib/mesh3mf';
 import { buildLayeredSvgString } from '../lib/vectorize';
@@ -90,8 +97,8 @@ function buildPanelProjectInWorker(
   emitProgress: (progress: ExportProgress) => void
 ) {
   const panelNum = panelIndex + 1;
-  const panelStartPct = (panelOrderIdx / Math.max(1, totalPanels)) * 88;
-  const panelSpanPct = 88 / Math.max(1, totalPanels);
+  const panelStartPct = (panelOrderIdx / Math.max(1, totalPanels)) * 92;
+  const panelSpanPct = 92 / Math.max(1, totalPanels);
 
   emitProgress({
     panelIndex: panelOrderIdx + 1,
@@ -143,7 +150,7 @@ function buildPanelProjectInWorker(
   for (let sr = 0; sr < plan.segRows; sr++) {
     for (let sc = 0; sc < plan.segCols; sc++) {
       sectionCursor += 1;
-      const secFraction = 0.18 + ((sectionCursor - 1) / Math.max(1, totalSections)) * 0.78;
+      const secFraction = 0.18 + ((sectionCursor - 1) / Math.max(1, totalSections)) * 0.62;
       emitProgress({
         panelIndex: panelOrderIdx + 1,
         totalPanels,
@@ -326,36 +333,76 @@ export async function runExportJob(
 
     if (req.kind === 'all-zip') {
       const totalPanels = req.panels.length;
-      const fileGroups: Array<{ filename: string; group: ExportObjectGroup }> = [];
+      const panelSpanPct = 92 / Math.max(1, totalPanels);
+      const prepared: PreparedFastZipEntry[] = [];
+      let totalFiles = 0;
       let totalKeys = 0;
       for (let i = 0; i < totalPanels; i++) {
         const proj = buildPanelProjectInWorker(req, i, i, totalPanels, emitProgress);
+        const panelStartPct = (i / Math.max(1, totalPanels)) * 92;
+        emitProgress({
+          panelIndex: i + 1,
+          totalPanels,
+          sectionIndex: proj.segments.length,
+          totalSections: proj.segments.length,
+          stage:
+            totalPanels > 1
+              ? `Packaging P${i + 1}/${totalPanels} .3MF...`
+              : `Packaging P${i + 1} .3MF...`,
+          percent: clampPercent(panelStartPct + panelSpanPct * 0.9),
+        });
+        const segMetadata = buildAllPanelsZipMetadata(req.layout, req.filament, proj.keyCount > 0);
         for (const seg of proj.segments) {
-          fileGroups.push({ filename: `${seg.name}.3mf`, group: seg });
+          const segBlob = await generateMultiMaterial3mfBlob([seg], {
+            ...segMetadata,
+            title: seg.name,
+          });
+          prepared.push(
+            await prepareFastZipEntry({
+              name: `${seg.name}.3mf`,
+              data: segBlob,
+              compress: false,
+            })
+          );
+          totalFiles += 1;
         }
         totalKeys += proj.keyCount;
+        // Release raw MeshData typed arrays immediately after compressing this panel's .3MF entries
+        proj.segments.length = 0;
       }
+
       emitProgress({
         panelIndex: totalPanels,
         totalPanels,
         sectionIndex: 0,
         totalSections: 0,
-        stage: `Packaging ${fileGroups.length} .3MF files into .zip...`,
-        percent: 92,
+        stage: `Assembling ${totalFiles} .3MF files into .zip...`,
+        percent: 96,
       });
-      const blob = await generateAllPanelsZip(
-        fileGroups,
-        req.panels,
+      const finalMetadata = buildAllPanelsZipMetadata(req.layout, req.filament, totalKeys > 0);
+      const connectorEntry = await buildAllZipConnectorEntry(
         req.layout,
         req.filament,
-        totalKeys
+        totalKeys,
+        finalMetadata
       );
+      if (connectorEntry) {
+        prepared.push(await prepareFastZipEntry(connectorEntry));
+      }
+      prepared.push(
+        await prepareFastZipEntry({
+          name: 'PRINT_INSTRUCTIONS.txt',
+          data: buildPrintInstructions(req.panels, req.layout, req.filament, totalKeys),
+          compress: true,
+        })
+      );
+      const blob = await assembleFastZipBlob(prepared);
       const buffer = await blob.arrayBuffer();
       return {
         buffer,
         mimeType: blob.type || 'application/zip',
         filename: `panelforge_${req.panels.length}_panels_${req.filament.orientation}.zip`,
-        message: `Exported ${fileGroups.length} file${fileGroups.length === 1 ? '' : 's'}${
+        message: `Exported ${totalFiles} file${totalFiles === 1 ? '' : 's'}${
           totalKeys > 0 ? ` + ${totalKeys} keys` : ''
         }`,
       };
@@ -374,23 +421,54 @@ export async function runExportJob(
       );
     }
 
-    const panelProjects = req.panels.map((_, i) =>
-      buildPanelProjectInWorker(req, i, i, totalPanels, emitProgress)
-    );
+    const panelSpanPct = 92 / Math.max(1, totalPanels);
+    const prepared: PreparedFastZipEntry[] = [];
+    let totalKeys = 0;
+    for (let i = 0; i < totalPanels; i++) {
+      const proj = buildPanelProjectInWorker(req, i, i, totalPanels, emitProgress);
+      const panelStartPct = (i / Math.max(1, totalPanels)) * 92;
+      emitProgress({
+        panelIndex: i + 1,
+        totalPanels,
+        sectionIndex: proj.segments.length,
+        totalSections: proj.segments.length,
+        stage: `Packaging P${i + 1}/${totalPanels} multi-plate .3MF...`,
+        percent: clampPercent(panelStartPct + panelSpanPct * 0.9),
+      });
+      const { blob } = await buildMultiPlateProject3mf(
+        proj.segments,
+        req.layout,
+        req.filament,
+        proj.keyCount
+      );
+      prepared.push(
+        await prepareFastZipEntry({
+          name: `${proj.name}.3mf`,
+          data: blob,
+          compress: false, // Already DEFLATE-compressed .3mf
+        })
+      );
+      totalKeys += proj.keyCount;
+      // Release raw MeshData typed arrays before meshing the next panel
+      proj.segments.length = 0;
+    }
+
     emitProgress({
       panelIndex: totalPanels,
       totalPanels,
       sectionIndex: 0,
       totalSections: 0,
-      stage: `Packaging ${totalPanels} multi-plate .3MF files...`,
-      percent: 92,
+      stage: `Assembling ${totalPanels} multi-plate .3MF files...`,
+      percent: 96,
     });
-    const zipBlob = await exportPerPanelMultiPlateZip(
-      panelProjects,
-      req.panels,
-      req.layout,
-      req.filament
+    prepared.push(
+      await prepareFastZipEntry({
+        name: 'PRINT_INSTRUCTIONS.txt',
+        data: buildPrintInstructions(req.panels, req.layout, req.filament, totalKeys),
+        compress: true,
+      })
     );
+    const zipBlob = await assembleFastZipBlob(prepared);
     const buffer = await zipBlob.arrayBuffer();
     return {
       buffer,

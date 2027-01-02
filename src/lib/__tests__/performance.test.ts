@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
+import earcut from 'earcut';
 import { assembleFastZipBlob, buildFastZipBlob, prepareFastZipEntry } from '../fastZip';
-import { extractContoursAtThreshold } from '../vectorize';
+import { extractContoursAtThreshold, triangulatePolyWithHoles, type Point2D } from '../vectorize';
 import { processPanelPixels, processPanelRgba } from '../imageProcessor';
 import { buildDualBackingPalette, getActiveCurve, getTotalDetailLayers } from '../calibration';
 import {
   buildMultiPlateProject3mf,
   buildPanelMultiMaterialParts,
   DEFAULT_CONNECTOR_STYLE,
+  exportPerPanelMultiPlateZip,
+  generateAllPanelsZip,
   generateMultiMaterial3mfBlob,
 } from '../mesh3mf';
-import type { FilamentConfig, LayoutConfig, ProcessedPanel, ToneConfig } from '../../types';
+import type { FilamentConfig, LayoutConfig, PanelConfig, ProcessedPanel, ToneConfig } from '../../types';
 
 function makeFilament(useGray: boolean): FilamentConfig {
   return {
@@ -357,5 +360,249 @@ describe('Performance optimization parity & correctness', () => {
     expect(xml).toContain('<vertex x="-3.25" y="100.0004" z="0.1234"/>');
     expect(xml).toContain('<vertex x="999.9999" y="42" z="-0.08"/>');
     expect(xml).toContain('<triangle v1="0" v2="1" v3="2"/>');
+  });
+
+  it('horizontal strip triangulation matches single-call earcut area on 200+ holes including border-touching holes', () => {
+    const widthMm = 200;
+    const heightMm = 200;
+    const outer: Point2D[] = [
+      { x: 0, y: 0 },
+      { x: widthMm, y: 0 },
+      { x: widthMm, y: heightMm },
+      { x: 0, y: heightMm },
+    ];
+    const holes: Point2D[][] = [];
+    // 15x15 = 225 holes, including columns touching x=0 and x=widthMm
+    for (let r = 0; r < 15; r++) {
+      const y0 = 6 + r * 12.5;
+      const y1 = y0 + 6;
+      for (let c = 0; c < 15; c++) {
+        const x0 = c === 0 ? 0 : c === 14 ? widthMm - 6 : 6 + c * 12.5;
+        const x1 = x0 + 6;
+        // CW winding for holes
+        holes.push([
+          { x: x0, y: y0 },
+          { x: x0, y: y1 },
+          { x: x1, y: y1 },
+          { x: x1, y: y0 },
+        ]);
+      }
+    }
+
+    const stripped = triangulatePolyWithHoles(outer, holes);
+    expect(stripped.indices.length).toBeGreaterThan(0);
+    expect(stripped.indices.length % 3).toBe(0);
+    expect(stripped.steinerSources?.length ?? 0).toBeGreaterThan(0);
+
+    // Compute total signed area of stripped triangulation
+    let strippedArea = 0;
+    for (let t = 0; t < stripped.indices.length; t += 3) {
+      const a = stripped.indices[t] * 2;
+      const b = stripped.indices[t + 1] * 2;
+      const c = stripped.indices[t + 2] * 2;
+      const ax = stripped.coords[a];
+      const ay = stripped.coords[a + 1];
+      const bx = stripped.coords[b];
+      const by = stripped.coords[b + 1];
+      const cx = stripped.coords[c];
+      const cy = stripped.coords[c + 1];
+      strippedArea += 0.5 * ((bx - ax) * (cy - ay) - (cx - ax) * (by - ay));
+    }
+
+    // Compare against single-call earcut reference
+    const refCoords: number[] = [];
+    const refHoles: number[] = [];
+    for (const p of outer) refCoords.push(p.x, p.y);
+    for (const h of holes) {
+      refHoles.push(refCoords.length / 2);
+      for (const p of h) refCoords.push(p.x, p.y);
+    }
+    const refTris = earcut(refCoords, refHoles, 2);
+    let refArea = 0;
+    for (let t = 0; t < refTris.length; t += 3) {
+      const a = refTris[t] * 2;
+      const b = refTris[t + 1] * 2;
+      const c = refTris[t + 2] * 2;
+      refArea +=
+        0.5 *
+        ((refCoords[b] - refCoords[a]) * (refCoords[c + 1] - refCoords[a + 1]) -
+          (refCoords[c] - refCoords[a]) * (refCoords[b + 1] - refCoords[a + 1]));
+    }
+
+    expect(Math.abs(strippedArea - refArea)).toBeLessThan(1e-6);
+
+    // Verify every internal cut edge cancels out (all edges have net count 0 or lie on boundary)
+    const dirEdgeCount = new Map<string, number>();
+    for (let t = 0; t < stripped.indices.length; t += 3) {
+      const tri = [stripped.indices[t], stripped.indices[t + 1], stripped.indices[t + 2]];
+      for (let e = 0; e < 3; e++) {
+        const u = tri[e];
+        const v = tri[(e + 1) % 3];
+        const key = `${u}->${v}`;
+        dirEdgeCount.set(key, (dirEdgeCount.get(key) ?? 0) + 1);
+      }
+    }
+    let unmatchedCutEdges = 0;
+    const origVertCount = outer.length + holes.length * 4;
+    for (const [key, cnt] of dirEdgeCount) {
+      const [uStr, vStr] = key.split('->');
+      const u = Number(uStr);
+      const v = Number(vStr);
+      const rev = dirEdgeCount.get(`${v}->${u}`) ?? 0;
+      if (cnt !== rev && u >= origVertCount && v >= origVertCount) {
+        // An unpaired edge between two distinct Steiner vertices on the same cut line
+        const ux = stripped.coords[u * 2];
+        const vx = stripped.coords[v * 2];
+        if (Math.abs(ux - vx) > 1e-9) unmatchedCutEdges++;
+      }
+    }
+    expect(unmatchedCutEdges).toBe(0);
+  });
+
+  it('MeshAccumulator packed numeric keys preserve strictly watertight manifold 2-color lofted meshes', () => {
+    const cols = 65;
+    const rows = 65;
+    const n = cols * rows;
+    const layerGrid = new Uint8Array(n);
+    const floatLayerGrid = new Float32Array(n);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        // Checkerboard of circles generating >40 holes on blackPolys[0] + lofted seam inset
+        const lx = (c % 8) - 4;
+        const ly = (r % 8) - 4;
+        const v = Math.hypot(lx, ly) < 2.4 ? 8 : 0;
+        layerGrid[r * cols + c] = v;
+        floatLayerGrid[r * cols + c] = v;
+      }
+    }
+    const fil = makeFilament(false);
+    const layout = makeLayout();
+    const panel: ProcessedPanel = {
+      id: 1,
+      widthMm: 80,
+      heightMm: 120,
+      yOffsetMm: 0,
+      cols,
+      rows,
+      layerGrid,
+      floatLayerGrid,
+      simulatedData: { data: new Uint8ClampedArray(0), width: 0, height: 0 } as ImageData,
+      sourceData: { data: new Uint8ClampedArray(0), width: 0, height: 0 } as ImageData,
+      layerMapData: { data: new Uint8ClampedArray(0), width: 0, height: 0 } as ImageData,
+      maxZMm: 2.0,
+      baseZMm: 1.2,
+      triangleCount: 0,
+    };
+
+    const built = buildPanelMultiMaterialParts(panel, fil, {
+      segCol: 0,
+      segRow: 0,
+      segCols: 1,
+      segRows: 2,
+      connectorStyle: layout.connectorStyle,
+      connectorClearanceMm: layout.connectorClearanceMm,
+      connectorDrawMm: layout.connectorDrawMm,
+      connectorPocketDepthMm: layout.connectorPocketDepthMm,
+      connectorProudMm: layout.connectorProudMm,
+      connectorElephantFootMm: 0.15,
+      seamShiplap: true,
+      seamDarkEdgeEnabled: true,
+      seamDarkEdgeWidthMm: 0.45,
+      seamDarkEdgeThreshold: 0.35,
+    });
+
+    expect(built.parts.length).toBe(2);
+    for (const part of built.parts) {
+      const { vertices, triangles } = part.mesh;
+      expect(triangles.length).toBeGreaterThan(0);
+      // Verify every directed edge is matched by an exact opposite directed edge (watertight manifold)
+      const edgeNet = new Map<string, number>();
+      for (let t = 0; t < triangles.length; t += 3) {
+        const a = triangles[t];
+        const b = triangles[t + 1];
+        const c = triangles[t + 2];
+        expect(a).not.toBe(b);
+        expect(b).not.toBe(c);
+        expect(c).not.toBe(a);
+        for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+          const lo = u < v ? u : v;
+          const hi = u < v ? v : u;
+          const key = `${lo},${hi}`;
+          edgeNet.set(key, (edgeNet.get(key) ?? 0) + (u < v ? 1 : -1));
+        }
+      }
+      for (const net of edgeNet.values()) {
+        expect(net).toBe(0);
+      }
+      for (let i = 0; i < vertices.length; i++) {
+        expect(Number.isFinite(vertices[i])).toBe(true);
+      }
+    }
+  });
+
+  it('bounded sequential exportPerPanelMultiPlateZip and generateAllPanelsZip produce valid ZIP archives', async () => {
+    const fil = makeFilament(false);
+    const layout = { ...makeLayout(), panelCount: 2, sectionsPerPanel: 1 };
+    const panels: PanelConfig[] = [
+      { id: 1, yOffsetMm: 0, heightMmOverride: null, cropBox: { x: 0, y: 0, w: 1, h: 1 } },
+      { id: 2, yOffsetMm: 0, heightMmOverride: null, cropBox: { x: 0, y: 0, w: 1, h: 1 } },
+    ];
+    const triMesh = {
+      vertices: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 1]),
+      triangles: new Uint32Array([0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3]),
+    };
+    const seg1 = {
+      name: 'panel_01',
+      plateName: 'panel_01',
+      widthMm: 80,
+      heightMm: 120,
+      parts: [{ name: 'Black', mesh: triMesh, extruder: 1 as const, colorHex: '#18181BFF' }],
+    };
+    const seg2 = {
+      name: 'panel_02',
+      plateName: 'panel_02',
+      widthMm: 80,
+      heightMm: 120,
+      parts: [{ name: 'Black', mesh: triMesh, extruder: 1 as const, colorHex: '#18181BFF' }],
+    };
+
+    const multiZip = await exportPerPanelMultiPlateZip(
+      [
+        { name: 'panel_01', segments: [seg1], keyCount: 0 },
+        { name: 'panel_02', segments: [seg2], keyCount: 0 },
+      ],
+      panels,
+      layout,
+      fil
+    );
+    const loadedMulti = await JSZip.loadAsync(await multiZip.arrayBuffer());
+    expect(loadedMulti.file('panel_01.3mf')).toBeTruthy();
+    expect(loadedMulti.file('panel_02.3mf')).toBeTruthy();
+    expect(loadedMulti.file('PRINT_INSTRUCTIONS.txt')).toBeTruthy();
+    const p1Inner = await JSZip.loadAsync(await loadedMulti.file('panel_01.3mf')!.async('arraybuffer'));
+    expect(p1Inner.file('3D/3dmodel.model')).toBeTruthy();
+
+    const allZip = await generateAllPanelsZip(
+      [
+        { filename: 'panel_01.3mf', group: seg1 },
+        { filename: 'panel_02.3mf', group: seg2 },
+      ],
+      panels,
+      layout,
+      fil,
+      0
+    );
+    const loadedAll = await JSZip.loadAsync(await allZip.arrayBuffer());
+    expect(loadedAll.file('panel_01.3mf')).toBeTruthy();
+    expect(loadedAll.file('panel_02.3mf')).toBeTruthy();
+    expect(loadedAll.file('PRINT_INSTRUCTIONS.txt')).toBeTruthy();
+
+    // Also verify buildFastZipBlob sequential Blob entry path
+    const blobZip = await buildFastZipBlob([
+      { name: 'first.3mf', data: new Blob([new Uint8Array([1, 2, 3, 4])]), compress: false },
+      { name: 'second.txt', data: 'hello sequential blob zip', compress: true },
+    ]);
+    const loadedBlobZip = await JSZip.loadAsync(await blobZip.arrayBuffer());
+    expect(await loadedBlobZip.file('second.txt')!.async('string')).toBe('hello sequential blob zip');
   });
 });

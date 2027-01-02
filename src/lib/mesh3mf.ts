@@ -1,6 +1,5 @@
 import {
   assembleFastZipBlob,
-  buildFastZipBlob,
   prepareFastZipEntry,
   type FastZipEntry,
   type PreparedFastZipEntry,
@@ -1167,24 +1166,58 @@ function emitSlabBandRange(
   }
 }
 
+const ACC_COORD_LIMIT = 33554432; // 2^25 (~3,355 mm at 1e-4 mm quantization)
+const ACC_COORD_MULT = 67108864; // 2^26 (safe exact 52-bit integer key up to 2^53)
+const ACC_EDGE_SPAN_LIMIT = 67000000; // safe exact 52-bit canonical edge key
+
 class MeshAccumulator {
   private verts: number[] = [];
   private tris: number[] = [];
-  private map = new Map<string, number>();
+  private planeMaps = new Map<number, Map<number, number>>();
+  private overflowMap = new Map<string, number>();
+  private edgeCounts = new Map<number, number>();
+  private botToTop = new Int32Array(256);
 
   private beginShell() {
-    this.map = new Map<string, number>();
+    for (const pm of this.planeMaps.values()) {
+      if (pm.size > 0) pm.clear();
+    }
+    if (this.overflowMap.size > 0) this.overflowMap.clear();
+  }
+
+  private getPlaneMap(rz: number): Map<number, number> {
+    let pm = this.planeMaps.get(rz);
+    if (!pm) {
+      pm = new Map<number, number>();
+      this.planeMaps.set(rz, pm);
+    }
+    return pm;
   }
 
   private addVertex(x: number, y: number, z: number): number {
     const rx = Math.round(x * 10000);
     const ry = Math.round(y * 10000);
     const rz = Math.round(z * 10000);
+    if (
+      rx > -ACC_COORD_LIMIT &&
+      rx < ACC_COORD_LIMIT &&
+      ry > -ACC_COORD_LIMIT &&
+      ry < ACC_COORD_LIMIT
+    ) {
+      const pm = this.getPlaneMap(rz);
+      const key = (rx + ACC_COORD_LIMIT) * ACC_COORD_MULT + (ry + ACC_COORD_LIMIT);
+      const existing = pm.get(key);
+      if (existing !== undefined) return existing;
+      const id = this.verts.length / 3;
+      pm.set(key, id);
+      this.verts.push(rx / 10000, ry / 10000, rz / 10000);
+      return id;
+    }
     const key = `${rx},${ry},${rz}`;
-    const existing = this.map.get(key);
+    const existing = this.overflowMap.get(key);
     if (existing !== undefined) return existing;
     const id = this.verts.length / 3;
-    this.map.set(key, id);
+    this.overflowMap.set(key, id);
     this.verts.push(rx / 10000, ry / 10000, rz / 10000);
     return id;
   }
@@ -1215,19 +1248,99 @@ class MeshAccumulator {
     botIds: number[],
     topIds: number[]
   ) {
-    const validTris: Array<[number, number, number]> = [];
+    const ptCount = botIds.length;
+    if (ptCount === 0 || indices.length < 3) return;
+
+    let minBot = botIds[0];
+    let maxBot = minBot;
+    for (let i = 1; i < ptCount; i++) {
+      const id = botIds[i];
+      if (id < minBot) minBot = id;
+      else if (id > maxBot) maxBot = id;
+    }
+    const localSpan = maxBot - minBot + 1;
+    const tris = this.tris;
+
+    if (localSpan <= ACC_EDGE_SPAN_LIMIT) {
+      if (this.botToTop.length < localSpan) {
+        let nextCap = this.botToTop.length;
+        while (nextCap < localSpan) nextCap *= 2;
+        this.botToTop = new Int32Array(nextCap);
+      }
+      const botToTop = this.botToTop;
+      for (let i = 0; i < ptCount; i++) {
+        botToTop[botIds[i] - minBot] = topIds[i];
+      }
+
+      const edgeCounts = this.edgeCounts;
+      edgeCounts.clear();
+
+      for (let t = 0; t < indices.length; t += 3) {
+        const a = indices[t];
+        const b = indices[t + 1];
+        const c = indices[t + 2];
+        const ba = botIds[a];
+        const bb = botIds[b];
+        const bc = botIds[c];
+        if (ba === bb || bb === bc || bc === ba) continue;
+
+        tris.push(ba, bc, bb, topIds[a], topIds[b], topIds[c]);
+
+        const la = ba - minBot;
+        const lb = bb - minBot;
+        const lc = bc - minBot;
+
+        // Edge la -> lb
+        const k0 = la < lb ? la * localSpan + lb : lb * localSpan + la;
+        edgeCounts.set(k0, (edgeCounts.get(k0) ?? 0) + (la < lb ? 1 : -1));
+        // Edge lb -> lc
+        const k1 = lb < lc ? lb * localSpan + lc : lc * localSpan + lb;
+        edgeCounts.set(k1, (edgeCounts.get(k1) ?? 0) + (lb < lc ? 1 : -1));
+        // Edge lc -> la
+        const k2 = lc < la ? lc * localSpan + la : la * localSpan + lc;
+        edgeCounts.set(k2, (edgeCounts.get(k2) ?? 0) + (lc < la ? 1 : -1));
+      }
+
+      for (const [key, net] of edgeCounts) {
+        if (net === 0) continue;
+        const lo = Math.floor(key / localSpan);
+        const hi = key - lo * localSpan;
+        if (net > 0) {
+          const b0 = minBot + lo;
+          const b1 = minBot + hi;
+          const t0 = botToTop[lo];
+          const t1 = botToTop[hi];
+          for (let k = 0; k < net; k++) {
+            tris.push(b0, b1, t1, b0, t1, t0);
+          }
+        } else {
+          const b0 = minBot + hi;
+          const b1 = minBot + lo;
+          const t0 = botToTop[hi];
+          const t1 = botToTop[lo];
+          const count = -net;
+          for (let k = 0; k < count; k++) {
+            tris.push(b0, b1, t1, b0, t1, t0);
+          }
+        }
+      }
+      return;
+    }
+
+    // Overflow fallback for spans > 67M vertices
+    const wallCountMap = new Map<string, { u: number; v: number; count: number }>();
     for (let t = 0; t < indices.length; t += 3) {
       const a = indices[t];
       const b = indices[t + 1];
       const c = indices[t + 2];
-      if (botIds[a] === botIds[b] || botIds[b] === botIds[c] || botIds[c] === botIds[a]) continue;
-      validTris.push([a, b, c]);
-    }
-    const wallCountMap = new Map<string, { u: number; v: number; count: number }>();
-    for (const [a, b, c] of validTris) {
-      this.tris.push(botIds[a], botIds[c], botIds[b]);
-      this.tris.push(topIds[a], topIds[b], topIds[c]);
-      for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+      const ba = botIds[a];
+      const bb = botIds[b];
+      const bc = botIds[c];
+      if (ba === bb || bb === bc || bc === ba) continue;
+      tris.push(ba, bc, bb, topIds[a], topIds[b], topIds[c]);
+      for (let e = 0; e < 3; e++) {
+        const u = e === 0 ? a : e === 1 ? b : c;
+        const v = e === 0 ? b : e === 1 ? c : a;
         const key = `${botIds[u]}->${botIds[v]}`;
         const existing = wallCountMap.get(key);
         if (existing) existing.count++;
@@ -1242,8 +1355,7 @@ class MeshAccumulator {
         const b1 = botIds[entry.v];
         const t0 = topIds[entry.u];
         const t1 = topIds[entry.v];
-        this.tris.push(b0, b1, t1);
-        this.tris.push(b0, t1, t0);
+        tris.push(b0, b1, t1, b0, t1, t0);
       }
     }
   }
@@ -1257,11 +1369,49 @@ class MeshAccumulator {
     const ptCount = coords.length / 2;
     const botIds = new Array<number>(ptCount);
     const topIds = new Array<number>(ptCount);
-    for (let i = 0; i < ptCount; i++) {
-      const x = coords[i * 2];
-      const y = coords[i * 2 + 1];
-      botIds[i] = this.addVertex(x, y, z0);
-      topIds[i] = this.addVertex(x, y, z1);
+    const rz0 = Math.round(z0 * 10000);
+    const rz1 = Math.round(z1 * 10000);
+
+    if (rz0 !== rz1) {
+      const qz0 = rz0 / 10000;
+      const qz1 = rz1 / 10000;
+      const pm = this.getPlaneMap(rz0);
+      const verts = this.verts;
+      for (let i = 0; i < ptCount; i++) {
+        const rx = Math.round(coords[i * 2] * 10000);
+        const ry = Math.round(coords[i * 2 + 1] * 10000);
+        if (
+          rx > -ACC_COORD_LIMIT &&
+          rx < ACC_COORD_LIMIT &&
+          ry > -ACC_COORD_LIMIT &&
+          ry < ACC_COORD_LIMIT
+        ) {
+          const key = (rx + ACC_COORD_LIMIT) * ACC_COORD_MULT + (ry + ACC_COORD_LIMIT);
+          const existing = pm.get(key);
+          if (existing !== undefined) {
+            botIds[i] = existing;
+            topIds[i] = existing + 1;
+          } else {
+            const id = verts.length / 3;
+            pm.set(key, id);
+            const qx = rx / 10000;
+            const qy = ry / 10000;
+            verts.push(qx, qy, qz0, qx, qy, qz1);
+            botIds[i] = id;
+            topIds[i] = id + 1;
+          }
+        } else {
+          botIds[i] = this.addVertex(coords[i * 2], coords[i * 2 + 1], z0);
+          topIds[i] = this.addVertex(coords[i * 2], coords[i * 2 + 1], z1);
+        }
+      }
+    } else {
+      for (let i = 0; i < ptCount; i++) {
+        const x = coords[i * 2];
+        const y = coords[i * 2 + 1];
+        botIds[i] = this.addVertex(x, y, z0);
+        topIds[i] = this.addVertex(x, y, z1);
+      }
     }
 
     this.emitBoundaryWallsFromIndices(indices, botIds, topIds);
@@ -1283,6 +1433,15 @@ class MeshAccumulator {
     for (const hole of polyTop.holes) {
       if (hole.length < 3) continue;
       for (const p of hole) topCoords.push(p.x, p.y);
+    }
+    if (botTri.steinerSources) {
+      const sources = botTri.steinerSources;
+      for (let s = 0; s < sources.length; s++) {
+        const [u, v, t] = sources[s];
+        const ux = topCoords[u * 2];
+        const uy = topCoords[u * 2 + 1];
+        topCoords.push(ux + t * (topCoords[v * 2] - ux), uy + t * (topCoords[v * 2 + 1] - uy));
+      }
     }
     if (topCoords.length !== botTri.coords.length) {
       this.emitPolyWithHoles(polyBot, z0, z1);
@@ -2765,57 +2924,125 @@ export function buildPanelMultiMaterialParts(
 
     const loByColor = [new Uint8Array(cellCount), new Uint8Array(cellCount), new Uint8Array(cellCount)];
     const hiByColor = [new Uint8Array(cellCount), new Uint8Array(cellCount), new Uint8Array(cellCount)];
+    const pCols = processed.cols;
+    const pRows = processed.rows;
+    const pColsMax = pCols - 1;
+    const pRowsMax = pRows - 1;
+    const layerGrid = processed.layerGrid;
+    const fgGrid = processed.fgGrid!;
+    const bgGrid = processed.bgGrid!;
+    const invBaseCellW = 1 / baseCellW;
+    const invBaseCellH = 1 / baseCellH;
+    const applyDarkEdge = darkEdgeEnabled && darkEdgeWidthMm > 0;
+    const darkThreshRaw = (darkEdgeThreshold + 1e-6) * Math.max(1, totalDetail);
+    const botEdgeRow = Math.max(0, Math.min(pRowsMax, rStart + baseVRows));
+    const topEdgeRow = Math.max(0, Math.min(pRowsMax, rStart));
+    const leftEdgeSrcC = Math.max(0, Math.min(pColsMax, pColsMax - cStart));
+    const rightEdgeSrcC = Math.max(0, Math.min(pColsMax, pColsMax - (cStart + baseVCols)));
+    const effBandYLim = effBandY + 1e-5;
+    const effBandXLim = effBandX + 1e-5;
 
-    const readLayerAt = (sr: number, localC: number): number => {
-      const cr = Math.max(0, Math.min(processed.rows - 1, sr));
-      const srcC = Math.max(0, Math.min(processed.cols - 1, processed.cols - 1 - localC));
-      return Math.max(0, Math.min(totalDetail, Math.round(processed.layerGrid[cr * processed.cols + srcC] ?? 0)));
-    };
+    // Precompute column mapping once across all rows
+    const colSrcC = new Int32Array(vCols);
+    const colInLeft = new Uint8Array(vCols);
+    const colInRight = new Uint8Array(vCols);
+    const colBotDark = new Uint8Array(vCols);
+    const colTopDark = new Uint8Array(vCols);
+    for (let c = 0; c < vCols; c++) {
+      const x0 = xEdges ? xEdges[c] : c * baseCellW;
+      const x1 = xEdges ? xEdges[c + 1] : (c + 1) * baseCellW;
+      const xMid = 0.5 * (x0 + x1);
+      let baseC = Math.floor(xMid * invBaseCellW);
+      if (baseC < 0) baseC = 0;
+      else if (baseC >= baseVCols) baseC = baseVCols - 1;
+      const localC = cStart + baseC;
+      let sc = pColsMax - localC;
+      if (sc < 0) sc = 0;
+      else if (sc > pColsMax) sc = pColsMax;
+      colSrcC[c] = sc;
+      if (applyDarkEdge) {
+        if (hasLeftSeam && xMid <= effBandXLim) colInLeft[c] = 1;
+        if (hasRightSeam && sectionWidthMm - xMid <= effBandXLim) colInRight[c] = 1;
+        if (hasBottomSeam) {
+          let lw = layerGrid[botEdgeRow * pCols + sc];
+          if (lw > totalDetail) lw = totalDetail;
+          if (lw <= darkThreshRaw) colBotDark[c] = 1;
+        }
+        if (hasTopSeam) {
+          let lw = layerGrid[topEdgeRow * pCols + sc];
+          if (lw > totalDetail) lw = totalDetail;
+          if (lw <= darkThreshRaw) colTopDark[c] = 1;
+        }
+      }
+    }
+
+    const lo0 = loByColor[0];
+    const lo1 = loByColor[1];
+    const lo2 = loByColor[2];
+    const hi0 = hiByColor[0];
+    const hi1 = hiByColor[1];
+    const hi2 = hiByColor[2];
 
     for (let r = 0; r < vRows; r++) {
       const y1 = yEdges ? yEdges[r] : (vRows - r) * baseCellH;
       const y0 = yEdges ? yEdges[r + 1] : (vRows - (r + 1)) * baseCellH;
       const yMid = 0.5 * (y0 + y1);
-      const baseR = Math.max(0, Math.min(baseVRows - 1, Math.floor((sectionHeightMm - yMid) / baseCellH)));
-      const srcR = Math.max(0, Math.min(processed.rows - 1, rStart + baseR));
-      const yTopDist = hasTopSeam ? sectionHeightMm - yMid : Infinity;
-      const yBotDist = hasBottomSeam ? yMid : Infinity;
-      for (let c = 0; c < vCols; c++) {
-        const x0 = xEdges ? xEdges[c] : c * baseCellW;
-        const x1 = xEdges ? xEdges[c + 1] : (c + 1) * baseCellW;
-        const xMid = 0.5 * (x0 + x1);
-        const baseC = Math.max(0, Math.min(baseVCols - 1, Math.floor(xMid / baseCellW)));
-        const localC = cStart + baseC;
-        const srcC = Math.max(0, Math.min(processed.cols - 1, processed.cols - 1 - localC));
-        const srcIdx = srcR * processed.cols + srcC;
-        const idx = r * vCols + c;
-        let w = Math.max(0, Math.min(totalDetail, Math.round(processed.layerGrid[srcIdx] ?? 0)));
-        const fgCode = processed.fgGrid![srcIdx] ?? 2;
-        let bgCode = processed.bgGrid![srcIdx] ?? 0;
+      let baseR = Math.floor((sectionHeightMm - yMid) * invBaseCellH);
+      if (baseR < 0) baseR = 0;
+      else if (baseR >= baseVRows) baseR = baseVRows - 1;
+      let srcR = rStart + baseR;
+      if (srcR < 0) srcR = 0;
+      else if (srcR > pRowsMax) srcR = pRowsMax;
+      const srcRowOff = srcR * pCols;
+      const dstRowOff = r * vCols;
 
-        if (darkEdgeEnabled && darkEdgeWidthMm > 0) {
-          const xLeftDist = hasLeftSeam ? xMid : Infinity;
-          const xRightDist = hasRightSeam ? sectionWidthMm - xMid : Infinity;
-          const thresh = darkEdgeThreshold + 1e-6;
-          const denom = Math.max(1, totalDetail);
-          if (yBotDist <= effBandY + 1e-5 && readLayerAt(rStart + baseVRows, localC) / denom <= thresh) {
-            w = 0;
-            bgCode = 0;
-          } else if (yTopDist <= effBandY + 1e-5 && readLayerAt(rStart, localC) / denom <= thresh) {
-            w = 0;
-            bgCode = 0;
-          } else if (xLeftDist <= effBandX + 1e-5 && readLayerAt(srcR, cStart) / denom <= thresh) {
-            w = 0;
-            bgCode = 0;
-          } else if (xRightDist <= effBandX + 1e-5 && readLayerAt(srcR, cStart + baseVCols) / denom <= thresh) {
-            w = 0;
-            bgCode = 0;
-          }
+      const rowInBot = applyDarkEdge && hasBottomSeam && yMid <= effBandYLim;
+      const rowInTop = applyDarkEdge && hasTopSeam && sectionHeightMm - yMid <= effBandYLim;
+      let rowLeftDark = false;
+      let rowRightDark = false;
+      if (applyDarkEdge) {
+        if (hasLeftSeam) {
+          let lw = layerGrid[srcRowOff + leftEdgeSrcC];
+          if (lw > totalDetail) lw = totalDetail;
+          rowLeftDark = lw <= darkThreshRaw;
+        }
+        if (hasRightSeam) {
+          let lw = layerGrid[srcRowOff + rightEdgeSrcC];
+          if (lw > totalDetail) lw = totalDetail;
+          rowRightDark = lw <= darkThreshRaw;
+        }
+      }
+
+      for (let c = 0; c < vCols; c++) {
+        const srcIdx = srcRowOff + colSrcC[c];
+        const idx = dstRowOff + c;
+        let w = layerGrid[srcIdx];
+        if (w > totalDetail) w = totalDetail;
+        const fgCode = fgGrid[srcIdx];
+        let bgCode = bgGrid[srcIdx];
+
+        if (
+          applyDarkEdge &&
+          ((rowInBot && colBotDark[c] === 1) ||
+            (rowInTop && colTopDark[c] === 1) ||
+            (rowLeftDark && colInLeft[c] === 1) ||
+            (rowRightDark && colInRight[c] === 1))
+        ) {
+          w = 0;
+          bgCode = 0;
         }
 
         if (fgCode === bgCode || w === 0) {
-          loByColor[bgCode][idx] = 0;
-          hiByColor[bgCode][idx] = bufferTopLayer;
+          if (bgCode === 0) {
+            lo0[idx] = 0;
+            hi0[idx] = bufferTopLayer;
+          } else if (bgCode === 1) {
+            lo1[idx] = 0;
+            hi1[idx] = bufferTopLayer;
+          } else {
+            lo2[idx] = 0;
+            hi2[idx] = bufferTopLayer;
+          }
         } else {
           loByColor[fgCode][idx] = 0;
           hiByColor[fgCode][idx] = w;
@@ -3535,65 +3762,74 @@ const XML_MESH_OPEN = xmlEncoder.encode(`      <mesh>\n        <vertices>\n`);
 const XML_VERTS_TO_TRIS = xmlEncoder.encode(`        </vertices>\n        <triangles>\n`);
 const XML_MESH_CLOSE = xmlEncoder.encode(`        </triangles>\n      </mesh>\n  </object>\n`);
 
-// Precomputed 2-digit ASCII lookup tables (00..99) for closure-free XML numeric formatting
+// Precomputed 2-digit, 3-digit, and 4-digit fractional ASCII lookup tables for XML formatting
 const XML_D2_HI = new Uint8Array(100);
 const XML_D2_LO = new Uint8Array(100);
 for (let i = 0; i < 100; i++) {
   XML_D2_HI[i] = 48 + ((i / 10) | 0);
   XML_D2_LO[i] = 48 + (i % 10);
 }
+const XML_D3_0 = new Uint8Array(1000);
+const XML_D3_1 = new Uint8Array(1000);
+const XML_D3_2 = new Uint8Array(1000);
+for (let i = 0; i < 1000; i++) {
+  XML_D3_0[i] = 48 + ((i / 100) | 0);
+  XML_D3_1[i] = 48 + (((i % 100) / 10) | 0);
+  XML_D3_2[i] = 48 + (i % 10);
+}
+// Packed little-endian uint32 of 4 fractional ASCII digits + stripped length (1..4)
+const XML_FRAC_U32 = new Uint32Array(10000);
+const XML_FRAC_LEN = new Uint8Array(10000);
+for (let f = 1; f < 10000; f++) {
+  const d0 = (f / 1000) | 0;
+  const d1 = ((f % 1000) / 100) | 0;
+  const d2 = ((f % 100) / 10) | 0;
+  const d3 = f % 10;
+  XML_FRAC_U32[f] = ((48 + d0) | ((48 + d1) << 8) | ((48 + d2) << 16) | ((48 + d3) << 24)) >>> 0;
+  XML_FRAC_LEN[f] = d3 !== 0 ? 4 : d2 !== 0 ? 3 : d1 !== 0 ? 2 : 1;
+}
 
 function writeUintAscii(buf: Uint8Array, pos: number, val: number): number {
   const n = val >>> 0;
-  if (n < 10) {
-    buf[pos] = 48 + n;
-    return pos + 1;
-  }
-  if (n < 100) {
-    buf[pos] = XML_D2_HI[n];
-    buf[pos + 1] = XML_D2_LO[n];
-    return pos + 2;
-  }
   if (n < 1000) {
-    const q = (n * 0.01) | 0;
-    const r = n - q * 100;
-    buf[pos] = 48 + q;
-    buf[pos + 1] = XML_D2_HI[r];
-    buf[pos + 2] = XML_D2_LO[r];
+    if (n < 10) {
+      buf[pos] = 48 + n;
+      return pos + 1;
+    }
+    if (n < 100) {
+      buf[pos] = XML_D2_HI[n];
+      buf[pos + 1] = XML_D2_LO[n];
+      return pos + 2;
+    }
+    buf[pos] = XML_D3_0[n];
+    buf[pos + 1] = XML_D3_1[n];
+    buf[pos + 2] = XML_D3_2[n];
     return pos + 3;
   }
-  if (n < 10000) {
-    const q = (n * 0.01) | 0;
-    const r = n - q * 100;
-    buf[pos] = XML_D2_HI[q];
-    buf[pos + 1] = XML_D2_LO[q];
-    buf[pos + 2] = XML_D2_HI[r];
-    buf[pos + 3] = XML_D2_LO[r];
-    return pos + 4;
-  }
-  if (n < 100000) {
-    const hi = (n * 0.0001) | 0;
-    const rem = n - hi * 10000;
-    const mid = (rem * 0.01) | 0;
-    const lo = rem - mid * 100;
-    buf[pos] = 48 + hi;
-    buf[pos + 1] = XML_D2_HI[mid];
-    buf[pos + 2] = XML_D2_LO[mid];
-    buf[pos + 3] = XML_D2_HI[lo];
-    buf[pos + 4] = XML_D2_LO[lo];
-    return pos + 5;
-  }
   if (n < 1000000) {
-    const hi = (n * 0.0001) | 0;
-    const rem = n - hi * 10000;
-    const mid = (rem * 0.01) | 0;
-    const lo = rem - mid * 100;
-    buf[pos] = XML_D2_HI[hi];
-    buf[pos + 1] = XML_D2_LO[hi];
-    buf[pos + 2] = XML_D2_HI[mid];
-    buf[pos + 3] = XML_D2_LO[mid];
-    buf[pos + 4] = XML_D2_HI[lo];
-    buf[pos + 5] = XML_D2_LO[lo];
+    const hi = (n * 0.001) | 0;
+    const lo = n - hi * 1000;
+    if (hi < 10) {
+      buf[pos] = 48 + hi;
+      buf[pos + 1] = XML_D3_0[lo];
+      buf[pos + 2] = XML_D3_1[lo];
+      buf[pos + 3] = XML_D3_2[lo];
+      return pos + 4;
+    }
+    if (hi < 100) {
+      buf[pos] = XML_D2_HI[hi];
+      buf[pos + 1] = XML_D2_LO[hi];
+      buf[pos + 2] = XML_D3_0[lo];
+      buf[pos + 3] = XML_D3_1[lo];
+      buf[pos + 4] = XML_D3_2[lo];
+      return pos + 5;
+    }
+    buf[pos] = XML_D3_0[hi];
+    buf[pos + 1] = XML_D3_1[hi];
+    buf[pos + 2] = XML_D3_2[hi];
+    buf[pos + 3] = XML_D3_0[lo];
+    buf[pos + 4] = XML_D3_1[lo];
+    buf[pos + 5] = XML_D3_2[lo];
     return pos + 6;
   }
   const s = n.toString();
@@ -3603,13 +3839,9 @@ function writeUintAscii(buf: Uint8Array, pos: number, val: number): number {
   return pos + s.length;
 }
 
-function writeFixed4Ascii(buf: Uint8Array, pos: number, val: number): number {
-  if (!Number.isFinite(val)) {
-    buf[pos] = 48;
-    return pos + 1;
-  }
+function writeFixed4Ascii(buf: Uint8Array, dv: DataView, pos: number, val: number): number {
   let scaled = Math.round(val * 10000);
-  if (!Number.isFinite(scaled) || scaled === 0) {
+  if (scaled === 0 || !Number.isFinite(scaled)) {
     buf[pos] = 48;
     return pos + 1;
   }
@@ -3617,25 +3849,36 @@ function writeFixed4Ascii(buf: Uint8Array, pos: number, val: number): number {
     buf[pos++] = 45; // '-'
     scaled = -scaled;
   }
-  const intPart = Math.floor(scaled / 10000);
-  const fracPart = scaled - intPart * 10000;
-  pos = writeUintAscii(buf, pos, intPart);
+  let intPart: number;
+  let fracPart: number;
+  if (scaled < 2147483647) {
+    intPart = (scaled * 0.0001) | 0;
+    fracPart = scaled - intPart * 10000;
+  } else {
+    intPart = Math.floor(scaled / 10000);
+    fracPart = scaled - intPart * 10000;
+  }
+  if (intPart < 1000) {
+    if (intPart < 10) {
+      buf[pos++] = 48 + intPart;
+    } else if (intPart < 100) {
+      buf[pos] = XML_D2_HI[intPart];
+      buf[pos + 1] = XML_D2_LO[intPart];
+      pos += 2;
+    } else {
+      buf[pos] = XML_D3_0[intPart];
+      buf[pos + 1] = XML_D3_1[intPart];
+      buf[pos + 2] = XML_D3_2[intPart];
+      pos += 3;
+    }
+  } else {
+    pos = writeUintAscii(buf, pos, intPart);
+  }
 
   if (fracPart !== 0) {
     buf[pos++] = 46; // '.'
-    const hi = (fracPart * 0.01) | 0;
-    const lo = fracPart - hi * 100;
-    if (lo !== 0) {
-      buf[pos++] = XML_D2_HI[hi];
-      buf[pos++] = XML_D2_LO[hi];
-      buf[pos++] = XML_D2_HI[lo];
-      const d3 = XML_D2_LO[lo];
-      if (d3 !== 48) buf[pos++] = d3;
-    } else {
-      buf[pos++] = XML_D2_HI[hi];
-      const d1 = XML_D2_LO[hi];
-      if (d1 !== 48) buf[pos++] = d1;
-    }
+    dv.setUint32(pos, XML_FRAC_U32[fracPart], true);
+    pos += XML_FRAC_LEN[fracPart];
   }
   return pos;
 }
@@ -3650,8 +3893,8 @@ function growXmlBuffer(buf: Uint8Array, pos: number, needed: number): Uint8Array
 
 /**
  * Direct ASCII UTF-8 byte-buffer writer for 3MF object XML models.
- * Keeps `pos` and `buf` uncaptured in local registers and formats coordinates/indices
- * via 2-digit ASCII lookup tables, avoiding closure context loads and string allocation.
+ * Keeps `pos` and `buf` uncaptured in local registers, writes static tag chunks via
+ * DataView.setUint32, and formats coordinates/indices via 3/4-digit ASCII lookup tables.
  */
 function buildObjectModelXmlBytes(
   parts: Array<{ partId: number; mesh: MeshData }>
@@ -3665,10 +3908,12 @@ function buildObjectModelXmlBytes(
   // Tight upper bound so we almost never reallocate while avoiding excess zero-fill
   let cap = Math.max(4096, totalVerts * 44 + totalTris * 48 + parts.length * 256 + 1024);
   let buf = new Uint8Array(cap);
+  let dv = new DataView(buf.buffer);
   let pos = 0;
 
   if (pos + XML_MODEL_HEADER.byteLength > cap) {
     buf = growXmlBuffer(buf, pos, pos + XML_MODEL_HEADER.byteLength);
+    dv = new DataView(buf.buffer);
     cap = buf.byteLength;
   }
   buf.set(XML_MODEL_HEADER, pos);
@@ -3681,6 +3926,7 @@ function buildObjectModelXmlBytes(
     const openNeeded = pos + objOpen.byteLength + XML_MESH_OPEN.byteLength;
     if (openNeeded > cap) {
       buf = growXmlBuffer(buf, pos, openNeeded);
+      dv = new DataView(buf.buffer);
       cap = buf.byteLength;
     }
     buf.set(objOpen, pos);
@@ -3690,61 +3936,82 @@ function buildObjectModelXmlBytes(
 
     const { vertices, triangles } = mesh;
     const vLen = vertices.length;
-    for (let o = 0; o < vLen; o += 3) {
-      if (pos + 96 > cap) {
-        buf = growXmlBuffer(buf, pos, pos + 96);
+    for (let o = 0; o < vLen; ) {
+      // Reserve capacity for up to 256 vertices per batch (max ~96 bytes each + 4-byte frac write slack)
+      const batchEnd = o + 768 < vLen ? o + 768 : vLen;
+      const needed = pos + ((batchEnd - o) / 3) * 100 + 16;
+      if (needed > cap) {
+        buf = growXmlBuffer(buf, pos, needed);
+        dv = new DataView(buf.buffer);
         cap = buf.byteLength;
       }
-      // <vertex x="
-      buf[pos] = 60; buf[pos + 1] = 118; buf[pos + 2] = 101; buf[pos + 3] = 114;
-      buf[pos + 4] = 116; buf[pos + 5] = 101; buf[pos + 6] = 120; buf[pos + 7] = 32;
-      buf[pos + 8] = 120; buf[pos + 9] = 61; buf[pos + 10] = 34;
-      pos = writeFixed4Ascii(buf, pos + 11, vertices[o]);
-      // " y="
-      buf[pos] = 34; buf[pos + 1] = 32; buf[pos + 2] = 121; buf[pos + 3] = 61; buf[pos + 4] = 34;
-      pos = writeFixed4Ascii(buf, pos + 5, vertices[o + 1]);
-      // " z="
-      buf[pos] = 34; buf[pos + 1] = 32; buf[pos + 2] = 122; buf[pos + 3] = 61; buf[pos + 4] = 34;
-      pos = writeFixed4Ascii(buf, pos + 5, vertices[o + 2]);
-      // "/>\n
-      buf[pos] = 34; buf[pos + 1] = 47; buf[pos + 2] = 62; buf[pos + 3] = 10;
-      pos += 4;
+      for (; o < batchEnd; o += 3) {
+        // '<vertex x="'
+        dv.setUint32(pos, 0x7265763c, true);
+        dv.setUint32(pos + 4, 0x20786574, true);
+        buf[pos + 8] = 120;
+        buf[pos + 9] = 61;
+        buf[pos + 10] = 34;
+        pos = writeFixed4Ascii(buf, dv, pos + 11, vertices[o]);
+        // '" y="'
+        dv.setUint32(pos, 0x3d792022, true);
+        buf[pos + 4] = 34;
+        pos = writeFixed4Ascii(buf, dv, pos + 5, vertices[o + 1]);
+        // '" z="'
+        dv.setUint32(pos, 0x3d7a2022, true);
+        buf[pos + 4] = 34;
+        pos = writeFixed4Ascii(buf, dv, pos + 5, vertices[o + 2]);
+        // '"/>\n'
+        dv.setUint32(pos, 0x0a3e2f22, true);
+        pos += 4;
+      }
     }
 
     if (pos + XML_VERTS_TO_TRIS.byteLength > cap) {
       buf = growXmlBuffer(buf, pos, pos + XML_VERTS_TO_TRIS.byteLength);
+      dv = new DataView(buf.buffer);
       cap = buf.byteLength;
     }
     buf.set(XML_VERTS_TO_TRIS, pos);
     pos += XML_VERTS_TO_TRIS.byteLength;
 
     const tLen = triangles.length;
-    for (let o = 0; o < tLen; o += 3) {
-      if (pos + 80 > cap) {
-        buf = growXmlBuffer(buf, pos, pos + 80);
+    for (let o = 0; o < tLen; ) {
+      // Reserve capacity for up to 256 triangles per batch (max ~80 bytes each)
+      const batchEnd = o + 768 < tLen ? o + 768 : tLen;
+      const needed = pos + ((batchEnd - o) / 3) * 84 + 16;
+      if (needed > cap) {
+        buf = growXmlBuffer(buf, pos, needed);
+        dv = new DataView(buf.buffer);
         cap = buf.byteLength;
       }
-      // <triangle v1="
-      buf[pos] = 60; buf[pos + 1] = 116; buf[pos + 2] = 114; buf[pos + 3] = 105;
-      buf[pos + 4] = 97; buf[pos + 5] = 110; buf[pos + 6] = 103; buf[pos + 7] = 108;
-      buf[pos + 8] = 101; buf[pos + 9] = 32; buf[pos + 10] = 118; buf[pos + 11] = 49;
-      buf[pos + 12] = 61; buf[pos + 13] = 34;
-      pos = writeUintAscii(buf, pos + 14, triangles[o]);
-      // " v2="
-      buf[pos] = 34; buf[pos + 1] = 32; buf[pos + 2] = 118; buf[pos + 3] = 50;
-      buf[pos + 4] = 61; buf[pos + 5] = 34;
-      pos = writeUintAscii(buf, pos + 6, triangles[o + 1]);
-      // " v3="
-      buf[pos] = 34; buf[pos + 1] = 32; buf[pos + 2] = 118; buf[pos + 3] = 51;
-      buf[pos + 4] = 61; buf[pos + 5] = 34;
-      pos = writeUintAscii(buf, pos + 6, triangles[o + 2]);
-      // "/>\n
-      buf[pos] = 34; buf[pos + 1] = 47; buf[pos + 2] = 62; buf[pos + 3] = 10;
-      pos += 4;
+      for (; o < batchEnd; o += 3) {
+        // '<triangle v1="'
+        dv.setUint32(pos, 0x6972743c, true);
+        dv.setUint32(pos + 4, 0x6c676e61, true);
+        dv.setUint32(pos + 8, 0x31762065, true);
+        buf[pos + 12] = 61;
+        buf[pos + 13] = 34;
+        pos = writeUintAscii(buf, pos + 14, triangles[o]);
+        // '" v2="'
+        dv.setUint32(pos, 0x32762022, true);
+        buf[pos + 4] = 61;
+        buf[pos + 5] = 34;
+        pos = writeUintAscii(buf, pos + 6, triangles[o + 1]);
+        // '" v3="'
+        dv.setUint32(pos, 0x33762022, true);
+        buf[pos + 4] = 61;
+        buf[pos + 5] = 34;
+        pos = writeUintAscii(buf, pos + 6, triangles[o + 2]);
+        // '"/>\n'
+        dv.setUint32(pos, 0x0a3e2f22, true);
+        pos += 4;
+      }
     }
 
     if (pos + XML_MESH_CLOSE.byteLength > cap) {
       buf = growXmlBuffer(buf, pos, pos + XML_MESH_CLOSE.byteLength);
+      dv = new DataView(buf.buffer);
       cap = buf.byteLength;
     }
     buf.set(XML_MESH_CLOSE, pos);
@@ -4347,28 +4614,31 @@ export async function exportPerPanelMultiPlateZip(
     totalKeys += proj.keyCount;
   }
 
-  const entries: FastZipEntry[] = await Promise.all(
-    panelProjects.map(async (proj): Promise<FastZipEntry> => {
-      const { blob } = await buildMultiPlateProject3mf(
-        proj.segments,
-        layout,
-        filament,
-        proj.keyCount
-      );
-      return {
+  const prepared: PreparedFastZipEntry[] = [];
+  for (const proj of panelProjects) {
+    const { blob } = await buildMultiPlateProject3mf(
+      proj.segments,
+      layout,
+      filament,
+      proj.keyCount
+    );
+    prepared.push(
+      await prepareFastZipEntry({
         name: `${proj.name}.3mf`,
         data: blob,
         compress: false, // Already DEFLATE-compressed .3mf
-      };
+      })
+    );
+  }
+
+  prepared.push(
+    await prepareFastZipEntry({
+      name: 'PRINT_INSTRUCTIONS.txt',
+      data: buildPrintInstructions(panels, layout, filament, totalKeys),
+      compress: true,
     })
   );
-
-  entries.push({
-    name: 'PRINT_INSTRUCTIONS.txt',
-    data: buildPrintInstructions(panels, layout, filament, totalKeys),
-    compress: true,
-  });
-  return buildFastZipBlob(entries);
+  return assembleFastZipBlob(prepared);
 }
 
 /**
@@ -4423,7 +4693,7 @@ export async function buildMultiPlateProject3mf(
   return { blob, plateCount };
 }
 
-function buildPrintInstructions(
+export function buildPrintInstructions(
   panels: PanelConfig[],
   layout: LayoutConfig,
   filament: FilamentConfig,
@@ -4520,20 +4790,18 @@ function buildPrintInstructions(
   return lines.join('\n');
 }
 
-export async function generateAllPanelsZip(
-  fileGroups: Array<{ filename: string; group: ExportObjectGroup }>,
-  panels: PanelConfig[],
+export function buildAllPanelsZipMetadata(
   layout: LayoutConfig,
   filament: FilamentConfig,
-  totalKeys: number
-): Promise<Blob> {
+  hasKeys: boolean
+): PrintMetadata {
   const geomForZip = resolveConnectorGeometry(filament, {
     connectorStyle: layout.connectorStyle,
     connectorPocketDepthMm: layout.connectorPocketDepthMm,
     connectorProudMm: layout.connectorProudMm,
     isThreeColor: paletteUsesGray(filament),
   });
-  const metadata: PrintMetadata = {
+  return {
     title: 'PanelForge Panel',
     orientation: filament.orientation,
     layerHeightMm: filament.layerHeightMm,
@@ -4543,7 +4811,7 @@ export async function generateAllPanelsZip(
     backingLayerHeightMm: filament.backingLayerHeightMm,
     baseLayers: filament.baseLayers,
     bossExtraLayers:
-      totalKeys > 0 && filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)
+      hasKeys && filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)
         ? geomForZip.bossExtraLayers
         : 0,
     whiteLayers: filament.whiteLayers,
@@ -4551,97 +4819,129 @@ export async function generateAllPanelsZip(
     grayLayers: filament.grayLayers,
     profileName: filament.profileName,
   };
+}
 
-  const entries: FastZipEntry[] = await Promise.all(
-    fileGroups.map(async (item): Promise<FastZipEntry> => {
-      const blob = await generateMultiMaterial3mfBlob([item.group], {
-        ...metadata,
-        title: item.group.name,
+export async function buildAllZipConnectorEntry(
+  layout: LayoutConfig,
+  filament: FilamentConfig,
+  totalKeys: number,
+  metadata: PrintMetadata
+): Promise<FastZipEntry | null> {
+  if (!(totalKeys > 0 && filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle))) {
+    return null;
+  }
+  const geomForZip = resolveConnectorGeometry(filament, {
+    connectorStyle: layout.connectorStyle,
+    connectorPocketDepthMm: layout.connectorPocketDepthMm,
+    connectorProudMm: layout.connectorProudMm,
+    isThreeColor: paletteUsesGray(filament),
+  });
+  if (layout.connectorStyle === 'tab-hook') {
+    const hookMesh = buildTabHookConnectorMesh();
+    const wedgeMesh = buildTabHookWedgeMesh();
+    const tabGroups: ExportObjectGroup[] = [];
+    const cols = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(totalKeys))));
+    for (let i = 0; i < totalKeys; i++) {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      tabGroups.push({
+        name: `connector_tab_hook_${i + 1}`,
+        offsetX: col * 18,
+        offsetY: row * 40,
+        skipLayerRanges: true,
+        parts: [
+          { name: `hook_${i + 1}`, mesh: hookMesh, extruder: 1, colorHex: FILAMENT_COLORS.black },
+          { name: `wedge_${i + 1}`, mesh: wedgeMesh, extruder: 1, colorHex: FILAMENT_COLORS.black },
+        ],
       });
-      return { name: item.filename, data: blob, compress: false };
-    })
-  );
-
-  if (totalKeys > 0 && filament.orientation === 'face-down' && isConnectorEnabled(layout.connectorStyle)) {
-    if (layout.connectorStyle === 'tab-hook') {
-      const hookMesh = buildTabHookConnectorMesh();
-      const wedgeMesh = buildTabHookWedgeMesh();
-      const tabGroups: ExportObjectGroup[] = [];
-      const cols = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(totalKeys))));
-      for (let i = 0; i < totalKeys; i++) {
-        const col = i % cols;
-        const row = Math.floor(i / cols);
-        tabGroups.push({
-          name: `connector_tab_hook_${i + 1}`,
-          offsetX: col * 18,
-          offsetY: row * 40,
-          skipLayerRanges: true,
-          parts: [
-            { name: `hook_${i + 1}`, mesh: hookMesh, extruder: 1, colorHex: FILAMENT_COLORS.black },
-            { name: `wedge_${i + 1}`, mesh: wedgeMesh, extruder: 1, colorHex: FILAMENT_COLORS.black },
-          ],
-        });
-      }
-      const tabsBlob = await generateMultiMaterial3mfBlob(tabGroups, {
-        ...metadata,
-        title: 'PanelForge Hooked Split Tabs',
-        useGrayFilament: false,
-      });
-      entries.push({ name: 'connector_tabs.3mf', data: tabsBlob, compress: false });
-    } else if (layout.connectorStyle === 'tab-dovetail') {
-      const tabMesh = buildTabDovetailConnectorMesh();
-      const tabGroups: ExportObjectGroup[] = [];
-      const cols = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(totalKeys))));
-      for (let i = 0; i < totalKeys; i++) {
-        const col = i % cols;
-        const row = Math.floor(i / cols);
-        tabGroups.push({
-          name: `connector_tab_dovetail_${i + 1}`,
-          offsetX: col * 15,
-          offsetY: row * 38,
-          skipLayerRanges: true,
-          parts: [{ name: `dovetail_${i + 1}`, mesh: tabMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
-        });
-      }
-      const tabsBlob = await generateMultiMaterial3mfBlob(tabGroups, {
-        ...metadata,
-        title: 'PanelForge Rigid Dovetail Tabs',
-        useGrayFilament: false,
-      });
-      entries.push({ name: 'connector_tabs.3mf', data: tabsBlob, compress: false });
-    } else {
-      const keyMesh = buildConnectorKeyMesh(geomForZip.keyTotalHeightMm, layout.connectorClearanceMm, {
-        pocketDepthMm: geomForZip.pocketDepthMm,
-        drawMm: layout.connectorDrawMm ?? DEFAULT_CONNECTOR_DRAW_MM,
-      });
-      const keyGroups: ExportObjectGroup[] = [];
-      const cols = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(totalKeys))));
-      for (let i = 0; i < totalKeys; i++) {
-        const col = i % cols;
-        const row = Math.floor(i / cols);
-        keyGroups.push({
-          name: `connector_key_${i + 1}`,
-          offsetX: col * 18,
-          offsetY: row * 27,
-          skipLayerRanges: true,
-          parts: [{ name: `key_${i + 1}`, mesh: keyMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
-        });
-      }
-      const keysBlob = await generateMultiMaterial3mfBlob(keyGroups, {
-        ...metadata,
-        title: 'PanelForge Connector Keys',
-        useGrayFilament: false,
-      });
-      entries.push({ name: 'connector_keys.3mf', data: keysBlob, compress: false });
     }
+    const tabsBlob = await generateMultiMaterial3mfBlob(tabGroups, {
+      ...metadata,
+      title: 'PanelForge Hooked Split Tabs',
+      useGrayFilament: false,
+    });
+    return { name: 'connector_tabs.3mf', data: tabsBlob, compress: false };
+  }
+  if (layout.connectorStyle === 'tab-dovetail') {
+    const tabMesh = buildTabDovetailConnectorMesh();
+    const tabGroups: ExportObjectGroup[] = [];
+    const cols = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(totalKeys))));
+    for (let i = 0; i < totalKeys; i++) {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      tabGroups.push({
+        name: `connector_tab_dovetail_${i + 1}`,
+        offsetX: col * 15,
+        offsetY: row * 38,
+        skipLayerRanges: true,
+        parts: [{ name: `dovetail_${i + 1}`, mesh: tabMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
+      });
+    }
+    const tabsBlob = await generateMultiMaterial3mfBlob(tabGroups, {
+      ...metadata,
+      title: 'PanelForge Rigid Dovetail Tabs',
+      useGrayFilament: false,
+    });
+    return { name: 'connector_tabs.3mf', data: tabsBlob, compress: false };
+  }
+  const keyMesh = buildConnectorKeyMesh(geomForZip.keyTotalHeightMm, layout.connectorClearanceMm, {
+    pocketDepthMm: geomForZip.pocketDepthMm,
+    drawMm: layout.connectorDrawMm ?? DEFAULT_CONNECTOR_DRAW_MM,
+  });
+  const keyGroups: ExportObjectGroup[] = [];
+  const cols = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(totalKeys))));
+  for (let i = 0; i < totalKeys; i++) {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    keyGroups.push({
+      name: `connector_key_${i + 1}`,
+      offsetX: col * 18,
+      offsetY: row * 27,
+      skipLayerRanges: true,
+      parts: [{ name: `key_${i + 1}`, mesh: keyMesh, extruder: 1, colorHex: FILAMENT_COLORS.black }],
+    });
+  }
+  const keysBlob = await generateMultiMaterial3mfBlob(keyGroups, {
+    ...metadata,
+    title: 'PanelForge Connector Keys',
+    useGrayFilament: false,
+  });
+  return { name: 'connector_keys.3mf', data: keysBlob, compress: false };
+}
+
+export async function generateAllPanelsZip(
+  fileGroups: Array<{ filename: string; group: ExportObjectGroup }>,
+  panels: PanelConfig[],
+  layout: LayoutConfig,
+  filament: FilamentConfig,
+  totalKeys: number
+): Promise<Blob> {
+  const metadata = buildAllPanelsZipMetadata(layout, filament, totalKeys > 0);
+  const prepared: PreparedFastZipEntry[] = [];
+
+  for (const item of fileGroups) {
+    const blob = await generateMultiMaterial3mfBlob([item.group], {
+      ...metadata,
+      title: item.group.name,
+    });
+    prepared.push(
+      await prepareFastZipEntry({ name: item.filename, data: blob, compress: false })
+    );
   }
 
-  entries.push({
-    name: 'PRINT_INSTRUCTIONS.txt',
-    data: buildPrintInstructions(panels, layout, filament, totalKeys),
-    compress: true,
-  });
-  return buildFastZipBlob(entries);
+  const connectorEntry = await buildAllZipConnectorEntry(layout, filament, totalKeys, metadata);
+  if (connectorEntry) {
+    prepared.push(await prepareFastZipEntry(connectorEntry));
+  }
+
+  prepared.push(
+    await prepareFastZipEntry({
+      name: 'PRINT_INSTRUCTIONS.txt',
+      data: buildPrintInstructions(panels, layout, filament, totalKeys),
+      compress: true,
+    })
+  );
+  return assembleFastZipBlob(prepared);
 }
 
 function mergeMeshData(meshes: MeshData[]): MeshData {

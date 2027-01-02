@@ -315,6 +315,8 @@ interface CachedPixelLut {
   floatStep: Float32Array;
   sim32: Uint32Array;
   map32: Uint32Array;
+  simByStep: Uint32Array;
+  mapByStep: Uint32Array;
   fg: Uint8Array | null;
   bg: Uint8Array | null;
 }
@@ -360,12 +362,15 @@ function getOrBuildPixelLut(
   const hasDither = ditherStrength > 0;
   const colorCode = (id: 'black' | 'gray' | 'white') => (id === 'black' ? 0 : id === 'gray' ? 1 : 2);
 
-  // Precompute packed little-endian RGBA u32 for layer map
+  // Precompute packed little-endian RGBA u32 for layer map & 2-color simulated preview (L1-resident)
   const lutCount = Math.max(1, totalSteps + 1);
-  const mapPacked = new Uint32Array(lutCount);
+  const mapByStep = new Uint32Array(lutCount);
+  const simByStep = new Uint32Array(lutCount);
   for (let s = 0; s < lutCount; s++) {
     const [mr, mg, mb] = layerStepToMapColor(s, totalSteps);
-    mapPacked[s] = (255 << 24) | (mb << 16) | (mg << 8) | mr;
+    mapByStep[s] = (255 << 24) | (mb << 16) | (mg << 8) | mr;
+    const sv = Math.round((curve[s] ?? 0) * 255);
+    simByStep[s] = (255 << 24) | (sv << 16) | (sv << 8) | sv;
   }
 
   const toneScaled = new Float32Array(LUT_SIZE);
@@ -406,7 +411,7 @@ function getOrBuildPixelLut(
     floatStep[i] = fs;
     const sv = Math.round(simBrightness * 255);
     sim32[i] = (255 << 24) | (sv << 16) | (sv << 8) | sv;
-    map32[i] = mapPacked[s < lutCount ? s : lutCount - 1];
+    map32[i] = mapByStep[s < lutCount ? s : lutCount - 1];
   }
 
   cachedPixelLut = {
@@ -418,6 +423,8 @@ function getOrBuildPixelLut(
     floatStep,
     sim32,
     map32,
+    simByStep,
+    mapByStep,
     fg,
     bg,
   };
@@ -486,12 +493,15 @@ export function processPanelPixels(
         }
       }
     } else if (sim32 && map32) {
+      const simByStep = lut.simByStep;
+      const mapByStep = lut.mapByStep;
       for (let i = 0, p = 0; i < pixelCount; i++, p += 4) {
         const li = (srcBytes[p] * LUMA_R_W + srcBytes[p + 1] * LUMA_G_W + srcBytes[p + 2] * LUMA_B_W + 32768) >>> 16;
-        layerGrid[i] = lutStep[li];
+        const s = lutStep[li];
+        layerGrid[i] = s;
         floatLayerGrid[i] = lutFloat[li];
-        sim32[i] = lutSim32[li];
-        map32[i] = lutMap32[li];
+        sim32[i] = simByStep[s];
+        map32[i] = mapByStep[s];
       }
     } else {
       for (let i = 0, p = 0; i < pixelCount; i++, p += 4) {
@@ -506,45 +516,26 @@ export function processPanelPixels(
     for (let k = 0; k < 16; k++) {
       bayerScaled[k] = BAYER_4X4[k] * ditherStrength * LUT_MAX;
     }
-
-    if (useMultiPalette && fgGrid && bgGrid && lutFg && lutBg) {
-      for (let r = 0; r < rows; r++) {
-        const rowBase = r * cols;
-        const bRow = (r & 3) * 4;
-        for (let c = 0; c < cols; c++) {
-          const i = rowBase + c;
-          const p = i * 4;
-          const rawIdx = (srcBytes[p] * LUMA_R_W + srcBytes[p + 1] * LUMA_G_W + srcBytes[p + 2] * LUMA_B_W + 32768) >>> 16;
-          let qIdx = (toneScaled[rawIdx] + bayerScaled[bRow + (c & 3)] + 0.5) | 0;
-          if (qIdx < 0) qIdx = 0;
-          else if (qIdx > LUT_MAX) qIdx = LUT_MAX;
-          layerGrid[i] = lutStep[qIdx];
-          floatLayerGrid[i] = lutFloat[qIdx];
-          fgGrid[i] = lutFg[qIdx];
-          bgGrid[i] = lutBg[qIdx];
-          if (sim32 && map32) {
-            sim32[i] = lutSim32[qIdx];
-            map32[i] = lutMap32[qIdx];
-          }
+    const writeMulti = Boolean(useMultiPalette && fgGrid && bgGrid && lutFg && lutBg);
+    for (let r = 0; r < rows; r++) {
+      const rowBase = r * cols;
+      const bRow = (r & 3) * 4;
+      for (let c = 0; c < cols; c++) {
+        const i = rowBase + c;
+        const p = i * 4;
+        const rawIdx = (srcBytes[p] * LUMA_R_W + srcBytes[p + 1] * LUMA_G_W + srcBytes[p + 2] * LUMA_B_W + 32768) >>> 16;
+        let qIdx = (toneScaled[rawIdx] + bayerScaled[bRow + (c & 3)] + 0.5) | 0;
+        if (qIdx < 0) qIdx = 0;
+        else if (qIdx > LUT_MAX) qIdx = LUT_MAX;
+        layerGrid[i] = lutStep[qIdx];
+        floatLayerGrid[i] = lutFloat[qIdx];
+        if (writeMulti) {
+          fgGrid![i] = lutFg![qIdx];
+          bgGrid![i] = lutBg![qIdx];
         }
-      }
-    } else {
-      for (let r = 0; r < rows; r++) {
-        const rowBase = r * cols;
-        const bRow = (r & 3) * 4;
-        for (let c = 0; c < cols; c++) {
-          const i = rowBase + c;
-          const p = i * 4;
-          const rawIdx = (srcBytes[p] * LUMA_R_W + srcBytes[p + 1] * LUMA_G_W + srcBytes[p + 2] * LUMA_B_W + 32768) >>> 16;
-          let qIdx = (toneScaled[rawIdx] + bayerScaled[bRow + (c & 3)] + 0.5) | 0;
-          if (qIdx < 0) qIdx = 0;
-          else if (qIdx > LUT_MAX) qIdx = LUT_MAX;
-          layerGrid[i] = lutStep[qIdx];
-          floatLayerGrid[i] = lutFloat[qIdx];
-          if (sim32 && map32) {
-            sim32[i] = lutSim32[qIdx];
-            map32[i] = lutMap32[qIdx];
-          }
+        if (sim32 && map32) {
+          sim32[i] = lutSim32[qIdx];
+          map32[i] = lutMap32[qIdx];
         }
       }
     }
