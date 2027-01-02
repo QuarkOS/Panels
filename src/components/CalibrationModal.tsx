@@ -20,6 +20,7 @@ import { StatusAlert } from './StatusAlert';
 import { Field } from './Field';
 import { ModalDialog } from './ModalDialog';
 import {
+  ALL_RAMP_PAIR_KEYS,
   buildDualBackingPalette,
   buildPaletteJson,
   clearCalibrationProfile,
@@ -29,10 +30,12 @@ import {
   getLayerHeightSchedule,
   getRampCurve,
   getTotalDetailLayers,
+  isDescendingRampPair,
   loadSavedPalettes,
   normalizeCurveMonotonic,
   parsePaletteJson,
   parseRampPairKey,
+  RAMP_PAIR_LABELS,
   resampleCurve,
   samplePhotoAlongLine,
   samplePhotoWithA4Reference,
@@ -67,12 +70,6 @@ const COLOR_META: Record<FilamentColorId, { label: string; slot: number; dot: st
 function pairKey(fg: FilamentColorId, bg: FilamentColorId): RampPairKey {
   return `${fg}-on-${bg}` as RampPairKey;
 }
-
-const DEFAULT_CHECKLIST_KEYS: RampPairKey[] = [
-  'white-on-black',
-  'white-on-gray',
-  'gray-on-black',
-];
 
 interface DraftFilamentParams {
   layerHeightMm: number;
@@ -146,19 +143,22 @@ export function CalibrationModal({
   const [background, setBackground] = useState<FilamentColorId>('black');
 
   const [pairDrafts, setPairDrafts] = useState<Record<string, number[]>>(() => {
-    const init: Record<string, number[]> = {
-      'white-on-black': getRampCurve(filament, 'white-on-black'),
-      'white-on-gray': getRampCurve(filament, 'white-on-gray'),
-      'gray-on-black': getRampCurve(filament, 'gray-on-black'),
-      ...(filament.calibratedRamps
-        ? Object.fromEntries(
-            Object.entries(filament.calibratedRamps).map(([k, v]) => [
-              k,
-              resampleCurve(v ?? [], getTotalDetailLayers(filament) + 1),
-            ])
-          )
-        : {}),
-    };
+    const init: Record<string, number[]> = {};
+    for (const key of ALL_RAMP_PAIR_KEYS) {
+      init[key] = getRampCurve(filament, key);
+    }
+    if (filament.calibratedRamps) {
+      const targetLen = getTotalDetailLayers(filament) + 1;
+      for (const [k, v] of Object.entries(filament.calibratedRamps)) {
+        if (Array.isArray(v) && v.length >= 2) {
+          init[k] = resampleCurve(
+            v,
+            targetLen,
+            isDescendingRampPair(k as RampPairKey) ? 'descending' : 'ascending'
+          );
+        }
+      }
+    }
     return init;
   });
 
@@ -166,19 +166,20 @@ export function CalibrationModal({
     getActiveRampKeys(filament)
   );
 
-  const [editedPairs, setEditedPairs] = useState<Record<string, boolean>>(() => ({
-    'white-on-black': Boolean(
-      filament.calibratedRamps?.['white-on-black']?.length || filament.measuredSteps.length >= 2
-    ),
-    'white-on-gray': Boolean(
-      filament.calibratedRamps?.['white-on-gray']?.length ||
-        (filament.measuredGraySteps && filament.measuredGraySteps.length >= 2)
-    ),
-    'gray-on-black': Boolean(
-      filament.calibratedRamps?.['gray-on-black']?.length ||
-        (filament.measuredGrayOnBlackSteps && filament.measuredGrayOnBlackSteps.length >= 2)
-    ),
-  }));
+  const [editedPairs, setEditedPairs] = useState<Record<string, boolean>>(() => {
+    const init: Record<string, boolean> = {};
+    for (const key of ALL_RAMP_PAIR_KEYS) {
+      init[key] = Boolean(filament.calibratedRamps?.[key]?.length);
+    }
+    if (filament.measuredSteps.length >= 2) init['white-on-black'] = true;
+    if (filament.measuredGraySteps && filament.measuredGraySteps.length >= 2) {
+      init['white-on-gray'] = true;
+    }
+    if (filament.measuredGrayOnBlackSteps && filament.measuredGrayOnBlackSteps.length >= 2) {
+      init['gray-on-black'] = true;
+    }
+    return init;
+  });
 
   const [profileName, setProfileName] = useState(
     filament.calibrationMode === 'measured' ? filament.profileName : 'My White PLA'
@@ -317,7 +318,11 @@ export function CalibrationModal({
     setPairDrafts((prev) => {
       const next: Record<string, number[]> = {};
       for (const [k, v] of Object.entries(prev)) {
-        next[k] = resampleCurve(v, stepCount);
+        next[k] = resampleCurve(
+          v,
+          stepCount,
+          isDescendingRampPair(k as RampPairKey) ? 'descending' : 'ascending'
+        );
       }
       return next;
     });
@@ -521,6 +526,7 @@ export function CalibrationModal({
 
     const fgLabel = COLOR_META[foreground].label;
     const bgLabel = COLOR_META[background].label;
+    const sampleDirection = isDescendingRampPair(activeKey) ? 'descending' : 'ascending';
 
     if (useA4Ref) {
       const res = samplePhotoWithA4Reference(
@@ -530,7 +536,8 @@ export function CalibrationModal({
         linePts.x2 * off.width,
         linePts.y2 * off.height,
         stepCount,
-        a4OffsetFrac
+        a4OffsetFrac,
+        sampleDirection
       );
       setActiveDraft(res.curve, true);
       setStatusNotice({
@@ -544,7 +551,8 @@ export function CalibrationModal({
         linePts.y1 * off.height,
         linePts.x2 * off.width,
         linePts.y2 * off.height,
-        stepCount
+        stepCount,
+        sampleDirection
       );
       setActiveDraft(sampled, true);
       setStatusNotice({
@@ -557,9 +565,9 @@ export function CalibrationModal({
   const buildCurrentProfile = (): CalibrationProfile => {
     const cleanMap: Partial<Record<RampPairKey, number[]>> = {};
     for (const [k, v] of Object.entries(pairDrafts)) {
-      const { foreground: kFg, background: kBg } = parseRampPairKey(k as RampPairKey);
-      const isAsc = v[v.length - 1] >= v[0] || kFg === 'white' || kBg === 'black';
-      cleanMap[k as RampPairKey] = isAsc ? normalizeCurveMonotonic(v) : [...v];
+      const key = k as RampPairKey;
+      const dir = isDescendingRampPair(key) ? 'descending' : 'ascending';
+      cleanMap[key] = normalizeCurveMonotonic(v, dir);
     }
     const cleanBlack =
       cleanMap['white-on-black'] ??
@@ -602,44 +610,48 @@ export function CalibrationModal({
     };
     const nextConfig: FilamentConfig = { ...filament, ...nextParams };
     const targetCount = nextParams.whiteLayers + 1;
-    const nextDrafts: Record<string, number[]> = {
-      'white-on-black': resampleCurve(
-        profile.calibratedRamps?.['white-on-black'] ?? profile.measuredSteps,
-        targetCount
-      ),
-      'white-on-gray': resampleCurve(
-        profile.calibratedRamps?.['white-on-gray'] ??
-          profile.measuredGraySteps ??
-          computeTheoreticalPairCurve(nextConfig, 'white', 'gray'),
-        targetCount
-      ),
-      'gray-on-black': resampleCurve(
-        profile.calibratedRamps?.['gray-on-black'] ??
-          profile.measuredGrayOnBlackSteps ??
-          computeTheoreticalPairCurve(nextConfig, 'gray', 'black'),
-        targetCount
-      ),
-    };
+    const nextDrafts: Record<string, number[]> = {};
+    for (const key of ALL_RAMP_PAIR_KEYS) {
+      const { foreground: kFg, background: kBg } = parseRampPairKey(key);
+      const dir = isDescendingRampPair(key) ? 'descending' : 'ascending';
+      const fallbackCurve =
+        key === 'white-on-black' && profile.measuredSteps.length >= 2
+          ? profile.measuredSteps
+          : key === 'white-on-gray' && profile.measuredGraySteps && profile.measuredGraySteps.length >= 2
+            ? profile.measuredGraySteps
+            : key === 'gray-on-black' &&
+                profile.measuredGrayOnBlackSteps &&
+                profile.measuredGrayOnBlackSteps.length >= 2
+              ? profile.measuredGrayOnBlackSteps
+              : computeTheoreticalPairCurve(nextConfig, kFg, kBg);
+      nextDrafts[key] = resampleCurve(
+        profile.calibratedRamps?.[key] ?? fallbackCurve,
+        targetCount,
+        dir
+      );
+    }
     if (profile.calibratedRamps) {
       for (const [k, v] of Object.entries(profile.calibratedRamps)) {
         if (Array.isArray(v) && v.length >= 2) {
-          nextDrafts[k] = resampleCurve(v, targetCount);
+          nextDrafts[k] = resampleCurve(
+            v,
+            targetCount,
+            isDescendingRampPair(k as RampPairKey) ? 'descending' : 'ascending'
+          );
         }
       }
     }
-    const nextEdited: Record<string, boolean> = {
-      'white-on-black': Boolean(
-        profile.calibratedRamps?.['white-on-black']?.length || profile.measuredSteps.length >= 2
-      ),
-      'white-on-gray': Boolean(
-        profile.calibratedRamps?.['white-on-gray']?.length ||
-          (profile.measuredGraySteps && profile.measuredGraySteps.length >= 2)
-      ),
-      'gray-on-black': Boolean(
-        profile.calibratedRamps?.['gray-on-black']?.length ||
-          (profile.measuredGrayOnBlackSteps && profile.measuredGrayOnBlackSteps.length >= 2)
-      ),
-    };
+    const nextEdited: Record<string, boolean> = {};
+    for (const key of ALL_RAMP_PAIR_KEYS) {
+      nextEdited[key] = Boolean(profile.calibratedRamps?.[key]?.length);
+    }
+    if (profile.measuredSteps.length >= 2) nextEdited['white-on-black'] = true;
+    if (profile.measuredGraySteps && profile.measuredGraySteps.length >= 2) {
+      nextEdited['white-on-gray'] = true;
+    }
+    if (profile.measuredGrayOnBlackSteps && profile.measuredGrayOnBlackSteps.length >= 2) {
+      nextEdited['gray-on-black'] = true;
+    }
     const nextActive: RampPairKey[] =
       profile.activeRamps && profile.activeRamps.length > 0
         ? profile.activeRamps
@@ -724,11 +736,11 @@ export function CalibrationModal({
 
   const handleReset = () => {
     clearCalibrationProfile();
-    const resetDrafts: Record<string, number[]> = {
-      'white-on-black': computeTheoreticalPairCurve(draftFilament, 'white', 'black'),
-      'white-on-gray': computeTheoreticalPairCurve(draftFilament, 'white', 'gray'),
-      'gray-on-black': computeTheoreticalPairCurve(draftFilament, 'gray', 'black'),
-    };
+    const resetDrafts: Record<string, number[]> = {};
+    for (const key of ALL_RAMP_PAIR_KEYS) {
+      const { foreground: kFg, background: kBg } = parseRampPairKey(key);
+      resetDrafts[key] = computeTheoreticalPairCurve(draftFilament, kFg, kBg);
+    }
     const resetActive: RampPairKey[] = ['white-on-black'];
     setPairDrafts(resetDrafts);
     setEditedPairs({});
@@ -761,7 +773,7 @@ export function CalibrationModal({
   const bgMeta = COLOR_META[background];
   const checklistKeys = Array.from(
     new Set<RampPairKey>([
-      ...DEFAULT_CHECKLIST_KEYS,
+      ...ALL_RAMP_PAIR_KEYS,
       ...activeRamps,
       ...(Object.keys(editedPairs).filter((k) => editedPairs[k]) as RampPairKey[]),
     ])
@@ -922,12 +934,13 @@ export function CalibrationModal({
                 <span className="field-label">Active palettes (nearest color picked)</span>
                 <span className="field-value tabular">{combinedPalette.length} tones</span>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 10 }}>
+              <div className="cal-ramp-grid">
                 {checklistKeys.map((key) => {
                   const { foreground: kFg, background: kBg } = parseRampPairKey(key);
                   const isChecked = activeRamps.includes(key);
                   const isSelected = key === activeKey;
                   const isCal = Boolean(editedPairs[key]);
+                  const pairLabel = RAMP_PAIR_LABELS[key]?.full ?? `${COLOR_META[kFg].label} on ${COLOR_META[kBg].label}`;
                   return (
                     <div
                       key={key}
@@ -937,7 +950,7 @@ export function CalibrationModal({
                         <input
                           type="checkbox"
                           checked={isChecked}
-                          aria-label={`Include ${COLOR_META[kFg].label} on ${COLOR_META[kBg].label} in active palettes`}
+                          aria-label={`Include ${pairLabel} in active palettes`}
                           onChange={() => toggleRampActive(key)}
                         />
                         <button
@@ -949,7 +962,7 @@ export function CalibrationModal({
                             setBackground(kBg);
                           }}
                         >
-                          {COLOR_META[kFg].label} on {COLOR_META[kBg].label}
+                          {pairLabel}
                         </button>
                       </div>
                       <span className={`cal-badge ${isCal ? 'ok' : ''}`}>

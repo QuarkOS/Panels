@@ -5,10 +5,12 @@ import {
   ChevronDown,
   Download,
   FolderOpen,
+  HelpCircle,
   Loader2,
   Redo2,
   RotateCcw,
   Save,
+  Sparkles,
   Undo2,
   Upload,
   X,
@@ -40,6 +42,8 @@ interface TopBarProps {
   saveError?: string | null;
   showResetSample: boolean;
   onResetToSample: () => void;
+  onOpenAiPrompt?: () => void;
+  onOpenGuide?: () => void;
 }
 
 export function TopBar({
@@ -64,6 +68,8 @@ export function TopBar({
   saveError,
   showResetSample,
   onResetToSample,
+  onOpenAiPrompt,
+  onOpenGuide,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
@@ -240,6 +246,20 @@ export function TopBar({
                 <FolderOpen size={14} aria-hidden="true" />
                 <span>Import config (.json)</span>
               </button>
+              {onOpenAiPrompt && (
+                <>
+                  <div className="project-menu-divider" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="project-menu-item"
+                    onClick={() => runProjectAction(onOpenAiPrompt)}
+                  >
+                    <Sparkles size={14} aria-hidden="true" />
+                    <span>AI Art Prompts</span>
+                  </button>
+                </>
+              )}
               {showResetSample && (
                 <>
                   <div className="project-menu-divider" role="separator" />
@@ -335,6 +355,17 @@ export function TopBar({
           </>
         ) : (
           <>
+            {onOpenGuide && (
+              <button
+                type="button"
+                className="btn"
+                onClick={onOpenGuide}
+                title="Open Panel workflow & calibration guide"
+              >
+                <HelpCircle size={14} aria-hidden="true" />
+                <span>Guide</span>
+              </button>
+            )}
             <button
               ref={exportTriggerRef}
               type="button"

@@ -47,6 +47,8 @@ import {
 } from './lib/workspaceStorage';
 import { TopBar, type SaveStatus } from './components/TopBar';
 import { ActionToast, type ToastNotice } from './components/ActionToast';
+import { AiPromptModal } from './components/AiPromptModal';
+import { GuideModal } from './components/GuideModal';
 import { WallCanvas } from './components/WallCanvas';
 import { Inspector, type StaggerPresetId } from './components/Inspector';
 import { ErrorBoundary, ErrorFallbackCard } from './components/ErrorBoundary';
@@ -164,6 +166,9 @@ function App() {
   const [wallOverlay, setWallOverlay] = useState<WallOverlayMode>('simulated');
   const [previewQuality, setPreviewQuality] = useState<PreviewQuality>('sharp');
   const [calibrationOpen, setCalibrationOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [aiPromptOpen, setAiPromptOpen] = useState(false);
+  const anyModalOpen = calibrationOpen || guideOpen || aiPromptOpen;
 
   const [layout, setLayout] = useState<LayoutConfig>({
     panelCount: 6,
@@ -368,7 +373,7 @@ function App() {
   // Global keyboard shortcuts: Ctrl/Cmd+Z (Undo) and Ctrl/Cmd+Shift+Z / Ctrl+Y (Redo)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (calibrationOpen) return;
+      if (anyModalOpen) return;
       if (isTextInputElement(e.target) || isTextInputElement(document.activeElement)) return;
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
 
@@ -387,7 +392,7 @@ function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [calibrationOpen, handleUndo, handleRedo]);
+  }, [anyModalOpen, handleUndo, handleRedo]);
 
   // Hydrate latest autosaved workspace from IndexedDB on mount
   useEffect(() => {
@@ -617,7 +622,7 @@ function App() {
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (calibrationOpen) return;
+      if (anyModalOpen) return;
       const items = e.clipboardData?.items;
       if (!items) return;
       for (const item of items) {
@@ -632,7 +637,7 @@ function App() {
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [loadImageFile, calibrationOpen]);
+  }, [loadImageFile, anyModalOpen]);
 
   const deferredPanels = useDeferredValue(panels);
   const deferredLayout = useDeferredValue(layout);
@@ -1055,6 +1060,8 @@ function App() {
         saveError={saveError}
         showResetSample={saveStatus === 'restored' || !usingSampleArt}
         onResetToSample={handleResetToSample}
+        onOpenAiPrompt={() => setAiPromptOpen(true)}
+        onOpenGuide={() => setGuideOpen(true)}
       />
 
       <div className="workspace-body">
@@ -1084,6 +1091,8 @@ function App() {
           onWallOverlayChange={setWallOverlay}
           onPreviewQualityChange={setPreviewQuality}
           onUploadClick={() => fileInputRef.current?.click()}
+          onOpenAiPrompt={() => setAiPromptOpen(true)}
+          onOpenGuide={() => setGuideOpen(true)}
           onImageFile={(file) => loadImageFile(file, { origin: 'upload' })}
           onConfigFile={(file) => void handleImportConfigFile(file)}
           onUnsupportedFile={handleUnsupportedFile}
@@ -1133,6 +1142,23 @@ function App() {
         onUndo={handleUndo}
         onDismiss={dismissToast}
       />
+
+      {guideOpen && (
+        <GuideModal
+          onClose={() => setGuideOpen(false)}
+          onOpenCalibration={() => {
+            setGuideOpen(false);
+            setCalibrationOpen(true);
+          }}
+        />
+      )}
+
+      {aiPromptOpen && (
+        <AiPromptModal
+          panelCount={panels.length}
+          onClose={() => setAiPromptOpen(false)}
+        />
+      )}
 
       {calibrationOpen && (
         <ErrorBoundary

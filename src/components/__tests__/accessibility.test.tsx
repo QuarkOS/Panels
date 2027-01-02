@@ -3,8 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { FilamentConfig, LayoutConfig, PanelConfig, ProcessedPanel, ToneConfig } from '../../types';
 import { ActionToast } from '../ActionToast';
+import { AiPromptModal } from '../AiPromptModal';
 import { CalibrationModal } from '../CalibrationModal';
 import { Field } from '../Field';
+import { GuideModal } from '../GuideModal';
 import { Inspector } from '../Inspector';
 import { InspectorPrintTab } from '../InspectorPrintTab';
 import { PanelSwitcher } from '../PanelSwitcher';
@@ -283,6 +285,8 @@ describe('Accessibility & keyboard invariants', () => {
           saveStatus="saved"
           showResetSample={false}
           onResetToSample={noop}
+          onOpenGuide={noop}
+          onOpenAiPrompt={noop}
         />
       );
       expect(html).toContain('<header class="topbar">');
@@ -292,6 +296,7 @@ describe('Accessibility & keyboard invariants', () => {
       expect(html).toContain('aria-haspopup="menu"');
       expect(html).toContain('role="status"');
       expect(html).toContain('aria-live="polite"');
+      expect(html).toContain('>Guide<');
     });
 
     it('uses roving tabIndex on PanelSwitcher tabs', () => {
@@ -328,6 +333,80 @@ describe('Accessibility & keyboard invariants', () => {
       expect((modalHtml.match(/<h2\b/g) ?? []).length).toBe(1);
       expect((modalHtml.match(/<h3\b/g) ?? []).length).toBe(2);
       expect(modalHtml).not.toMatch(/<label\b[^>]*>(?:(?!<\/label>)[\s\S])*?<button\b/);
+      for (const pairLabel of [
+        'White on Gray',
+        'Gray on Black',
+        'White on Black',
+        'Gray on White',
+        'Black on White',
+        'Black on Gray',
+      ]) {
+        expect(modalHtml).toContain(pairLabel);
+      }
+    });
+
+    it('surfaces all 6 active palette buttons in InspectorPrintTab when Mid-Gray is enabled', () => {
+      const noop = () => {};
+      const grayHtml = renderToStaticMarkup(
+        <InspectorPrintTab
+          filament={{ ...SAMPLE_FILAMENT, useGrayFilament: true }}
+          layout={SAMPLE_LAYOUT}
+          selectedPanel={SAMPLE_PANELS[0]}
+          selectedIndex={0}
+          usesGray={true}
+          sliderGestureProps={{
+            onPointerDown: noop,
+            onPointerUp: noop,
+            onPointerCancel: noop,
+            onBlur: noop,
+          }}
+          onFilamentChange={noop}
+          onOpenCalibration={noop}
+        />
+      );
+      for (const label of [
+        'White on Gray',
+        'Gray on Black',
+        'White on Black',
+        'Gray on White',
+        'Black on White',
+        'Black on Gray',
+      ]) {
+        expect(grayHtml).toContain(`title="${label}"`);
+      }
+    });
+
+    it('renders accessible AiPromptModal with dynamic panelCount and both presets', () => {
+      const html = renderToStaticMarkup(
+        <AiPromptModal panelCount={6} onClose={() => {}} />
+      );
+      expect(html).toContain('role="dialog"');
+      expect(html).toContain('aria-modal="true"');
+      expect(html).toContain('aria-labelledby=');
+      expect(html).toContain('AI Art Prompts');
+      expect(html).toContain('6-panel');
+      expect(html).toContain('Standard Panoramic Relief');
+      expect(html).toContain('Cross-Panel Continuous Flow');
+      expect(html).toContain('all 6 panels');
+      expect(html).toContain('aria-label="Close AI prompts"');
+      expect(html).toContain('role="status"');
+      expect(html).toContain('aria-live="polite"');
+    });
+
+    it('renders accessible GuideModal with 5 workflow steps and Calibrate filament action', () => {
+      const html = renderToStaticMarkup(
+        <GuideModal onClose={() => {}} onOpenCalibration={() => {}} />
+      );
+      expect(html).toContain('role="dialog"');
+      expect(html).toContain('aria-modal="true"');
+      expect(html).toContain('aria-labelledby=');
+      expect(html).toContain('Orientation &amp; layers');
+      expect(html).toContain('Print calibration swatches');
+      expect(html).toContain('Photo-sample on White A4 paper');
+      expect(html).toContain('Activate palettes &amp; save');
+      expect(html).toContain('Frame, preview &amp; export');
+      expect(html).toContain('Calibrate filament');
+      expect(html).toContain('aria-label="Close guide"');
     });
 
     it('announces StatusAlert and ActionToast with appropriate live regions', () => {
