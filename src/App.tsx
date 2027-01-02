@@ -1083,6 +1083,7 @@ function App() {
           onViewModeChange={handleViewModeChange}
           onWallOverlayChange={setWallOverlay}
           onPreviewQualityChange={setPreviewQuality}
+          onUploadClick={() => fileInputRef.current?.click()}
           onImageFile={(file) => loadImageFile(file, { origin: 'upload' })}
           onConfigFile={(file) => void handleImportConfigFile(file)}
           onUnsupportedFile={handleUnsupportedFile}

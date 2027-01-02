@@ -362,8 +362,15 @@ export function CalibrationModal({
       ctx.restore();
     }
 
-    ctx.strokeStyle = '#2563eb';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#111214';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
@@ -924,17 +931,7 @@ export function CalibrationModal({
                   return (
                     <div
                       key={key}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        padding: '5px 8px',
-                        borderRadius: 5,
-                        border: `1px solid ${isSelected ? 'var(--accent)' : 'var(--border-dark)'}`,
-                        background: isSelected ? 'rgba(37,99,235,0.12)' : 'var(--bg-chrome)',
-                        fontSize: 12,
-                      }}
+                      className={`cal-ramp-row ${isSelected ? 'selected' : ''}`}
                     >
                       <div className="cal-ramp-row-left">
                         <input
@@ -1001,7 +998,7 @@ export function CalibrationModal({
                   {useA4Ref ? 'Auto-calibrate vs A4' : 'Auto-sample'}
                 </button>
               )}
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', minHeight: 24, fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={useA4Ref}

@@ -66,7 +66,11 @@ export function TopBar({
   onResetToSample,
 }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const menuWrapRef = useRef<HTMLDivElement>(null);
+  const projectMenuWrapRef = useRef<HTMLDivElement>(null);
+  const projectTriggerRef = useRef<HTMLButtonElement>(null);
+  const projectMenuRef = useRef<HTMLDivElement>(null);
   const exportTriggerRef = useRef<HTMLButtonElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
 
@@ -77,17 +81,29 @@ export function TopBar({
     }
   };
 
+  const closeProjectMenu = (restoreFocus = false) => {
+    setProjectMenuOpen(false);
+    if (restoreFocus) {
+      projectTriggerRef.current?.focus();
+    }
+  };
+
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen && !projectMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (menuOpen && menuWrapRef.current && !menuWrapRef.current.contains(target)) {
         setMenuOpen(false);
+      }
+      if (projectMenuOpen && projectMenuWrapRef.current && !projectMenuWrapRef.current.contains(target)) {
+        setProjectMenuOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        closeMenu(true);
+        if (menuOpen) closeMenu(true);
+        if (projectMenuOpen) closeProjectMenu(true);
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
@@ -96,9 +112,10 @@ export function TopBar({
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [menuOpen]);
+  }, [menuOpen, projectMenuOpen]);
 
   const openMenuAndFocusFirst = () => {
+    setProjectMenuOpen(false);
     const existingFirst = exportMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
     if (menuOpen && existingFirst) {
       existingFirst.focus();
@@ -111,8 +128,27 @@ export function TopBar({
     });
   };
 
+  const openProjectMenuAndFocusFirst = () => {
+    setMenuOpen(false);
+    const existingFirst = projectMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
+    if (projectMenuOpen && existingFirst) {
+      existingFirst.focus();
+      return;
+    }
+    setProjectMenuOpen(true);
+    requestAnimationFrame(() => {
+      const firstItem = projectMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
+      firstItem?.focus();
+    });
+  };
+
   const runExport = (fn: () => void) => {
     setMenuOpen(false);
+    fn();
+  };
+
+  const runProjectAction = (fn: () => void) => {
+    setProjectMenuOpen(false);
     fn();
   };
 
@@ -151,24 +187,78 @@ export function TopBar({
           <Upload size={14} aria-hidden="true" />
           <span>Load image</span>
         </button>
-        <button
-          type="button"
-          className="btn"
-          onClick={onSaveConfig}
-          title="Save image, custom panel boxes, and all settings as a .json config"
-        >
-          <Save size={14} aria-hidden="true" />
-          <span>Save config</span>
-        </button>
-        <button
-          type="button"
-          className="btn"
-          onClick={onImportConfigClick}
-          title="Import a previously saved .json config file"
-        >
-          <FolderOpen size={14} aria-hidden="true" />
-          <span>Import config</span>
-        </button>
+        <div className="topbar-menu-wrap" ref={projectMenuWrapRef}>
+          <button
+            ref={projectTriggerRef}
+            type="button"
+            className="btn"
+            onClick={() => {
+              setMenuOpen(false);
+              setProjectMenuOpen((v) => !v);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                openProjectMenuAndFocusFirst();
+              } else if (e.key === 'Escape' && projectMenuOpen) {
+                e.preventDefault();
+                closeProjectMenu(true);
+              }
+            }}
+            aria-haspopup="menu"
+            aria-expanded={projectMenuOpen}
+            title="Save or import project configuration"
+          >
+            <FolderOpen size={14} aria-hidden="true" />
+            <span>Project</span>
+            <ChevronDown size={13} aria-hidden="true" />
+          </button>
+
+          {projectMenuOpen && (
+            <div
+              ref={projectMenuRef}
+              className="project-popover"
+              role="menu"
+              aria-label="Project options"
+              onKeyDown={(e) => handleMenuKeyDown(e, () => closeProjectMenu(true))}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                className="project-menu-item"
+                onClick={() => runProjectAction(onSaveConfig)}
+              >
+                <Save size={14} aria-hidden="true" />
+                <span>Save config (.json)</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="project-menu-item"
+                onClick={() => runProjectAction(onImportConfigClick)}
+              >
+                <FolderOpen size={14} aria-hidden="true" />
+                <span>Import config (.json)</span>
+              </button>
+              {showResetSample && (
+                <>
+                  <div className="project-menu-divider" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="project-menu-item"
+                    onClick={() => runProjectAction(onResetToSample)}
+                  >
+                    <RotateCcw size={14} aria-hidden="true" />
+                    <span>Reset to sample</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <span className="topbar-divider" aria-hidden="true" />
         <div className="topbar-history" role="group" aria-label="History">
           <button
             type="button"
@@ -211,17 +301,6 @@ export function TopBar({
             {(saveStatus === 'saved' || saveStatus === 'restored') && <Check size={12} />}
             {saveStatus === 'unavailable' && <AlertTriangle size={12} />}
             <span>{statusLabel}</span>
-            {showResetSample && (
-              <button
-                type="button"
-                className="save-status-reset"
-                onClick={onResetToSample}
-                title="Reset workspace back to default sample artwork"
-              >
-                <RotateCcw size={11} />
-                <span>Reset to sample</span>
-              </button>
-            )}
           </div>
         )}
         {isExporting ? (
@@ -259,7 +338,7 @@ export function TopBar({
             <button
               ref={exportTriggerRef}
               type="button"
-              className="btn btn-primary"
+              className="btn btn-export-trigger"
               onClick={() => setMenuOpen((v) => !v)}
               onKeyDown={(e) => {
                 if (e.key === 'ArrowDown') {
