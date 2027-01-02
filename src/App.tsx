@@ -512,7 +512,7 @@ function App() {
       const { buildProjectConfigJson } = await import('./lib/projectConfig');
       const json = buildProjectConfigJson(sourceCanvas, layout, panels, filament, tone);
       const blob = new Blob([json], { type: 'application/json' });
-      downloadBlob(blob, `panelforge_config_${panels.length}_panels.json`);
+      downloadBlob(blob, `panel_config_${panels.length}_panels.json`);
       setStatusNotice({ severity: 'success', message: 'Saved project config (.json)' });
     } catch (err) {
       setStatusNotice({

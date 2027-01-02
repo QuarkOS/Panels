@@ -3228,7 +3228,7 @@ describe('Separate double-ended tab connectors (tab-hook & tab-dovetail)', () =>
     }
 
     const delegated = await buildConnectorTestCoupon3mf(baseLayout, baseFilament);
-    expect(delegated.filename).toBe('panelforge_tab_connector_test_coupon.3mf');
+    expect(delegated.filename).toBe('panel_tab_connector_test_coupon.3mf');
     expect(delegated.tabVariants?.length).toBe(6);
   });
 });

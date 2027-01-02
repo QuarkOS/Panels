@@ -12,6 +12,8 @@ interface NodeFsModule {
   readFileSync(path: URL, encoding: 'utf8'): string;
   readFileSync(path: URL): Uint8Array;
   readdirSync(path: URL): string[];
+  readdirSync(path: URL, options: { recursive: true }): string[];
+  statSync(path: URL): { isFile(): boolean };
 }
 
 function getNodeFs(): NodeFsModule {
@@ -402,6 +404,58 @@ describe('Blood WASM package & build script invariants', () => {
     expect(
       missing,
       `FFI symbol(s) declared in ${pkgPath} are missing matching @export("<symbol>") declarations in ${libPath}: ${missing.join(', ')}. Keep ${pkgPath} and ${libPath} in sync.`,
+    ).toEqual([]);
+  });
+});
+
+describe('Product naming invariants', () => {
+  it('uses "Panel" / "panel" across package metadata, index.html, and TopBar', () => {
+    const pkg = JSON.parse(readRepoText('package.json')) as { name?: unknown };
+    expect(pkg.name, 'package.json "name" must be "panel".').toBe('panel');
+
+    const indexHtml = readRepoText('index.html');
+    const titleMatch = indexHtml.match(/<title>([^<]+)<\/title>/i);
+    expect(titleMatch, 'index.html must define a <title> tag.').not.toBeNull();
+    expect(titleMatch![1]).toContain('Panel');
+    expect(titleMatch![1]).not.toMatch(/panel[-_]?forge/i);
+
+    const topBar = readRepoText('src/components/TopBar.tsx');
+    expect(topBar).toContain('<span>Panel</span>');
+    expect(topBar).not.toMatch(/panel[-_]?forge/i);
+  });
+
+  it('forbids legacy PanelForge references outside explicit backward-compatibility files', () => {
+    const LEGACY_NAME_RE = /panel[-_]?forge/i;
+    const COMPAT_ALLOWLIST = new Set<string>([
+      'src/lib/calibration.ts',
+      'src/lib/workspaceStorage.ts',
+      'src/lib/__tests__/calibration.test.ts',
+      'src/lib/__tests__/workspaceStorage.test.ts',
+      'src/lib/__tests__/repoInvariants.test.ts',
+    ]);
+
+    const filesToCheck: string[] = ['index.html', 'package.json'];
+    for (const entry of fs.readdirSync(repoUrl('src/'), { recursive: true })) {
+      const rel = `src/${entry.replace(/\\/g, '/')}`;
+      if (fs.statSync(repoUrl(rel)).isFile()) {
+        filesToCheck.push(rel);
+      }
+    }
+
+    const violations: string[] = [];
+    for (const relPath of filesToCheck) {
+      if (COMPAT_ALLOWLIST.has(relPath)) continue;
+      const lines = readRepoText(relPath).split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        if (LEGACY_NAME_RE.test(lines[i])) {
+          violations.push(`${relPath}:${i + 1}: ${lines[i].trim()}`);
+        }
+      }
+    }
+
+    expect(
+      violations,
+      `Found legacy PanelForge reference(s) outside backward-compatibility allowlist:\n${violations.join('\n')}`,
     ).toEqual([]);
   });
 });

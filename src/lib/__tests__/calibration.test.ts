@@ -1,10 +1,17 @@
-import { describe, expect, it } from 'vitest';
-import type { FilamentConfig } from '../../types';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { CalibrationProfile, FilamentConfig } from '../../types';
 import {
+  buildPaletteJson,
+  clearCalibrationProfile,
   getActiveRampKeys,
+  loadCalibrationProfile,
+  loadSavedPalettes,
   paletteUsesGray,
+  parsePaletteJson,
+  saveCalibrationProfile,
   setGrayFilamentEnabled,
   toggleActiveRampKey,
+  upsertSavedPalette,
 } from '../calibration';
 
 function makeFilament(overrides: Partial<FilamentConfig> = {}): FilamentConfig {
@@ -100,5 +107,114 @@ describe('mid-gray and activeRamps synchronization', () => {
     });
     expect(getActiveRampKeys(legacy)).toEqual(['white-on-black', 'white-on-gray']);
     expect(paletteUsesGray(legacy)).toBe(true);
+  });
+});
+
+function installMockLocalStorage() {
+  const data = new Map<string, string>();
+  const mockStorage = {
+    getItem: (key: string) => (data.has(key) ? data.get(key)! : null),
+    setItem: (key: string, value: string) => {
+      data.set(key, String(value));
+    },
+    removeItem: (key: string) => {
+      data.delete(key);
+    },
+    clear: () => {
+      data.clear();
+    },
+  };
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: mockStorage,
+    configurable: true,
+    writable: true,
+  });
+  return data;
+}
+
+function makeSampleProfile(name = 'Test Palette'): CalibrationProfile {
+  return {
+    name,
+    layerHeightMm: 0.08,
+    initialLayerHeightMm: 0.08,
+    whiteLayers: 10,
+    whiteTDMm: 4.5,
+    measuredSteps: [0.05, 0.2, 0.45, 0.75, 0.95],
+    calibrationMode: 'measured',
+    updatedAt: 1700000000000,
+  };
+}
+
+describe('calibration storage & palette JSON backward compatibility', () => {
+  const originalLocalStorage = (globalThis as { localStorage?: unknown }).localStorage;
+
+  afterEach(() => {
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: originalLocalStorage,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  it('reads and migrates a calibration profile from the legacy panelforge localStorage key', () => {
+    const store = installMockLocalStorage();
+    const profile = makeSampleProfile('Legacy Profile');
+    store.set('panelforge_calibration_profile_v1', JSON.stringify(profile));
+
+    const loaded = loadCalibrationProfile();
+    expect(loaded).not.toBeNull();
+    expect(loaded!.name).toBe('Legacy Profile');
+    expect(store.has('panel_calibration_profile_v1')).toBe(true);
+    expect(store.has('panelforge_calibration_profile_v1')).toBe(false);
+  });
+
+  it('saves to the new panel key and clears both new and legacy keys', () => {
+    const store = installMockLocalStorage();
+    const profile = makeSampleProfile('Current Profile');
+    store.set('panelforge_calibration_profile_v1', JSON.stringify(makeSampleProfile('Stale')));
+
+    saveCalibrationProfile(profile);
+    expect(store.has('panel_calibration_profile_v1')).toBe(true);
+    expect(store.has('panelforge_calibration_profile_v1')).toBe(false);
+
+    store.set('panelforge_calibration_profile_v1', JSON.stringify(profile));
+    clearCalibrationProfile();
+    expect(store.has('panel_calibration_profile_v1')).toBe(false);
+    expect(store.has('panelforge_calibration_profile_v1')).toBe(false);
+  });
+
+  it('reads and migrates saved palettes from the legacy panelforge localStorage key', () => {
+    const store = installMockLocalStorage();
+    const palettes = [makeSampleProfile('Legacy Palette A'), makeSampleProfile('Legacy Palette B')];
+    store.set('panelforge_saved_palettes_v1', JSON.stringify(palettes));
+
+    const loaded = loadSavedPalettes();
+    expect(loaded.map((p) => p.name)).toEqual(['Legacy Palette A', 'Legacy Palette B']);
+    expect(store.has('panel_saved_palettes_v1')).toBe(true);
+    expect(store.has('panelforge_saved_palettes_v1')).toBe(false);
+
+    const updated = upsertSavedPalette(makeSampleProfile('New Palette C'));
+    expect(updated[0].name).toBe('New Palette C');
+    expect(store.has('panel_saved_palettes_v1')).toBe(true);
+  });
+
+  it('exports kind "panel-palette" and imports both "panel-palette" and legacy "panelforge-palette"', () => {
+    const profile = makeSampleProfile('Exported Palette');
+    const json = buildPaletteJson(profile);
+    const parsedEnvelope = JSON.parse(json) as { version: number; kind: string; profile: CalibrationProfile };
+    expect(parsedEnvelope.kind).toBe('panel-palette');
+
+    const roundTripped = parsePaletteJson(json);
+    expect(roundTripped.name).toBe('Exported Palette');
+    expect(roundTripped.measuredSteps).toEqual(profile.measuredSteps);
+
+    const legacyJson = JSON.stringify({
+      version: 1,
+      kind: 'panelforge-palette',
+      profile: makeSampleProfile('Legacy Exported Palette'),
+    });
+    const legacyParsed = parsePaletteJson(legacyJson);
+    expect(legacyParsed.name).toBe('Legacy Exported Palette');
+    expect(legacyParsed.measuredSteps).toEqual(profile.measuredSteps);
   });
 });

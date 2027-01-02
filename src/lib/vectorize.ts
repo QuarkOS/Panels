@@ -1223,7 +1223,7 @@ export function buildLayeredSvgString(
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w.toFixed(2)} ${h.toFixed(2)}" width="${w.toFixed(2)}mm" height="${h.toFixed(2)}mm">
-  <title>PanelForge Panel ${processed.id}</title>
+  <title>Panel ${processed.id}</title>
   <rect x="0" y="0" width="${w.toFixed(2)}" height="${h.toFixed(2)}" fill="#08090c"/>
 ${layersXml.join('\n')}
 </svg>`;

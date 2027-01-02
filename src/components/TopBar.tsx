@@ -176,7 +176,7 @@ export function TopBar({
             <span />
             <span />
           </span>
-          <span>PanelForge</span>
+          <span>Panel</span>
         </h1>
         <button
           type="button"

@@ -131,7 +131,7 @@ describe('exportWorker runExportJob', () => {
     };
 
     const result = await runExportJob(req, (p) => progressEvents.push(p));
-    expect(result.filename).toBe('panelforge_2_characters.zip');
+    expect(result.filename).toBe('panel_2_characters.zip');
     expect(result.buffer.byteLength).toBeGreaterThan(100);
 
     const zip = await JSZip.loadAsync(result.buffer);
@@ -200,7 +200,7 @@ describe('exportWorker runExportJob', () => {
       () => {}
     );
 
-    expect(result.filename).toBe('panelforge_2_panels_face-down.zip');
+    expect(result.filename).toBe('panel_2_panels_face-down.zip');
     const zip = await JSZip.loadAsync(result.buffer);
     expect(zip.file('panel_01.3mf')).toBeTruthy();
     expect(zip.file('panel_02.3mf')).toBeTruthy();
