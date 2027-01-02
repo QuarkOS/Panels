@@ -1,7 +1,98 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { copyTextToClipboard, getAiPromptPresets } from '../aiPrompts';
+import {
+  AI_COMPOSITION_OPTIONS,
+  AI_CONTRAST_OPTIONS,
+  AI_STYLE_OPTIONS,
+  buildAiPrompt,
+  copyTextToClipboard,
+  DEFAULT_AI_PROMPT_OPTIONS,
+  describeAiPromptPreview,
+  getAiPromptPresets,
+} from '../aiPrompts';
 
-describe('AI prompt presets', () => {
+describe('AI prompt builder & presets', () => {
+  it('builds dynamic prompts across composition, style, contrast, panelCount, and optional subject', () => {
+    const prompt = buildAiPrompt({
+      panelCount: 6,
+      ...DEFAULT_AI_PROMPT_OPTIONS,
+      subject: '  origami cranes over mist  ',
+    });
+
+    expect(prompt).toContain('origami cranes over mist');
+    expect(prompt).toContain('6 vertical wall panels');
+    expect(prompt).toContain('all 6 panels');
+    expect(prompt).toContain('glowing white silk thread');
+    expect(prompt).toContain('chiaroscuro');
+    expect(prompt).toContain('mid-gray transitions');
+    expect(prompt).toContain('no color');
+    expect(prompt).toContain('no text or watermarks');
+
+    const horizonPrompt = buildAiPrompt({
+      panelCount: 1,
+      composition: 'panoramic-horizon',
+      style: 'woodcut',
+      contrast: 'high-contrast-2tone',
+      subject: '   ',
+    });
+    expect(horizonPrompt).toContain('a single vertical wall panel');
+    expect(horizonPrompt).toContain('sweeping panoramic horizon');
+    expect(horizonPrompt).toContain('woodcut engraving');
+    expect(horizonPrompt).toContain('2-tone lighting');
+    expect(horizonPrompt).not.toContain('depicting');
+
+    const columnsPrompt = buildAiPrompt({
+      panelCount: 4,
+      composition: 'rhythmic-columns',
+      style: 'brutalist',
+      contrast: 'luminous-dark-key',
+    });
+    expect(columnsPrompt).toContain('4 balanced vertical focal points');
+    expect(columnsPrompt).toContain('geometric brutalist');
+    expect(columnsPrompt).toContain('low-key obsidian black');
+  });
+
+  it('produces distinct prompt output for every composition, style, and contrast option', () => {
+    const seen = new Set<string>();
+    for (const comp of AI_COMPOSITION_OPTIONS) {
+      for (const style of AI_STYLE_OPTIONS) {
+        for (const contrast of AI_CONTRAST_OPTIONS) {
+          const text = buildAiPrompt({
+            panelCount: 5,
+            composition: comp.id,
+            style: style.id,
+            contrast: contrast.id,
+          });
+          seen.add(text);
+        }
+      }
+    }
+    expect(seen.size).toBe(
+      AI_COMPOSITION_OPTIONS.length * AI_STYLE_OPTIONS.length * AI_CONTRAST_OPTIONS.length
+    );
+  });
+
+  it('describes live monochrome SVG preview accurately for screen readers', () => {
+    const desc6 = describeAiPromptPreview({
+      panelCount: 6,
+      composition: 'continuous-thread',
+      style: 'botanical-ink',
+      contrast: 'luminous-dark-key',
+    });
+    expect(desc6).toContain('6 vertical wall panels');
+    expect(desc6).toContain('Continuous Cross-Panel Thread');
+    expect(desc6).toContain('Botanical / Organic Ink');
+    expect(desc6).toContain('Luminous Dark-Key');
+
+    const desc1 = describeAiPromptPreview({
+      panelCount: 1,
+      composition: 'panoramic-horizon',
+      style: 'architectural',
+      contrast: 'high-contrast-2tone',
+    });
+    expect(desc1).toContain('1 vertical wall panel');
+    expect(desc1).toContain('Minimalist Architectural');
+  });
+
   it('returns Standard Panoramic Relief and Cross-Panel Continuous Flow presets with dynamic panelCount', () => {
     const presets6 = getAiPromptPresets(6);
     expect(presets6).toHaveLength(2);

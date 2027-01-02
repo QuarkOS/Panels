@@ -376,37 +376,94 @@ describe('Accessibility & keyboard invariants', () => {
       }
     });
 
-    it('renders accessible AiPromptModal with dynamic panelCount and both presets', () => {
+    it('renders accessible AiPromptModal builder with live SVG preview, radiogroups, and subject input', () => {
       const html = renderToStaticMarkup(
         <AiPromptModal panelCount={6} onClose={() => {}} />
       );
       expect(html).toContain('role="dialog"');
       expect(html).toContain('aria-modal="true"');
       expect(html).toContain('aria-labelledby=');
-      expect(html).toContain('AI Art Prompts');
+      expect(html).toContain('AI Art Prompt Builder');
       expect(html).toContain('6-panel');
-      expect(html).toContain('Standard Panoramic Relief');
-      expect(html).toContain('Cross-Panel Continuous Flow');
-      expect(html).toContain('all 6 panels');
-      expect(html).toContain('aria-label="Close AI prompts"');
+      expect(html).toContain('role="img"');
+      expect(html).toContain('Live monochrome preview of 6 vertical wall panels');
+      expect((html.match(/role="radiogroup"/g) ?? []).length).toBe(3);
+      expect(html).toContain('role="radio"');
+      expect(html).toContain('aria-checked="true"');
+      expect(html).toContain('Continuous Cross-Panel Thread');
+      expect(html).toContain('Chiaroscuro / Rim Light');
+      expect(html).toContain('Sculpted Mid-Gray Depth');
+      expect(html).toContain('Subject / Motif (optional)');
+      expect(html).toContain('aria-label="Close AI prompt builder"');
       expect(html).toContain('role="status"');
       expect(html).toContain('aria-live="polite"');
+
+      const labels = getLabelForIds(html);
+      const inputs = getMatchedIds(html, 'input');
+      expect(inputs.length).toBe(1);
+      expect(labels.has(inputs[0])).toBe(true);
     });
 
-    it('renders accessible GuideModal with 5 workflow steps and Calibrate filament action', () => {
-      const html = renderToStaticMarkup(
-        <GuideModal onClose={() => {}} onOpenCalibration={() => {}} />
+    it('renders accessible step-by-step GuideModal wizard for Step 1 paths and calibration steps', () => {
+      const step1Html = renderToStaticMarkup(
+        <GuideModal
+          onClose={() => {}}
+          onOpenCalibration={() => {}}
+          onStartFresh={() => {}}
+          onStartWithPresets={() => {}}
+        />
       );
-      expect(html).toContain('role="dialog"');
-      expect(html).toContain('aria-modal="true"');
-      expect(html).toContain('aria-labelledby=');
-      expect(html).toContain('Orientation &amp; layers');
-      expect(html).toContain('Print calibration swatches');
-      expect(html).toContain('Photo-sample on White A4 paper');
-      expect(html).toContain('Activate palettes &amp; save');
-      expect(html).toContain('Frame, preview &amp; export');
-      expect(html).toContain('Calibrate filament');
-      expect(html).toContain('aria-label="Close guide"');
+      expect(step1Html).toContain('role="dialog"');
+      expect(step1Html).toContain('aria-modal="true"');
+      expect(step1Html).toContain('aria-labelledby=');
+      expect(step1Html).toContain('Step 1 of 5');
+      expect(step1Html).toContain('aria-current="step"');
+      expect(step1Html).toContain('Start with nothing (blank / upload your own)');
+      expect(step1Html).toContain('Start with our presets &amp; calibrations');
+      expect(step1Html).toContain('Calibrate yourself');
+      expect(step1Html).toContain('aria-label="Close guide"');
+      expect(step1Html).toContain('role="status"');
+
+      const step2Html = renderToStaticMarkup(
+        <GuideModal onClose={() => {}} onOpenCalibration={() => {}} initialStep={1} />
+      );
+      expect(step2Html).toContain('Step 2 of 5');
+      expect(step2Html).toContain('Orientation &amp; layers');
+      expect(step2Html).toContain('Calibrate filament');
+      expect(step2Html).toContain('>Back<');
+      expect(step2Html).toContain('>Next<');
+
+      const step3Html = renderToStaticMarkup(
+        <GuideModal onClose={() => {}} onOpenCalibration={() => {}} initialStep={2} />
+      );
+      expect(step3Html).toContain('Step 3 of 5');
+      expect(step3Html).toContain('Print calibration swatches');
+      for (const pairLabel of [
+        'White on Gray',
+        'Gray on Black',
+        'White on Black',
+        'Gray on White',
+        'Black on White',
+        'Black on Gray',
+      ]) {
+        expect(step3Html).toContain(pairLabel);
+      }
+
+      const step4Html = renderToStaticMarkup(
+        <GuideModal onClose={() => {}} onOpenCalibration={() => {}} initialStep={3} />
+      );
+      expect(step4Html).toContain('Step 4 of 5');
+      expect(step4Html).toContain('Photo-sample on White A4 paper');
+      expect(step4Html).toContain('Auto-calibrate vs A4');
+
+      const step5Html = renderToStaticMarkup(
+        <GuideModal onClose={() => {}} onOpenCalibration={() => {}} initialStep={4} />
+      );
+      expect(step5Html).toContain('Step 5 of 5');
+      expect(step5Html).toContain('Activate palettes, save &amp; export');
+      expect(step5Html).toContain('Save &amp; apply');
+      expect(step5Html).toContain('Export .3MF');
+      expect(step5Html).toContain('Calibrate filament');
     });
 
     it('announces StatusAlert and ActionToast with appropriate live regions', () => {
