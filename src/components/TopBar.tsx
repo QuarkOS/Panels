@@ -301,17 +301,6 @@ export function TopBar({
             {(saveStatus === 'saved' || saveStatus === 'restored') && <Check size={12} />}
             {saveStatus === 'unavailable' && <AlertTriangle size={12} />}
             <span>{statusLabel}</span>
-            {showResetSample && (
-              <button
-                type="button"
-                className="save-status-reset"
-                onClick={onResetToSample}
-                title="Reset workspace back to default sample artwork"
-              >
-                <RotateCcw size={11} />
-                <span>Reset to sample</span>
-              </button>
-            )}
           </div>
         )}
         {isExporting ? (
@@ -349,7 +338,7 @@ export function TopBar({
             <button
               ref={exportTriggerRef}
               type="button"
-              className="btn btn-primary"
+              className="btn btn-export-trigger"
               onClick={() => setMenuOpen((v) => !v)}
               onKeyDown={(e) => {
                 if (e.key === 'ArrowDown') {

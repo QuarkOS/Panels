@@ -45,6 +45,7 @@ export function InspectorPrintTab({
   onFilamentChange,
   onOpenCalibration,
 }: InspectorPrintTabProps) {
+  const [layersOpen, setLayersOpen] = useState(false);
   const [advancedMeshOpen, setAdvancedMeshOpen] = useState(false);
   const activeRampKeys = getActiveRampKeys(filament);
   const palette = buildDualBackingPalette(filament);
@@ -52,11 +53,12 @@ export function InspectorPrintTab({
   const baseZ = schedule.backingZMm;
   const detailZ = schedule.detailZMm;
   const totalZ = schedule.totalZMm;
+  const totalLayers = filament.baseLayers + filament.whiteLayers;
 
   return (
     <>
       <div className="section">
-        <h2 className="section-title">Orientation &amp; layers</h2>
+        <h2 className="section-title">Print setup</h2>
         <Field label="Print orientation">
           {(id) => (
             <select
@@ -70,131 +72,6 @@ export function InspectorPrintTab({
               <option value="face-down">Face-down · Smooth PEI (AMS)</option>
               <option value="face-up">Face-up · Layered relief</option>
             </select>
-          )}
-        </Field>
-
-        <div className="grid-2 field">
-          {(
-            [
-              {
-                label: 'First layer',
-                key: 'initialLayerHeightMm',
-                value: filament.initialLayerHeightMm,
-              },
-              {
-                label: 'Detail layer',
-                key: 'layerHeightMm',
-                value: filament.layerHeightMm,
-              },
-            ] as const
-          ).map((field) => (
-            <Field key={field.key} label={field.label} className="">
-              {(id) => (
-                <select
-                  id={id}
-                  className="select tabular"
-                  value={field.value}
-                  onChange={(e) => onFilamentChange({ [field.key]: Number(e.target.value) })}
-                >
-                  {[0.06, 0.08, 0.1, 0.12, 0.16, 0.2].map((lh) => (
-                    <option key={lh} value={lh}>
-                      {lh.toFixed(2)} mm
-                    </option>
-                  ))}
-                </select>
-              )}
-            </Field>
-          ))}
-        </div>
-
-        <label className="checkbox-row" style={{ marginBottom: filament.variableLayerHeights ? 8 : 10 }}>
-          <span>Variable layer heights (finer detail + faster backing)</span>
-          <input
-            type="checkbox"
-            checked={filament.variableLayerHeights}
-            onChange={(e) => onFilamentChange({ variableLayerHeights: e.target.checked })}
-          />
-        </label>
-
-        {filament.variableLayerHeights && (
-          <div className="grid-2 field">
-            <Field
-              label="Early layers (L2–4)"
-              help={
-                <HelpTip
-                  label="Early layers (L2–4)"
-                  text="Uses thinner layers near the front face (layers 2 to 4) for smoother dark-to-light shade transitions where filament translucency changes fastest."
-                />
-              }
-              className=""
-            >
-              {(id) => (
-                <select
-                  id={id}
-                  className="select tabular"
-                  value={filament.earlyLayerHeightMm}
-                  onChange={(e) =>
-                    onFilamentChange({ earlyLayerHeightMm: Number(e.target.value) })
-                  }
-                >
-                  <option value={0.04}>0.04 mm</option>
-                  <option value={0.06}>0.06 mm</option>
-                  <option value={0.08}>0.08 mm</option>
-                </select>
-              )}
-            </Field>
-            <Field label="Backing layers" className="">
-              {(id) => (
-                <select
-                  id={id}
-                  className="select tabular"
-                  value={filament.backingLayerHeightMm}
-                  onChange={(e) =>
-                    onFilamentChange({ backingLayerHeightMm: Number(e.target.value) })
-                  }
-                >
-                  <option value={0.12}>0.12 mm</option>
-                  <option value={0.16}>0.16 mm</option>
-                  <option value={0.2}>0.20 mm</option>
-                </select>
-              )}
-            </Field>
-          </div>
-        )}
-
-        <Field
-          label={filament.orientation === 'face-down' ? 'Black backing layers' : 'Base black layers'}
-          value={`${filament.baseLayers} (${baseZ.toFixed(2)} mm)`}
-        >
-          {(id) => (
-            <input
-              id={id}
-              type="range"
-              {...sliderGestureProps}
-              min={3}
-              max={16}
-              step={1}
-              value={filament.baseLayers}
-              onChange={(e) => onFilamentChange({ baseLayers: Number(e.target.value) })}
-            />
-          )}
-        </Field>
-
-        <Field
-          label="White detail layers"
-          value={`${filament.whiteLayers} (${detailZ.toFixed(2)} mm)`}
-        >
-          {(id) => (
-            <input
-              id={id}
-              type="range"
-              {...sliderGestureProps}
-              min={3}
-              max={16}
-              step={1}
-              value={filament.whiteLayers}
-              onChange={(e) => onFilamentChange({ whiteLayers: Number(e.target.value) })}
-            />
           )}
         </Field>
 
@@ -217,6 +94,159 @@ export function InspectorPrintTab({
             </button>
           </div>
         )}
+
+        <div className="subsection-divider">
+          <button
+            type="button"
+            className="collapsible-header sub"
+            onClick={() => setLayersOpen((v) => !v)}
+            aria-expanded={layersOpen}
+          >
+            <span>Layer heights</span>
+            <span className="collapsible-meta">
+              <span className="plate-status-badge tabular">
+                {filament.layerHeightMm.toFixed(2)} mm · {totalLayers}L
+              </span>
+              {layersOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </span>
+          </button>
+
+          {layersOpen && (
+            <div style={{ marginTop: 10 }}>
+              <div className="grid-2 field">
+                {(
+                  [
+                    {
+                      label: 'First layer',
+                      key: 'initialLayerHeightMm',
+                      value: filament.initialLayerHeightMm,
+                    },
+                    {
+                      label: 'Detail layer',
+                      key: 'layerHeightMm',
+                      value: filament.layerHeightMm,
+                    },
+                  ] as const
+                ).map((field) => (
+                  <Field key={field.key} label={field.label} className="">
+                    {(id) => (
+                      <select
+                        id={id}
+                        className="select tabular"
+                        value={field.value}
+                        onChange={(e) => onFilamentChange({ [field.key]: Number(e.target.value) })}
+                      >
+                        {[0.06, 0.08, 0.1, 0.12, 0.16, 0.2].map((lh) => (
+                          <option key={lh} value={lh}>
+                            {lh.toFixed(2)} mm
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </Field>
+                ))}
+              </div>
+
+              <label className="checkbox-row" style={{ marginBottom: filament.variableLayerHeights ? 8 : 10 }}>
+                <span className="label-with-help">
+                  <span>Variable layer heights</span>
+                  <HelpTip
+                    label="Variable layer heights"
+                    text="Uses finer layers near the front face for smoother shading and thicker layers for faster backing."
+                  />
+                </span>
+                <input
+                  type="checkbox"
+                  checked={filament.variableLayerHeights}
+                  onChange={(e) => onFilamentChange({ variableLayerHeights: e.target.checked })}
+                />
+              </label>
+
+              {filament.variableLayerHeights && (
+                <div className="grid-2 field">
+                  <Field
+                    label="Early layers (L2–4)"
+                    help={
+                      <HelpTip
+                        label="Early layers (L2–4)"
+                        text="Uses thinner layers near the front face (layers 2 to 4) for smoother dark-to-light shade transitions where filament translucency changes fastest."
+                      />
+                    }
+                    className=""
+                  >
+                    {(id) => (
+                      <select
+                        id={id}
+                        className="select tabular"
+                        value={filament.earlyLayerHeightMm}
+                        onChange={(e) =>
+                          onFilamentChange({ earlyLayerHeightMm: Number(e.target.value) })
+                        }
+                      >
+                        <option value={0.04}>0.04 mm</option>
+                        <option value={0.06}>0.06 mm</option>
+                        <option value={0.08}>0.08 mm</option>
+                      </select>
+                    )}
+                  </Field>
+                  <Field label="Backing layers" className="">
+                    {(id) => (
+                      <select
+                        id={id}
+                        className="select tabular"
+                        value={filament.backingLayerHeightMm}
+                        onChange={(e) =>
+                          onFilamentChange({ backingLayerHeightMm: Number(e.target.value) })
+                        }
+                      >
+                        <option value={0.12}>0.12 mm</option>
+                        <option value={0.16}>0.16 mm</option>
+                        <option value={0.2}>0.20 mm</option>
+                      </select>
+                    )}
+                  </Field>
+                </div>
+              )}
+
+              <Field
+                label={filament.orientation === 'face-down' ? 'Black backing layers' : 'Base black layers'}
+                value={`${filament.baseLayers} (${baseZ.toFixed(2)} mm)`}
+              >
+                {(id) => (
+                  <input
+                    id={id}
+                    type="range"
+                    {...sliderGestureProps}
+                    min={3}
+                    max={16}
+                    step={1}
+                    value={filament.baseLayers}
+                    onChange={(e) => onFilamentChange({ baseLayers: Number(e.target.value) })}
+                  />
+                )}
+              </Field>
+
+              <Field
+                label="White detail layers"
+                value={`${filament.whiteLayers} (${detailZ.toFixed(2)} mm)`}
+                className=""
+              >
+                {(id) => (
+                  <input
+                    id={id}
+                    type="range"
+                    {...sliderGestureProps}
+                    min={3}
+                    max={16}
+                    step={1}
+                    value={filament.whiteLayers}
+                    onChange={(e) => onFilamentChange({ whiteLayers: Number(e.target.value) })}
+                  />
+                )}
+              </Field>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="section">

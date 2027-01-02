@@ -998,7 +998,7 @@ export function CalibrationModal({
                   {useA4Ref ? 'Auto-calibrate vs A4' : 'Auto-sample'}
                 </button>
               )}
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', minHeight: 24, fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={useA4Ref}

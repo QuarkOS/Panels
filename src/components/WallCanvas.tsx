@@ -360,17 +360,19 @@ export function WallCanvas({
         </div>
 
         <div className="stage-meta tabular">
-          <select
-            aria-label="Mapping mode"
-            className="stage-mapping-select"
-            value={layout.mappingMode}
-            onChange={(e) => onMappingModeChange(e.target.value as MappingMode)}
-            title="Image-to-panel mapping mode"
-          >
-            <option value="wall">Wall-locked</option>
-            <option value="boxes">Custom character boxes</option>
-            <option value="panel">Panel-locked</option>
-          </select>
+          {(viewMode === 'wall' || viewMode === 'crop') && (
+            <select
+              aria-label="Mapping mode"
+              className="stage-mapping-select"
+              value={layout.mappingMode}
+              onChange={(e) => onMappingModeChange(e.target.value as MappingMode)}
+              title="Image-to-panel mapping mode"
+            >
+              <option value="wall">Wall-locked</option>
+              <option value="boxes">Custom character boxes</option>
+              <option value="panel">Panel-locked</option>
+            </select>
+          )}
           {viewMode === 'wall' && (
             <div className="segmented light" role="tablist" aria-label="Wall overlay">
               {wallOverlayTabs.map((tab, idx) => {
@@ -394,9 +396,11 @@ export function WallCanvas({
               })}
             </div>
           )}
-          <span className="stage-dims-pill">
-            {(bounds.totalWidthMm / 10).toFixed(1)} × {(bounds.totalHeightMm / 10).toFixed(1)} cm
-          </span>
+          {viewMode === 'wall' && (
+            <span className="stage-dims-pill">
+              {(bounds.totalWidthMm / 10).toFixed(1)} × {(bounds.totalHeightMm / 10).toFixed(1)} cm
+            </span>
+          )}
         </div>
       </div>
 
@@ -629,28 +633,30 @@ export function WallCanvas({
         </div>
       )}
 
-      <div className="stage-footer-bar">
-        <div className="sample-notice">
-          {usingSampleArt ? (
-            <div className="sample-pill">
-              <span>Sample artwork · Drop an image or press Ctrl+V</span>
-              <button
-                type="button"
-                className="sample-upload-btn"
-                onClick={onUploadClick}
-              >
-                <Upload size={12} aria-hidden="true" />
-                <span>Upload</span>
-              </button>
-            </div>
-          ) : (
-            <span>Drag panels vertically to stagger. Dashed lines mark connector seams.</span>
-          )}
+      {viewMode === 'wall' && (
+        <div className="stage-footer-bar">
+          <div className="sample-notice">
+            {usingSampleArt ? (
+              <div className="sample-pill">
+                <span>Sample artwork · Drop an image or press Ctrl+V</span>
+                <button
+                  type="button"
+                  className="sample-upload-btn"
+                  onClick={onUploadClick}
+                >
+                  <Upload size={12} aria-hidden="true" />
+                  <span>Upload</span>
+                </button>
+              </div>
+            ) : (
+              <span>Drag panels vertically to stagger</span>
+            )}
+          </div>
+          <div className="stage-hint tabular">
+            Panel {panels.findIndex((p) => p.id === selectedPanelId) + 1} selected
+          </div>
         </div>
-        <div className="stage-hint tabular">
-          Panel {panels.findIndex((p) => p.id === selectedPanelId) + 1} selected
-        </div>
-      </div>
+      )}
     </main>
   );
 }

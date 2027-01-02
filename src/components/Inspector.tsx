@@ -123,6 +123,7 @@ export function Inspector({
   const [toneOpen, setToneOpen] = useState(false);
   const [plateFitOpen, setPlateFitOpen] = useState(false);
   const [advancedSeamsOpen, setAdvancedSeamsOpen] = useState(false);
+  const [moreFormatsOpen, setMoreFormatsOpen] = useState(false);
 
   const hasFramingOrToneEdits =
     layout.mappingMode !== 'wall' ||
@@ -437,56 +438,59 @@ export function Inspector({
                 </>
               )}
 
-              <Field label="Panel count" value={layout.panelCount}>
-                {(id) => (
-                  <input
-                    id={id}
-                    type="range"
-                    {...sliderGestureProps}
-                    min={1}
-                    max={12}
-                    step={1}
-                    value={layout.panelCount}
-                    onChange={(e) => onPanelCountChange(Number(e.target.value))}
-                  />
-                )}
-              </Field>
+              <div className="grid-2 field">
+                <Field label="Panels" value={layout.panelCount} className="">
+                  {(id) => (
+                    <input
+                      id={id}
+                      type="range"
+                      {...sliderGestureProps}
+                      min={1}
+                      max={12}
+                      step={1}
+                      value={layout.panelCount}
+                      onChange={(e) => onPanelCountChange(Number(e.target.value))}
+                    />
+                  )}
+                </Field>
 
-              <Field label="Gap between panels" value={`${layout.gapMm} mm`}>
-                {(id) => (
-                  <input
-                    id={id}
-                    type="range"
-                    {...sliderGestureProps}
-                    min={0}
-                    max={40}
-                    step={1}
-                    value={layout.gapMm}
-                    onChange={(e) => onLayoutChange({ gapMm: Number(e.target.value) })}
-                  />
-                )}
-              </Field>
-
-              <div className="preset-row field">
-                <button type="button" className="preset-item" onClick={() => onApplyStaggerPreset('reference6')}>
-                  Reference
-                </button>
-                <button type="button" className="preset-item" onClick={() => onApplyStaggerPreset('wave')}>
-                  Wave
-                </button>
-                <button type="button" className="preset-item" onClick={() => onApplyStaggerPreset('alternating')}>
-                  Alternate
-                </button>
-                <button type="button" className="preset-item" onClick={() => onApplyStaggerPreset('arch')}>
-                  Arch
-                </button>
-                <button type="button" className="preset-item" onClick={() => onApplyStaggerPreset('ascending')}>
-                  Ascending
-                </button>
-                <button type="button" className="preset-item" onClick={() => onApplyStaggerPreset('flat')}>
-                  Flat
-                </button>
+                <Field label="Gap" value={`${layout.gapMm} mm`} className="">
+                  {(id) => (
+                    <input
+                      id={id}
+                      type="range"
+                      {...sliderGestureProps}
+                      min={0}
+                      max={40}
+                      step={1}
+                      value={layout.gapMm}
+                      onChange={(e) => onLayoutChange({ gapMm: Number(e.target.value) })}
+                    />
+                  )}
+                </Field>
               </div>
+
+              <Field label="Stagger pattern" className="">
+                {(id) => (
+                  <select
+                    id={id}
+                    className="select"
+                    value=""
+                    onChange={(e) => {
+                      const preset = e.target.value as StaggerPresetId;
+                      if (preset) onApplyStaggerPreset(preset);
+                    }}
+                  >
+                    <option value="">Apply stagger preset…</option>
+                    <option value="reference6">Reference</option>
+                    <option value="wave">Wave</option>
+                    <option value="alternating">Alternate</option>
+                    <option value="arch">Arch</option>
+                    <option value="ascending">Ascending</option>
+                    <option value="flat">Flat (aligned)</option>
+                  </select>
+                )}
+              </Field>
             </div>
 
             {selectedPanel && (
@@ -1294,61 +1298,77 @@ export function Inspector({
             </div>
           </div>
         ) : (
-          <button
-            type="button"
-            className="btn btn-primary btn-full"
-            onClick={onExportMultiPlate3mf}
-            title={
-              panels.length === 1
-                ? 'Single multi-plate .3MF project with all plates and connectors'
-                : `ZIP containing ${panels.length} per-panel multi-plate .3MF projects`
-            }
-          >
-            <Download size={14} />
-            <span>
-              {panels.length === 1
-                ? `Export .3MF (${firstPlates} ${firstPlates === 1 ? 'plate' : 'plates'})`
-                : `Export ${panels.length}× .3MF bundle (.zip · ${totalPlates} ${totalPlates === 1 ? 'plate' : 'plates'})`}
-            </span>
-          </button>
+          <div className="export-footer-row">
+            <button
+              type="button"
+              className="btn btn-primary export-footer-primary"
+              onClick={onExportMultiPlate3mf}
+              title={
+                panels.length === 1
+                  ? 'Single multi-plate .3MF project with all plates and connectors'
+                  : `ZIP containing ${panels.length} per-panel multi-plate .3MF projects`
+              }
+            >
+              <Download size={14} aria-hidden="true" />
+              <span>
+                {panels.length === 1
+                  ? `Export .3MF (${firstPlates} ${firstPlates === 1 ? 'plate' : 'plates'})`
+                  : `Export ${panels.length}× .3MF (${totalPlates}p)`}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="btn export-footer-more"
+              onClick={() => setMoreFormatsOpen((v) => !v)}
+              aria-expanded={moreFormatsOpen}
+              title="Single-panel .3MF, vector .SVG, or flat .zip"
+            >
+              <span>More</span>
+              {moreFormatsOpen ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+            </button>
+          </div>
         )}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginTop: 8 }}>
-          <button
-            type="button"
-            className="btn"
-            onClick={onExportSelectedPanel}
-            disabled={isExporting}
-            style={{ padding: '0 6px' }}
-            title={`Multi-plate .3MF project for Panel ${selectedIndex + 1} only`}
-          >
-            P{selectedIndex + 1} .3mf
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={onExportSelectedSvg}
-            disabled={isExporting}
-            style={{ padding: '0 6px' }}
-            title={`Smoothed 2D layered vector SVG for Panel ${selectedIndex + 1}`}
-          >
-            P{selectedIndex + 1} .svg
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={onExportAllZip}
-            disabled={isExporting}
-            style={{ padding: '0 6px' }}
-            title="Flat ZIP of individual per-segment .3MF files for manual slicer layout"
-          >
-            Flat .zip
-          </button>
-        </div>
-        <div className="export-format-note">
-          {panels.length > 1
-            ? 'Bundle .zip = 1 multi-plate .3MF/panel · Flat .zip = unbundled segment files'
-            : '.3MF = all plates in 1 project · Flat .zip = unbundled segment files'}
-        </div>
+        {moreFormatsOpen && !isExporting && (
+          <div className="export-more-tray">
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={onExportSelectedPanel}
+                disabled={isExporting}
+                style={{ padding: '0 6px' }}
+                title={`Multi-plate .3MF project for Panel ${selectedIndex + 1} only`}
+              >
+                P{selectedIndex + 1} .3mf
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={onExportSelectedSvg}
+                disabled={isExporting}
+                style={{ padding: '0 6px' }}
+                title={`Smoothed 2D layered vector SVG for Panel ${selectedIndex + 1}`}
+              >
+                P{selectedIndex + 1} .svg
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={onExportAllZip}
+                disabled={isExporting}
+                style={{ padding: '0 6px' }}
+                title="Flat ZIP of individual per-segment .3MF files for manual slicer layout"
+              >
+                Flat .zip
+              </button>
+            </div>
+            <div className="export-format-note">
+              {panels.length > 1
+                ? 'Bundle = 1 multi-plate .3MF/panel · Flat = unbundled segment files'
+                : '.3MF = all plates in 1 project · Flat = unbundled segment files'}
+            </div>
+          </div>
+        )}
         {!isExporting && (
           <StatusAlert status={statusNotice} onDismiss={onDismissStatus} style={{ marginTop: 6 }} />
         )}

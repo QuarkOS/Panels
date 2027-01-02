@@ -330,6 +330,20 @@
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
 }
 
+.btn-export-trigger {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: var(--text-light);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.btn-export-trigger:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #ffffff;
+}
+
 .btn-light {
   background: var(--glass-light);
   border-color: var(--border-light);
@@ -1813,6 +1827,7 @@ input[type='checkbox'] {
   border-radius: var(--radius-pill);
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid var(--border-dark);
   color: var(--text-muted);
@@ -1863,12 +1878,35 @@ input[type='checkbox'] {
 
 .inspector-export-footer {
   flex-shrink: 0;
-  padding: 14px 16px 15px;
+  padding: 12px 14px;
   background: var(--glass-dark-strong);
   backdrop-filter: blur(var(--blur-lg)) saturate(115%);
   -webkit-backdrop-filter: blur(var(--blur-lg)) saturate(115%);
   border-top: 1px solid var(--border-dark);
   box-shadow: var(--glass-highlight-dark);
+}
+
+.export-footer-row {
+  display: flex;
+  align-items: stretch;
+  gap: 7px;
+}
+
+.export-footer-primary {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.export-footer-more {
+  flex: 0 0 auto;
+  padding: 0 10px;
+  gap: 4px;
+}
+
+.export-more-tray {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-dark);
 }
 
 /* Section seam indicator across wall panels */

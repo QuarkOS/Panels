@@ -31,12 +31,86 @@ function getDefaultRadius(widthMm: number, heightMm: number): number {
   return Math.max(widthMm, heightMm) * 1.48;
 }
 
+interface ScaleZTarget {
+  scale: { z: number };
+}
+
+interface ScaleYTarget {
+  scale: { y: number };
+}
+
+interface ScalePosYTarget {
+  scale: { y: number };
+  position: { y: number };
+}
+
+interface PosYTarget {
+  position: { y: number };
+}
+
+export interface ExaggerationTransformTargets {
+  mode: 'face-down-back' | 'face-down-front' | 'face-up';
+  baseZ: number;
+  totalZ: number;
+  unscaledPocketDepth: number;
+  grid: PosYTarget;
+  slabMesh?: ScaleYTarget;
+  reliefMesh?: ScaleZTarget;
+  backMesh?: ScalePosYTarget;
+  pocketMeshes: ScalePosYTarget[];
+  seamMeshes: PosYTarget[];
+}
+
+export function applyExaggerationTransforms(
+  targets: ExaggerationTransformTargets,
+  exaggeration: number
+): void {
+  const isFaceDown = targets.mode !== 'face-up';
+  const slabThickness = Math.max(0.6, (isFaceDown ? targets.totalZ : targets.baseZ) * exaggeration);
+
+  if (targets.mode === 'face-down-back') {
+    if (targets.slabMesh) {
+      targets.slabMesh.scale.y = slabThickness;
+    }
+    const pocketDepth = Math.max(0.5, targets.unscaledPocketDepth * exaggeration);
+    for (const seamMesh of targets.seamMeshes) {
+      seamMesh.position.y = slabThickness / 2 + 0.18;
+    }
+    for (const pocketMesh of targets.pocketMeshes) {
+      pocketMesh.scale.y = pocketDepth;
+      pocketMesh.position.y = slabThickness / 2 - pocketDepth / 2 + 0.12;
+    }
+  } else if (targets.mode === 'face-down-front') {
+    if (targets.slabMesh) {
+      targets.slabMesh.scale.y = slabThickness;
+    }
+    for (const seamMesh of targets.seamMeshes) {
+      seamMesh.position.y = slabThickness / 2 + 0.1;
+    }
+  } else {
+    if (targets.reliefMesh) {
+      targets.reliefMesh.scale.z = exaggeration;
+    }
+    if (targets.backMesh) {
+      targets.backMesh.scale.y = slabThickness;
+      targets.backMesh.position.y = -slabThickness / 2;
+    }
+    const seamY = Math.max(slabThickness, targets.totalZ * exaggeration) + 0.15;
+    for (const seamMesh of targets.seamMeshes) {
+      seamMesh.position.y = seamY;
+    }
+  }
+
+  targets.grid.position.y = -slabThickness / 2 - 2;
+}
+
 interface ThreeRuntime {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   grid: THREE.GridHelper;
   panelGroup: THREE.Group | null;
+  exaggerationTargets: ExaggerationTransformTargets | null;
   contextLost: boolean;
   renderNow: () => void;
   scheduleRender: () => void;
@@ -58,6 +132,8 @@ export function Preview3D({
   const threeRef = useRef<ThreeRuntime | null>(null);
   const [showBack, setShowBack] = useState(false);
   const [exaggeration, setExaggeration] = useState(filament.orientation === 'face-down' ? 1.5 : 3.5);
+  const exaggerationRef = useRef(exaggeration);
+  exaggerationRef.current = exaggeration;
   const [webglError, setWebglError] = useState<string | null>(null);
   const [contextRestoreCount, setContextRestoreCount] = useState(0);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
@@ -138,6 +214,7 @@ export function Preview3D({
       camera,
       grid,
       panelGroup: null,
+      exaggerationTargets: null,
       contextLost: false,
       renderNow: () => {
         if (runtime.contextLost) return;
@@ -239,6 +316,7 @@ export function Preview3D({
         disposeObject3D(runtime.panelGroup);
         runtime.panelGroup = null;
       }
+      runtime.exaggerationTargets = null;
       scene.remove(grid);
       disposeObject3D(grid);
 
@@ -262,6 +340,7 @@ export function Preview3D({
       disposeObject3D(runtime.panelGroup);
       runtime.panelGroup = null;
     }
+    runtime.exaggerationTargets = null;
 
     // Only reset zoom radius when panel physical dimensions change
     if (
@@ -279,28 +358,32 @@ export function Preview3D({
     const baseZ = filament.baseLayers * filament.layerHeightMm;
     const lh = filament.layerHeightMm;
     const totalZ = panel.maxZMm;
-    const slabThickness = Math.max(0.6, (isFaceDown ? totalZ : baseZ) * exaggeration);
+    const unscaledPocketDepth =
+      getConnectorPocketDepthLayers(filament, layout.connectorPocketDepthMm) *
+      (filament.variableLayerHeights ? filament.backingLayerHeightMm : lh);
 
     const seamGeomData = computePreviewSeamGeometry(panel, filament, layout);
     const group = new THREE.Group();
+    const seamMeshes: THREE.Mesh[] = [];
+    const pocketMeshes: THREE.Mesh[] = [];
+    let slabMesh: THREE.Mesh | undefined;
+    let reliefMesh: THREE.Mesh | undefined;
+    let backMesh: THREE.Mesh | undefined;
+    let mode: ExaggerationTransformTargets['mode'];
 
     if (showBack && isFaceDown) {
+      mode = 'face-down-back';
       // Show back face (+Z in print space) with solid black backing & recessed connector pockets
-      const backGeom = new THREE.BoxGeometry(panel.widthMm, slabThickness, panel.heightMm);
+      const backGeom = new THREE.BoxGeometry(panel.widthMm, 1, panel.heightMm);
       const backMat = new THREE.MeshStandardMaterial({
         color: 0x1a1d24,
         roughness: 0.62,
         metalness: 0.1,
       });
-      group.add(new THREE.Mesh(backGeom, backMat));
+      slabMesh = new THREE.Mesh(backGeom, backMat);
+      group.add(slabMesh);
 
       if (seamGeomData.seams.length > 0) {
-        const pocketDepth = Math.max(
-          0.5,
-          getConnectorPocketDepthLayers(filament, layout.connectorPocketDepthMm) *
-            (filament.variableLayerHeights ? filament.backingLayerHeightMm : lh) *
-            exaggeration
-        );
         const seamMat = new THREE.MeshStandardMaterial({ color: 0xe4e4e7, roughness: 0.4 });
         const pocketMat = new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.9 });
 
@@ -308,28 +391,28 @@ export function Preview3D({
           if (seam.axis === 'horizontal') {
             const seamGeom = new THREE.BoxGeometry(panel.widthMm + 0.6, 0.35, 0.6);
             const seamMesh = new THREE.Mesh(seamGeom, seamMat);
-            seamMesh.position.set(0, slabThickness / 2 + 0.18, seam.backWorldCoord);
+            seamMesh.position.set(0, 0, seam.backWorldCoord);
+            seamMeshes.push(seamMesh);
             group.add(seamMesh);
           } else {
             const seamGeom = new THREE.BoxGeometry(0.6, 0.35, panel.heightMm + 0.6);
             const seamMesh = new THREE.Mesh(seamGeom, seamMat);
-            seamMesh.position.set(seam.backWorldCoord, slabThickness / 2 + 0.18, 0);
+            seamMesh.position.set(seam.backWorldCoord, 0, 0);
+            seamMeshes.push(seamMesh);
             group.add(seamMesh);
           }
         }
 
         for (const pocket of seamGeomData.pockets) {
-          const pocketGeom = new THREE.BoxGeometry(pocket.sizeX, pocketDepth, pocket.sizeZ);
+          const pocketGeom = new THREE.BoxGeometry(pocket.sizeX, 1, pocket.sizeZ);
           const pocketMesh = new THREE.Mesh(pocketGeom, pocketMat);
-          pocketMesh.position.set(
-            pocket.x,
-            slabThickness / 2 - pocketDepth / 2 + 0.12,
-            pocket.z
-          );
+          pocketMesh.position.set(pocket.x, 0, pocket.z);
+          pocketMeshes.push(pocketMesh);
           group.add(pocketMesh);
         }
       }
     } else if (isFaceDown) {
+      mode = 'face-down-front';
       // Smooth flat PEI front face with calibrated grayscale texture
       const texCanvas = document.createElement('canvas');
       texCanvas.width = panel.cols;
@@ -346,7 +429,7 @@ export function Preview3D({
       tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
       tex.needsUpdate = true;
 
-      const slabGeom = new THREE.BoxGeometry(panel.widthMm, slabThickness, panel.heightMm);
+      const slabGeom = new THREE.BoxGeometry(panel.widthMm, 1, panel.heightMm);
       const sideMat = new THREE.MeshStandardMaterial({ color: 0x16191f, roughness: 0.65 });
       const frontMat = new THREE.MeshStandardMaterial({
         map: tex,
@@ -354,7 +437,8 @@ export function Preview3D({
         metalness: 0.04,
       });
       const backMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.7 });
-      group.add(new THREE.Mesh(slabGeom, [sideMat, sideMat, frontMat, backMat, sideMat, sideMat]));
+      slabMesh = new THREE.Mesh(slabGeom, [sideMat, sideMat, frontMat, backMat, sideMat, sideMat]);
+      group.add(slabMesh);
 
       // Subtle 2D seam indicators on front if sectioned
       if (seamGeomData.seams.length > 0) {
@@ -363,18 +447,21 @@ export function Preview3D({
           if (seam.axis === 'horizontal') {
             const seamGeom = new THREE.BoxGeometry(panel.widthMm + 0.4, 0.25, 0.5);
             const seamMesh = new THREE.Mesh(seamGeom, seamMat);
-            seamMesh.position.set(0, slabThickness / 2 + 0.1, seam.frontWorldCoord);
+            seamMesh.position.set(0, 0, seam.frontWorldCoord);
+            seamMeshes.push(seamMesh);
             group.add(seamMesh);
           } else {
             const seamGeom = new THREE.BoxGeometry(0.5, 0.25, panel.heightMm + 0.4);
             const seamMesh = new THREE.Mesh(seamGeom, seamMat);
-            seamMesh.position.set(seam.frontWorldCoord, slabThickness / 2 + 0.1, 0);
+            seamMesh.position.set(seam.frontWorldCoord, 0, 0);
+            seamMeshes.push(seamMesh);
             group.add(seamMesh);
           }
         }
       }
     } else {
-      // Face-up relief mesh
+      mode = 'face-up';
+      // Face-up relief mesh built unscaled (exaggeration = 1) so depth slider only updates transforms
       const segX = Math.max(1, panel.cols - 1);
       const segY = Math.max(1, panel.rows - 1);
       const geom = new THREE.PlaneGeometry(panel.widthMm, panel.heightMm, segX, segY);
@@ -385,7 +472,7 @@ export function Preview3D({
         for (let c = 0; c < panel.cols; c++) {
           const idx = r * panel.cols + c;
           const step = panel.layerGrid[idx] ?? 0;
-          pos.setZ(idx, (baseZ + step * lh) * exaggeration);
+          pos.setZ(idx, baseZ + step * lh);
           const lum = curve[step] ?? 0;
           const cOff = idx * 3;
           colors[cOff] = lum;
@@ -396,44 +483,66 @@ export function Preview3D({
 
       geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       geom.computeVertexNormals();
-      const mesh = new THREE.Mesh(
+      reliefMesh = new THREE.Mesh(
         geom,
         new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.05 })
       );
-      mesh.rotation.x = -Math.PI / 2;
-      group.add(mesh);
+      reliefMesh.rotation.x = -Math.PI / 2;
+      group.add(reliefMesh);
 
-      const backMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(panel.widthMm, slabThickness, panel.heightMm),
+      backMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(panel.widthMm, 1, panel.heightMm),
         new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.72 })
       );
-      backMesh.position.y = -slabThickness / 2;
       group.add(backMesh);
 
       if (seamGeomData.seams.length > 0) {
         const seamMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.6 });
-        const seamY = Math.max(slabThickness, totalZ * exaggeration) + 0.15;
         for (const seam of seamGeomData.seams) {
           if (seam.axis === 'horizontal') {
             const seamGeom = new THREE.BoxGeometry(panel.widthMm + 0.4, 0.25, 0.5);
             const seamMesh = new THREE.Mesh(seamGeom, seamMat);
-            seamMesh.position.set(0, seamY, seam.frontWorldCoord);
+            seamMesh.position.set(0, 0, seam.frontWorldCoord);
+            seamMeshes.push(seamMesh);
             group.add(seamMesh);
           } else {
             const seamGeom = new THREE.BoxGeometry(0.5, 0.25, panel.heightMm + 0.4);
             const seamMesh = new THREE.Mesh(seamGeom, seamMat);
-            seamMesh.position.set(seam.frontWorldCoord, seamY, 0);
+            seamMesh.position.set(seam.frontWorldCoord, 0, 0);
+            seamMeshes.push(seamMesh);
             group.add(seamMesh);
           }
         }
       }
     }
 
-    grid.position.y = -slabThickness / 2 - 2;
+    const targets: ExaggerationTransformTargets = {
+      mode,
+      baseZ,
+      totalZ,
+      unscaledPocketDepth,
+      grid,
+      slabMesh,
+      reliefMesh,
+      backMesh,
+      pocketMeshes,
+      seamMeshes,
+    };
+
+    applyExaggerationTransforms(targets, exaggerationRef.current);
     scene.add(group);
     runtime.panelGroup = group;
+    runtime.exaggerationTargets = targets;
     runtime.renderNow();
-  }, [panel, filament, layout, isFaceDown, showBack, exaggeration, contextRestoreCount]);
+  }, [panel, filament, layout, isFaceDown, showBack, contextRestoreCount]);
+
+  // Transform-only depth exaggeration update (zero geometry/texture rebuilds)
+  useEffect(() => {
+    const runtime = threeRef.current;
+    if (!runtime?.exaggerationTargets) return;
+    applyExaggerationTransforms(runtime.exaggerationTargets, exaggeration);
+    runtime.scheduleRender();
+  }, [exaggeration]);
 
   const handleResetView = () => {
     orbitRef.current.theta = DEFAULT_THETA;
@@ -570,7 +679,6 @@ export function Preview3D({
             <span>Reset view</span>
           </button>
           <span className="relief-control-meta">{panel.cols}×{panel.rows} px</span>
-          <span className="relief-control-meta">{panel.maxZMm.toFixed(2)} mm thick</span>
         </div>
         <div className="relief-control" style={{ gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
