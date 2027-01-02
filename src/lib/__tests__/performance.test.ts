@@ -82,7 +82,7 @@ describe('Performance optimization parity & correctness', () => {
     for (let i = 0; i < bigPayload.length; i++) {
       bigPayload[i] = (i * 31 + (i >> 7)) & 0xff;
     }
-    const textPayload = 'PanelForge fastZip UTF-8 check — 3MF & ZIP parity\n'.repeat(200);
+    const textPayload = 'Panel fastZip UTF-8 check — 3MF & ZIP parity\n'.repeat(200);
 
     const blob = await buildFastZipBlob([
       { name: 'nested/large.bin', data: bigPayload, compress: true },
@@ -270,7 +270,7 @@ describe('Performance optimization parity & correctness', () => {
   it('pipelined prepareFastZipEntry + assembleFastZipBlob matches buildFastZipBlob output', async () => {
     const rawBin = new Uint8Array(64 * 1024);
     for (let i = 0; i < rawBin.length; i++) rawBin[i] = (i * 19 + (i >> 5)) & 0xff;
-    const text = 'PanelForge pipelined ZIP entry check\n'.repeat(150);
+    const text = 'Panel pipelined ZIP entry check\n'.repeat(150);
 
     const prepared = await Promise.all([
       prepareFastZipEntry({ name: 'a.bin', data: rawBin, compress: true }),

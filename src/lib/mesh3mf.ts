@@ -4673,7 +4673,7 @@ export async function buildMultiPlateProject3mf(
   const blob = await generateMultiMaterial3mfBlob(
     allGroups,
     {
-      title: `PanelForge (${plateCount} plates)`,
+      title: `Panel (${plateCount} plates)`,
       orientation: filament.orientation,
       layerHeightMm: filament.layerHeightMm,
       initialLayerHeightMm: filament.initialLayerHeightMm,
@@ -4705,8 +4705,8 @@ export function buildPrintInstructions(
   const isFaceDown = filament.orientation === 'face-down';
 
   const lines: string[] = [
-    'PANELFORGE — BAMBU STUDIO MULTI-COLOR SMOOTH-CONTOUR .3MF INSTRUCTIONS',
-    '======================================================================',
+    'PANEL — BAMBU STUDIO MULTI-COLOR SMOOTH-CONTOUR .3MF INSTRUCTIONS',
+    '=================================================================',
     '',
     `ORIENTATION: ${isFaceDown ? 'FACE-DOWN (SMOOTH PEI FRONT)' : 'FACE-UP (CONTOURED RELIEF)'}`,
     `  Initial layer height:     ${schedule.initialLayerHeightMm.toFixed(2)} mm (locked in .3mf project_settings)`,
@@ -4802,7 +4802,7 @@ export function buildAllPanelsZipMetadata(
     isThreeColor: paletteUsesGray(filament),
   });
   return {
-    title: 'PanelForge Panel',
+    title: 'Panel',
     orientation: filament.orientation,
     layerHeightMm: filament.layerHeightMm,
     initialLayerHeightMm: filament.initialLayerHeightMm,
@@ -4857,7 +4857,7 @@ export async function buildAllZipConnectorEntry(
     }
     const tabsBlob = await generateMultiMaterial3mfBlob(tabGroups, {
       ...metadata,
-      title: 'PanelForge Hooked Split Tabs',
+      title: 'Panel Hooked Split Tabs',
       useGrayFilament: false,
     });
     return { name: 'connector_tabs.3mf', data: tabsBlob, compress: false };
@@ -4879,7 +4879,7 @@ export async function buildAllZipConnectorEntry(
     }
     const tabsBlob = await generateMultiMaterial3mfBlob(tabGroups, {
       ...metadata,
-      title: 'PanelForge Rigid Dovetail Tabs',
+      title: 'Panel Rigid Dovetail Tabs',
       useGrayFilament: false,
     });
     return { name: 'connector_tabs.3mf', data: tabsBlob, compress: false };
@@ -4903,7 +4903,7 @@ export async function buildAllZipConnectorEntry(
   }
   const keysBlob = await generateMultiMaterial3mfBlob(keyGroups, {
     ...metadata,
-    title: 'PanelForge Connector Keys',
+    title: 'Panel Connector Keys',
     useGrayFilament: false,
   });
   return { name: 'connector_keys.3mf', data: keysBlob, compress: false };
@@ -5535,8 +5535,8 @@ export async function buildTabConnectorTestCoupon3mf(
     layout,
     filament,
     bossExtraLayers: couponGeom.bossExtraLayers,
-    title: 'PanelForge Tab Connector Test Coupon (Hook + Dovetail, 0.10/0.18/0.25)',
-    filename: 'panelforge_tab_connector_test_coupon.3mf',
+    title: 'Panel Tab Connector Test Coupon (Hook + Dovetail, 0.10/0.18/0.25)',
+    filename: 'panel_tab_connector_test_coupon.3mf',
     rowPitch: 39.2,
     singlePlateName: 'Tab_Connector_Coupon',
     multiPlatePrefix: 'Tab_Coupon_Plate_',
@@ -5601,8 +5601,8 @@ export async function buildConnectorTestCoupon3mf(
     layout,
     filament,
     bossExtraLayers: couponGeom.bossExtraLayers,
-    title: 'PanelForge Snap-Latch Test Coupon (0 & +0.05 mm, L/M/H)',
-    filename: 'panelforge_connector_test_coupon.3mf',
+    title: 'Panel Snap-Latch Test Coupon (0 & +0.05 mm, L/M/H)',
+    filename: 'panel_connector_test_coupon.3mf',
     rowPitch: 38.5,
     singlePlateName: 'Connector_Test_Coupon',
     multiPlatePrefix: 'Coupon_Plate_',

@@ -401,7 +401,7 @@ export async function runExportJob(
       return {
         buffer,
         mimeType: blob.type || 'application/zip',
-        filename: `panelforge_${req.panels.length}_panels_${req.filament.orientation}.zip`,
+        filename: `panel_${req.panels.length}_panels_${req.filament.orientation}.zip`,
         message: `Exported ${totalFiles} file${totalFiles === 1 ? '' : 's'}${
           totalKeys > 0 ? ` + ${totalKeys} keys` : ''
         }`,
@@ -473,7 +473,7 @@ export async function runExportJob(
     return {
       buffer,
       mimeType: zipBlob.type || 'application/zip',
-      filename: `panelforge_${totalPanels}_characters.zip`,
+      filename: `panel_${totalPanels}_characters.zip`,
       message: `Exported ${totalPanels}× multi-plate .3MF files (.zip)`,
     };
   } finally {

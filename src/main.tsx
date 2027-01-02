@@ -16,7 +16,7 @@ function Root() {
       fallback={({ reset }) => (
         <ErrorFallbackCard
           variant="root"
-          title="PanelForge ran into an unexpected error"
+          title="Panel ran into an unexpected error"
           description="Something went wrong while rendering the studio. You can reload the page or reset back to the sample project."
           primaryLabel="Reload App"
           onPrimary={() => window.location.reload()}

@@ -423,7 +423,7 @@ export function CalibrationModal({
           },
         ],
         {
-          title: `PanelForge Calibration Swatch (${fgMeta.label} on ${bgMeta.label})`,
+          title: `Panel Calibration Swatch (${fgMeta.label} on ${bgMeta.label})`,
           orientation: draftFilament.orientation,
           layerHeightMm: draftFilament.layerHeightMm,
           initialLayerHeightMm: draftFilament.initialLayerHeightMm,
@@ -440,7 +440,7 @@ export function CalibrationModal({
       );
       downloadBlob(
         blob,
-        `panelforge_calibration_${foreground}-on-${background}_${draftFilament.orientation}_${draftFilament.initialLayerHeightMm}mm${draftFilament.variableLayerHeights ? '_var' : ''}.3mf`
+        `panel_calibration_${foreground}-on-${background}_${draftFilament.orientation}_${draftFilament.initialLayerHeightMm}mm${draftFilament.variableLayerHeights ? '_var' : ''}.3mf`
       );
       setStatusNotice({
         severity: 'success',
@@ -665,7 +665,7 @@ export function CalibrationModal({
       const safeName = profile.name.toLowerCase().replace(/[^a-z0-9-_]+/g, '_') || 'palette';
       downloadBlob(
         new Blob([json], { type: 'application/json;charset=utf-8' }),
-        `panelforge_palette_${safeName}.json`
+        `panel_palette_${safeName}.json`
       );
       setStatusNotice({ severity: 'success', message: `Exported "${profile.name}" to JSON.` });
     } catch (err) {

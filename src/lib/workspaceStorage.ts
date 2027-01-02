@@ -6,7 +6,8 @@ import {
   type ToneConfig,
 } from '../types';
 
-const WORKSPACE_DB_NAME = 'panelforge_workspace_v1';
+const WORKSPACE_DB_NAME = 'panel_workspace_v1';
+const LEGACY_WORKSPACE_DB_NAME = 'panelforge_workspace_v1';
 const WORKSPACE_DB_VERSION = 1;
 const WORKSPACE_STORE_NAME = 'drafts';
 const ACTIVE_DRAFT_KEY = 'active';
@@ -135,7 +136,7 @@ function getIndexedDB(): IDBFactory | null {
   }
 }
 
-function openWorkspaceDb(): Promise<IDBDatabase> {
+function openWorkspaceDb(dbName: string = WORKSPACE_DB_NAME): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const idb = getIndexedDB();
     if (!idb) {
@@ -145,7 +146,7 @@ function openWorkspaceDb(): Promise<IDBDatabase> {
 
     let req: IDBOpenDBRequest;
     try {
-      req = idb.open(WORKSPACE_DB_NAME, WORKSPACE_DB_VERSION);
+      req = idb.open(dbName, WORKSPACE_DB_VERSION);
     } catch (err) {
       reject(err instanceof Error ? err : new Error('Failed to open IndexedDB.'));
       return;
@@ -272,10 +273,21 @@ export function normalizePersistedDraft(raw: unknown): PersistedWorkspaceDraft |
   };
 }
 
-export async function loadWorkspaceDraft(): Promise<StorageResult<PersistedWorkspaceDraft | null>> {
+async function legacyWorkspaceDbMayExist(idb: IDBFactory): Promise<boolean> {
+  if (typeof idb.databases !== 'function') return true;
+  try {
+    const dbs = await idb.databases();
+    if (!Array.isArray(dbs)) return true;
+    return dbs.some((info) => info.name === LEGACY_WORKSPACE_DB_NAME);
+  } catch {
+    return true;
+  }
+}
+
+async function readDraftFromDb(dbName: string): Promise<PersistedWorkspaceDraft | null> {
   let db: IDBDatabase | null = null;
   try {
-    db = await openWorkspaceDb();
+    db = await openWorkspaceDb(dbName);
     const record = await new Promise<unknown>((resolve, reject) => {
       const tx = db!.transaction(WORKSPACE_STORE_NAME, 'readonly');
       const store = tx.objectStore(WORKSPACE_STORE_NAME);
@@ -284,23 +296,16 @@ export async function loadWorkspaceDraft(): Promise<StorageResult<PersistedWorks
       req.onerror = () => reject(req.error ?? new Error('Failed to read workspace draft.'));
       tx.onabort = () => reject(tx.error ?? new Error('Workspace draft read aborted.'));
     });
-    return { ok: true, data: normalizePersistedDraft(record) };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'IndexedDB storage is unavailable.',
-    };
+    return normalizePersistedDraft(record);
   } finally {
     db?.close();
   }
 }
 
-export async function saveWorkspaceDraft(
-  draft: PersistedWorkspaceDraft
-): Promise<StorageResult<void>> {
+async function writeDraftToDb(dbName: string, draft: PersistedWorkspaceDraft): Promise<void> {
   let db: IDBDatabase | null = null;
   try {
-    db = await openWorkspaceDb();
+    db = await openWorkspaceDb(dbName);
     await new Promise<void>((resolve, reject) => {
       const tx = db!.transaction(WORKSPACE_STORE_NAME, 'readwrite');
       const store = tx.objectStore(WORKSPACE_STORE_NAME);
@@ -310,21 +315,15 @@ export async function saveWorkspaceDraft(
       tx.onerror = () => reject(tx.error ?? new Error('Workspace draft transaction failed.'));
       tx.onabort = () => reject(tx.error ?? new Error('Workspace draft write aborted.'));
     });
-    return { ok: true, data: undefined };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Could not save workspace to IndexedDB.',
-    };
   } finally {
     db?.close();
   }
 }
 
-export async function clearWorkspaceDraft(): Promise<StorageResult<void>> {
+async function deleteDraftFromDb(dbName: string): Promise<void> {
   let db: IDBDatabase | null = null;
   try {
-    db = await openWorkspaceDb();
+    db = await openWorkspaceDb(dbName);
     await new Promise<void>((resolve, reject) => {
       const tx = db!.transaction(WORKSPACE_STORE_NAME, 'readwrite');
       const store = tx.objectStore(WORKSPACE_STORE_NAME);
@@ -334,13 +333,75 @@ export async function clearWorkspaceDraft(): Promise<StorageResult<void>> {
       tx.onerror = () => reject(tx.error ?? new Error('Workspace draft clear failed.'));
       tx.onabort = () => reject(tx.error ?? new Error('Workspace draft clear aborted.'));
     });
+  } finally {
+    db?.close();
+  }
+}
+
+export async function loadWorkspaceDraft(): Promise<StorageResult<PersistedWorkspaceDraft | null>> {
+  try {
+    const current = await readDraftFromDb(WORKSPACE_DB_NAME);
+    if (current) {
+      return { ok: true, data: current };
+    }
+
+    const idb = getIndexedDB();
+    if (idb && (await legacyWorkspaceDbMayExist(idb))) {
+      try {
+        const legacy = await readDraftFromDb(LEGACY_WORKSPACE_DB_NAME);
+        if (legacy) {
+          try {
+            await writeDraftToDb(WORKSPACE_DB_NAME, legacy);
+            await deleteDraftFromDb(LEGACY_WORKSPACE_DB_NAME);
+          } catch {
+            // Keep legacy draft intact if migration write fails
+          }
+          return { ok: true, data: legacy };
+        }
+      } catch {
+        // Ignore legacy DB read errors when primary DB succeeded cleanly
+      }
+    }
+
+    return { ok: true, data: null };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'IndexedDB storage is unavailable.',
+    };
+  }
+}
+
+export async function saveWorkspaceDraft(
+  draft: PersistedWorkspaceDraft
+): Promise<StorageResult<void>> {
+  try {
+    await writeDraftToDb(WORKSPACE_DB_NAME, draft);
+    return { ok: true, data: undefined };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not save workspace to IndexedDB.',
+    };
+  }
+}
+
+export async function clearWorkspaceDraft(): Promise<StorageResult<void>> {
+  try {
+    await deleteDraftFromDb(WORKSPACE_DB_NAME);
+    const idb = getIndexedDB();
+    if (idb && (await legacyWorkspaceDbMayExist(idb))) {
+      try {
+        await deleteDraftFromDb(LEGACY_WORKSPACE_DB_NAME);
+      } catch {
+        // Ignore legacy cleanup errors
+      }
+    }
     return { ok: true, data: undefined };
   } catch (err) {
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Could not clear workspace in IndexedDB.',
     };
-  } finally {
-    db?.close();
   }
 }

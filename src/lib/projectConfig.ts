@@ -472,7 +472,7 @@ function validateTone(raw: unknown): ToneConfig {
 }
 
 /**
- * Validate a parsed unknown value as a PanelForge ProjectConfigFile.
+ * Validate a parsed unknown value as a Panel ProjectConfigFile.
  */
 export function validateProjectConfig(parsed: unknown): ProjectConfigFile {
   if (!isPlainObject(parsed)) {
@@ -609,7 +609,7 @@ export function buildProjectConfigJson(
 }
 
 /**
- * Parse and validate an imported PanelForge JSON config string.
+ * Parse and validate an imported Panel JSON config string.
  */
 export function parseProjectConfig(jsonText: string): ProjectConfigFile {
   let parsed: unknown;

@@ -244,4 +244,99 @@ describe('workspaceStorage', () => {
     // Missing artworkBlob falls back to usingSampleArt = true
     expect(normalized!.usingSampleArt).toBe(true);
   });
+
+  it('migrates an existing draft from the legacy panelforge_workspace_v1 IndexedDB database', async () => {
+    const dbs = new Map<string, Map<string, unknown>>();
+    const getStore = (name: string) => {
+      let s = dbs.get(name);
+      if (!s) {
+        s = new Map<string, unknown>();
+        dbs.set(name, s);
+      }
+      return s;
+    };
+
+    const legacyDraft: PersistedWorkspaceDraft = {
+      version: 1,
+      savedAt: 1700000001000,
+      layout: SAMPLE_LAYOUT,
+      panels: SAMPLE_PANELS,
+      filament: SAMPLE_FILAMENT,
+      tone: SAMPLE_TONE,
+      usingSampleArt: true,
+      artworkBlob: null,
+    };
+    getStore('panelforge_workspace_v1').set('active', legacyDraft);
+
+    const mockIDB = {
+      databases: async () => Array.from(dbs.keys()).map((name) => ({ name, version: 1 })),
+      open: (name: string) => {
+        const req: Record<string, unknown> = {};
+        queueMicrotask(() => {
+          const storeData = getStore(name);
+          const db = {
+            objectStoreNames: { contains: () => true },
+            createObjectStore: () => ({}),
+            close: () => {},
+            transaction: () => {
+              const tx: Record<string, unknown> = {
+                objectStore: () => ({
+                  get: (key: string) => {
+                    const getReq: Record<string, unknown> = {};
+                    queueMicrotask(() => {
+                      getReq.result = storeData.get(key);
+                      (getReq.onsuccess as (() => void) | undefined)?.();
+                    });
+                    return getReq;
+                  },
+                  put: (value: unknown, key: string) => {
+                    const putReq: Record<string, unknown> = {};
+                    queueMicrotask(() => {
+                      storeData.set(key, value);
+                      (tx.oncomplete as (() => void) | undefined)?.();
+                    });
+                    return putReq;
+                  },
+                  delete: (key: string) => {
+                    const delReq: Record<string, unknown> = {};
+                    queueMicrotask(() => {
+                      storeData.delete(key);
+                      (tx.oncomplete as (() => void) | undefined)?.();
+                    });
+                    return delReq;
+                  },
+                }),
+              };
+              return tx;
+            },
+          };
+          req.result = db;
+          (req.onsuccess as (() => void) | undefined)?.();
+        });
+        return req;
+      },
+    };
+
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: mockIDB,
+      configurable: true,
+      writable: true,
+    });
+
+    const loaded = await loadWorkspaceDraft();
+    expect(loaded.ok).toBe(true);
+    if (loaded.ok) {
+      expect(loaded.data).not.toBeNull();
+      expect(loaded.data!.savedAt).toBe(1700000001000);
+    }
+    expect(dbs.get('panel_workspace_v1')?.has('active')).toBe(true);
+    expect(dbs.get('panelforge_workspace_v1')?.has('active')).toBe(false);
+
+    // Clearing removes drafts from both primary and legacy databases
+    getStore('panelforge_workspace_v1').set('active', legacyDraft);
+    const cleared = await clearWorkspaceDraft();
+    expect(cleared.ok).toBe(true);
+    expect(dbs.get('panel_workspace_v1')?.has('active')).toBe(false);
+    expect(dbs.get('panelforge_workspace_v1')?.has('active')).toBe(false);
+  });
 });

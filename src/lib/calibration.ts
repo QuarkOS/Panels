@@ -34,7 +34,8 @@ export const FILAMENT_PRESETS: FilamentPreset[] = [
   },
 ];
 
-const STORAGE_KEY = 'panelforge_calibration_profile_v1';
+const STORAGE_KEY = 'panel_calibration_profile_v1';
+const LEGACY_STORAGE_KEY = 'panelforge_calibration_profile_v1';
 
 /** Convert linear reflectance [0..1] to sRGB [0..1]. */
 export function linearToSrgb(lin: number): number {
@@ -730,18 +731,33 @@ export function samplePhotoWithA4Reference(
 export function saveCalibrationProfile(profile: CalibrationProfile): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
     // Ignore storage quota errors
   }
 }
 
-/** Load calibrated profile from localStorage. */
+/** Load calibrated profile from localStorage (migrating legacy key if present). */
 export function loadCalibrationProfile(): CalibrationProfile | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as CalibrationProfile;
+    if (raw !== null) {
+      const parsed = JSON.parse(raw) as CalibrationProfile;
+      if (!parsed || !Array.isArray(parsed.measuredSteps)) return null;
+      return parsed;
+    }
+
+    const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (!legacyRaw) return null;
+    const parsed = JSON.parse(legacyRaw) as CalibrationProfile;
     if (!parsed || !Array.isArray(parsed.measuredSteps)) return null;
+
+    try {
+      localStorage.setItem(STORAGE_KEY, legacyRaw);
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    } catch {
+      // Ignore storage quota errors; legacy key remains intact as fallback
+    }
     return parsed;
   } catch {
     return null;
@@ -752,24 +768,39 @@ export function loadCalibrationProfile(): CalibrationProfile | null {
 export function clearCalibrationProfile(): void {
   try {
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
     // Ignore
   }
 }
 
-const SAVED_PALETTES_KEY = 'panelforge_saved_palettes_v1';
+const SAVED_PALETTES_KEY = 'panel_saved_palettes_v1';
+const LEGACY_SAVED_PALETTES_KEY = 'panelforge_saved_palettes_v1';
+const PALETTE_KIND = 'panel-palette';
+const LEGACY_PALETTE_KIND = 'panelforge-palette';
 
-/** Load all named saved palettes from localStorage. */
+/** Load all named saved palettes from localStorage (migrating legacy key if present). */
 export function loadSavedPalettes(): CalibrationProfile[] {
   try {
     const raw = localStorage.getItem(SAVED_PALETTES_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
+    const isLegacy = raw === null;
+    const effectiveRaw = isLegacy ? localStorage.getItem(LEGACY_SAVED_PALETTES_KEY) : raw;
+    if (!effectiveRaw) return [];
+    const parsed = JSON.parse(effectiveRaw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
+    const valid = parsed.filter(
       (item): item is CalibrationProfile =>
         Boolean(item && typeof item.name === 'string' && Array.isArray(item.measuredSteps))
     );
+    if (isLegacy) {
+      try {
+        localStorage.setItem(SAVED_PALETTES_KEY, JSON.stringify(valid));
+        localStorage.removeItem(LEGACY_SAVED_PALETTES_KEY);
+      } catch {
+        // Ignore storage quota errors; legacy key remains intact as fallback
+      }
+    }
+    return valid;
   } catch {
     return [];
   }
@@ -782,6 +813,7 @@ export function upsertSavedPalette(profile: CalibrationProfile): CalibrationProf
   const next = [profile, ...existing];
   try {
     localStorage.setItem(SAVED_PALETTES_KEY, JSON.stringify(next));
+    localStorage.removeItem(LEGACY_SAVED_PALETTES_KEY);
   } catch {
     // Ignore storage quota errors
   }
@@ -794,6 +826,7 @@ export function deleteSavedPalette(name: string): CalibrationProfile[] {
   const next = loadSavedPalettes().filter((p) => p.name.trim().toLowerCase() !== key);
   try {
     localStorage.setItem(SAVED_PALETTES_KEY, JSON.stringify(next));
+    localStorage.removeItem(LEGACY_SAVED_PALETTES_KEY);
   } catch {
     // Ignore storage quota errors
   }
@@ -805,7 +838,7 @@ export function buildPaletteJson(profile: CalibrationProfile): string {
   return JSON.stringify(
     {
       version: 1,
-      kind: 'panelforge-palette',
+      kind: PALETTE_KIND,
       profile,
     },
     null,
@@ -885,8 +918,9 @@ export function parsePaletteJson(jsonText: string): CalibrationProfile {
     throw new Error('Invalid palette format.');
   }
   const obj = parsed as { kind?: unknown; profile?: unknown };
-  const rawCandidate =
-    obj.kind === 'panelforge-palette' && obj.profile !== undefined ? obj.profile : parsed;
+  const isPaletteEnvelope =
+    (obj.kind === PALETTE_KIND || obj.kind === LEGACY_PALETTE_KIND) && obj.profile !== undefined;
+  const rawCandidate = isPaletteEnvelope ? obj.profile : parsed;
   if (!isPlainPaletteObject(rawCandidate)) {
     throw new Error('Invalid palette profile object.');
   }
