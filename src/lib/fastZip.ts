@@ -143,18 +143,27 @@ async function deflateRawNativeChunks(raw: Uint8Array): Promise<{ chunks: Uint8A
   const cs = new CompressionStream('deflate-raw');
   const writer = cs.writable.getWriter();
   const writePromise = writer.write(raw as Uint8Array<ArrayBuffer>).then(() => writer.close());
+  // Observe rejections early so an error during reader.read() never leaves an unhandled rejection
+  writePromise.catch(() => undefined);
 
   const reader = cs.readable.getReader();
   const chunks: Uint8Array[] = [];
   let totalLen = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    totalLen += value.byteLength;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      totalLen += value.byteLength;
+    }
+    await writePromise;
+    return { chunks, totalLen };
+  } catch (err) {
+    await reader.cancel().catch(() => undefined);
+    await writer.abort(err).catch(() => undefined);
+    await writePromise.catch(() => undefined);
+    throw err;
   }
-  await writePromise;
-  return { chunks, totalLen };
 }
 
 async function toUint8Array(data: Uint8Array | string | Blob): Promise<Uint8Array> {
@@ -238,7 +247,15 @@ export async function assembleFastZipBlob(prepared: PreparedFastZipEntry[]): Pro
     return zip.generateAsync({ type: 'blob' });
   }
 
+  const MAX_ZIP32_ENTRIES = 0xffff;
+  const MAX_ZIP32_NAME_BYTES = 0xffff;
+  const MAX_ZIP32_SIZE = 0xffffffff;
+
   const count = prepared.length;
+  if (count > MAX_ZIP32_ENTRIES) {
+    throw new RangeError(`ZIP archive entry count (${count}) exceeds ZIP32 limit of ${MAX_ZIP32_ENTRIES}.`);
+  }
+
   const localOffsets = new Uint32Array(count);
   let cdTotal = 0;
   let offset = 0;
@@ -248,6 +265,17 @@ export async function assembleFastZipBlob(prepared: PreparedFastZipEntry[]): Pro
   for (let i = 0; i < count; i++) {
     const item = prepared[i];
     const nameLen = item.nameBytes.byteLength;
+    if (nameLen > MAX_ZIP32_NAME_BYTES) {
+      throw new RangeError(
+        `ZIP entry filename length (${nameLen} bytes) exceeds ZIP32 limit of ${MAX_ZIP32_NAME_BYTES}.`
+      );
+    }
+    if (item.compressedSize > MAX_ZIP32_SIZE || item.uncompressedSize > MAX_ZIP32_SIZE) {
+      throw new RangeError('ZIP entry size exceeds ZIP32 4 GiB limit.');
+    }
+    if (offset > MAX_ZIP32_SIZE) {
+      throw new RangeError('ZIP archive offset exceeds ZIP32 4 GiB limit.');
+    }
     localOffsets[i] = offset;
 
     const header = new Uint8Array(30 + nameLen);
@@ -272,6 +300,13 @@ export async function assembleFastZipBlob(prepared: PreparedFastZipEntry[]): Pro
 
     offset += 30 + nameLen + item.compressedSize;
     cdTotal += 46 + nameLen;
+    if (
+      offset > MAX_ZIP32_SIZE ||
+      cdTotal > MAX_ZIP32_SIZE ||
+      offset + cdTotal + 22 > MAX_ZIP32_SIZE
+    ) {
+      throw new RangeError('ZIP archive size exceeds ZIP32 4 GiB limit.');
+    }
   }
 
   // Write central directory + End of Central Directory record into one compact tail buffer
