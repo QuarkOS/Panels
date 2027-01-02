@@ -13,6 +13,7 @@ Package {
             "mesh_result_counts"
             "mesh_result_copy"
             "mesh_result_free"
+            "serialize_mesh_xml_body"
         ]
     }
 }

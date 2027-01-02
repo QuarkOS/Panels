@@ -2,7 +2,7 @@ import type { ExportObjectGroup, ExportProgress, ProcessedPanel } from '../types
 import { getTotalDetailLayers } from '../lib/calibration';
 import { processPanel, processPanelFromImageData } from '../lib/imageProcessor';
 import {
-  assembleFastZipBlob,
+  assembleFastZipBytes,
   prepareFastZipEntry,
   type PreparedFastZipEntry,
 } from '../lib/fastZip';
@@ -10,12 +10,12 @@ import {
   buildAllPanelsZipMetadata,
   buildAllZipConnectorEntry,
   buildConnectorTestCoupon3mf,
-  buildMultiPlateProject3mf,
+  buildMultiPlateProject3mfBytes,
   buildPanelMultiMaterialParts,
   buildPrintInstructions,
   computeContentAwareSeamCuts,
   computePanelSections,
-  generateMultiMaterial3mfBlob,
+  generateMultiMaterial3mfBytes,
   isConnectorEnabled,
 } from '../lib/mesh3mf';
 import { buildLayeredSvgString } from '../lib/vectorize';
@@ -226,16 +226,15 @@ async function packageSinglePanelMultiPlate3mf(
     stage,
     percent: 92,
   });
-  const { blob, plateCount } = await buildMultiPlateProject3mf(
+  const { bytes, plateCount } = await buildMultiPlateProject3mfBytes(
     proj.segments,
     req.layout,
     req.filament,
     proj.keyCount
   );
-  const buffer = await blob.arrayBuffer();
   return {
-    buffer,
-    mimeType: blob.type || 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml',
+    buffer: bytes.buffer,
+    mimeType: 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml',
     filename: `${proj.name}_${plateCount}plates.3mf`,
     message: formatMessage(plateCount),
   };
@@ -353,14 +352,14 @@ export async function runExportJob(
         });
         const segMetadata = buildAllPanelsZipMetadata(req.layout, req.filament, proj.keyCount > 0);
         for (const seg of proj.segments) {
-          const segBlob = await generateMultiMaterial3mfBlob([seg], {
+          const segBytes = await generateMultiMaterial3mfBytes([seg], {
             ...segMetadata,
             title: seg.name,
           });
           prepared.push(
             await prepareFastZipEntry({
               name: `${seg.name}.3mf`,
-              data: segBlob,
+              data: segBytes,
               compress: false,
             })
           );
@@ -396,11 +395,10 @@ export async function runExportJob(
           compress: true,
         })
       );
-      const blob = await assembleFastZipBlob(prepared);
-      const buffer = await blob.arrayBuffer();
+      const zipBytes = await assembleFastZipBytes(prepared);
       return {
-        buffer,
-        mimeType: blob.type || 'application/zip',
+        buffer: zipBytes.buffer,
+        mimeType: 'application/zip',
         filename: `panel_${req.panels.length}_panels_${req.filament.orientation}.zip`,
         message: `Exported ${totalFiles} file${totalFiles === 1 ? '' : 's'}${
           totalKeys > 0 ? ` + ${totalKeys} keys` : ''
@@ -424,6 +422,8 @@ export async function runExportJob(
     const panelSpanPct = 92 / Math.max(1, totalPanels);
     const prepared: PreparedFastZipEntry[] = [];
     let totalKeys = 0;
+    // Bounded 1-panel pipeline: overlap panel i's background DEFLATE threads with panel i+1's meshing
+    let pendingPanelPkg: Promise<PreparedFastZipEntry> | null = null;
     for (let i = 0; i < totalPanels; i++) {
       const proj = buildPanelProjectInWorker(req, i, i, totalPanels, emitProgress);
       const panelStartPct = (i / Math.max(1, totalPanels)) * 92;
@@ -435,22 +435,30 @@ export async function runExportJob(
         stage: `Packaging P${i + 1}/${totalPanels} multi-plate .3MF...`,
         percent: clampPercent(panelStartPct + panelSpanPct * 0.9),
       });
-      const { blob } = await buildMultiPlateProject3mf(
+      if (pendingPanelPkg) {
+        prepared.push(await pendingPanelPkg);
+      }
+      const pkgPromise = buildMultiPlateProject3mfBytes(
         proj.segments,
         req.layout,
         req.filament,
         proj.keyCount
       );
-      prepared.push(
-        await prepareFastZipEntry({
-          name: `${proj.name}.3mf`,
-          data: blob,
+      // XML serialization & background deflate dispatch already ran synchronously inside
+      // buildMultiPlateProject3mfBytes; release raw MeshData typed arrays immediately.
+      proj.segments.length = 0;
+      const entryName = `${proj.name}.3mf`;
+      pendingPanelPkg = pkgPromise.then(({ bytes }) =>
+        prepareFastZipEntry({
+          name: entryName,
+          data: bytes,
           compress: false, // Already DEFLATE-compressed .3mf
         })
       );
       totalKeys += proj.keyCount;
-      // Release raw MeshData typed arrays before meshing the next panel
-      proj.segments.length = 0;
+    }
+    if (pendingPanelPkg) {
+      prepared.push(await pendingPanelPkg);
     }
 
     emitProgress({
@@ -468,11 +476,10 @@ export async function runExportJob(
         compress: true,
       })
     );
-    const zipBlob = await assembleFastZipBlob(prepared);
-    const buffer = await zipBlob.arrayBuffer();
+    const zipBytes = await assembleFastZipBytes(prepared);
     return {
-      buffer,
-      mimeType: zipBlob.type || 'application/zip',
+      buffer: zipBytes.buffer,
+      mimeType: 'application/zip',
       filename: `panel_${totalPanels}_characters.zip`,
       message: `Exported ${totalPanels}× multi-plate .3MF files (.zip)`,
     };

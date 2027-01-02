@@ -47,8 +47,6 @@ import {
 } from './lib/workspaceStorage';
 import { TopBar, type SaveStatus } from './components/TopBar';
 import { ActionToast, type ToastNotice } from './components/ActionToast';
-import { AiPromptModal } from './components/AiPromptModal';
-import { GuideModal } from './components/GuideModal';
 import { WallCanvas } from './components/WallCanvas';
 import { Inspector, type StaggerPresetId } from './components/Inspector';
 import { ErrorBoundary, ErrorFallbackCard } from './components/ErrorBoundary';
@@ -56,6 +54,12 @@ import './App.css';
 
 const CalibrationModal = lazy(() =>
   import('./components/CalibrationModal').then((m) => ({ default: m.CalibrationModal }))
+);
+const GuideModal = lazy(() =>
+  import('./components/GuideModal').then((m) => ({ default: m.GuideModal }))
+);
+const AiPromptModal = lazy(() =>
+  import('./components/AiPromptModal').then((m) => ({ default: m.AiPromptModal }))
 );
 
 function getErrorMessage(err: unknown, fallback: string): string {
@@ -247,6 +251,9 @@ function App() {
   const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
   const [activeDragPanelId, setActiveDragPanelId] = useState<number | null>(null);
+  const [isKeyboardStaggering, setIsKeyboardStaggering] = useState(false);
+  const kbStaggerTimerRef = useRef<number | null>(null);
+  const lastProcessedPanelsRef = useRef<ReturnType<PanelPreviewCache['getProcessedPanels']> | null>(null);
 
   const filamentRef = useRef(filament);
   filamentRef.current = filament;
@@ -293,6 +300,9 @@ function App() {
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
+      }
+      if (kbStaggerTimerRef.current !== null) {
+        window.clearTimeout(kbStaggerTimerRef.current);
       }
     };
   }, []);
@@ -667,26 +677,33 @@ function App() {
     previewQuality !== deferredPreviewQuality;
 
   const processedPanels = useMemo(() => {
-    const isRelief3D = viewMode === '3d' && filament.orientation === 'face-up';
+    if (
+      (activeDragPanelId !== null || isKeyboardStaggering) &&
+      lastProcessedPanelsRef.current &&
+      lastProcessedPanelsRef.current.length === deferredPanels.length
+    ) {
+      return lastProcessedPanelsRef.current;
+    }
+    const isRelief3D = viewMode === '3d' && deferredFilament.orientation === 'face-up';
     const targetMaxPreviewDim = isRelief3D
-      ? previewQuality === 'ultra'
+      ? deferredPreviewQuality === 'ultra'
         ? 520
-        : previewQuality === 'sharp'
+        : deferredPreviewQuality === 'sharp'
           ? 320
           : 180
-      : previewQuality === 'ultra'
+      : deferredPreviewQuality === 'ultra'
         ? 1024
-        : previewQuality === 'sharp'
+        : deferredPreviewQuality === 'sharp'
           ? 560
           : 260;
     const draftMaxPreviewDim = isRelief3D ? 140 : 180;
 
-    return previewCacheRef.current!.getProcessedPanels(
+    const next = previewCacheRef.current!.getProcessedPanels(
       sourceCanvas,
-      panels,
-      layout,
-      filament,
-      tone,
+      deferredPanels,
+      deferredLayout,
+      deferredFilament,
+      deferredTone,
       {
         targetMaxPreviewDim,
         draftMaxPreviewDim,
@@ -694,16 +711,19 @@ function App() {
         activeDragPanelId,
       }
     );
+    lastProcessedPanelsRef.current = next;
+    return next;
   }, [
     sourceCanvas,
-    panels,
-    layout,
-    filament,
-    tone,
+    deferredPanels,
+    deferredLayout,
+    deferredFilament,
+    deferredTone,
     viewMode,
-    previewQuality,
+    deferredPreviewQuality,
     isPreviewRefining,
     activeDragPanelId,
+    isKeyboardStaggering,
   ]);
 
   const ensureBoxesInitialized = useCallback(
@@ -1137,7 +1157,19 @@ function App() {
           usingSampleArt={usingSampleArt}
           pendingBoxesPrompt={pendingBoxesPrompt}
           onSelectPanel={setSelectedPanelId}
-          onUpdatePanelOffset={(id, yOffsetMm) => handleUpdatePanel(id, { yOffsetMm })}
+          onUpdatePanelOffset={(id, yOffsetMm) => {
+            if (activeDragPanelId === null) {
+              setIsKeyboardStaggering(true);
+              if (kbStaggerTimerRef.current !== null) {
+                window.clearTimeout(kbStaggerTimerRef.current);
+              }
+              kbStaggerTimerRef.current = window.setTimeout(() => {
+                kbStaggerTimerRef.current = null;
+                setIsKeyboardStaggering(false);
+              }, 220);
+            }
+            handleUpdatePanel(id, { yOffsetMm });
+          }}
           onPanelDragChange={setActiveDragPanelId}
           onUpdateCropBox={handleUpdateCropBox}
           onMatchAllSizes={handleMatchAllSizes}
@@ -1203,22 +1235,26 @@ function App() {
       />
 
       {guideOpen && (
-        <GuideModal
-          onClose={() => setGuideOpen(false)}
-          onOpenCalibration={() => {
-            setGuideOpen(false);
-            setCalibrationOpen(true);
-          }}
-          onStartFresh={handleStartFreshFromGuide}
-          onStartWithPresets={handleStartWithPresetsFromGuide}
-        />
+        <Suspense fallback={null}>
+          <GuideModal
+            onClose={() => setGuideOpen(false)}
+            onOpenCalibration={() => {
+              setGuideOpen(false);
+              setCalibrationOpen(true);
+            }}
+            onStartFresh={handleStartFreshFromGuide}
+            onStartWithPresets={handleStartWithPresetsFromGuide}
+          />
+        </Suspense>
       )}
 
       {aiPromptOpen && (
-        <AiPromptModal
-          panelCount={panels.length}
-          onClose={() => setAiPromptOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <AiPromptModal
+            panelCount={panels.length}
+            onClose={() => setAiPromptOpen(false)}
+          />
+        </Suspense>
       )}
 
       {calibrationOpen && (

@@ -235,3 +235,16 @@ pub fn mesh_result_free(handle: u64) -> u32 {
         1
     }
 }
+
+// ============================================================================
+// Hotspot 4: 3MF Object Model XML Vertex/Triangle ASCII Serialization
+// ============================================================================
+
+@export("serialize_mesh_xml_body")
+pub fn serialize_mesh_xml_body(
+    vertices: [f32],
+    triangles: [u32],
+    mut out_buf: [u8],
+) -> u32 {
+    panels_wasm.xml_writer.serialize_mesh_xml_body_impl(vertices, triangles, mut out_buf)
+}

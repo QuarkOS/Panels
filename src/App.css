@@ -587,6 +587,11 @@
   touch-action: none;
 }
 
+.wall-panel.dragging {
+  transition: none;
+  will-change: transform;
+}
+
 .wall-panel-surface {
   position: relative;
   width: 100%;
