@@ -28,6 +28,7 @@
 }
 
 .brand-mark {
+  margin: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -350,8 +351,23 @@
 }
 
 .stage-mapping-select:focus {
-  outline: none;
   border-color: var(--accent);
+}
+
+.stage-mapping-select:focus-visible {
+  outline: 2px solid var(--focus-ring-light);
+  outline-offset: 2px;
+}
+
+.stage.stage-dark .stage-mapping-select:focus-visible {
+  outline-color: var(--focus-ring);
+}
+
+.stage-tabpanel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .stage.stage-dark .stage-mapping-select {
@@ -453,7 +469,7 @@
 }
 
 .panel-caption.selected {
-  color: var(--accent);
+  color: var(--accent-hover);
   font-weight: 600;
 }
 
@@ -678,10 +694,21 @@ input[type='checkbox']:focus-visible,
 .preset-item:focus-visible,
 .cal-chip:focus-visible,
 .cal-var-toggle:focus-visible,
+.cal-ramp-select-btn:focus-visible,
 .collapsible-header:focus-visible,
-.link-inline:focus-visible {
+.link-inline:focus-visible,
+.export-option:focus-visible,
+.action-toast-undo:focus-visible,
+.action-toast-dismiss:focus-visible,
+.status-dismiss-btn:focus-visible,
+.save-status-reset:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+.relief-canvas-host:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -3px;
 }
 
 .input:focus-visible,
@@ -733,6 +760,7 @@ input[type='range'] {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: 28px;
   font-size: var(--text-sm);
   color: var(--text-light);
   cursor: pointer;
@@ -834,6 +862,8 @@ input[type='range'] {
   background: transparent;
   border: none;
   color: #fca5a5;
+  min-width: 24px;
+  min-height: 24px;
   padding: 2px;
   margin: -2px -2px 0 0;
   border-radius: 4px;
@@ -956,10 +986,13 @@ input[type='range'] {
 }
 
 .link-inline {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   background: none;
   border: none;
   color: #60a5fa;
-  padding: 0;
+  padding: 0 2px;
   cursor: pointer;
   font-size: var(--text-sm);
   font-weight: 500;
@@ -986,11 +1019,42 @@ input[type='range'] {
   padding: 20px;
 }
 
-.cal-panel h2 {
+.cal-panel h3 {
   margin: 0 0 8px;
   font-size: 16px;
   font-weight: 600;
   color: var(--text-light);
+}
+
+.cal-ramp-row-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.cal-ramp-row-left input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cal-ramp-select-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  background: none;
+  border: none;
+  padding: 0 2px;
+  color: var(--text-light);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  border-radius: 3px;
 }
 
 .cal-panel p {
@@ -1384,7 +1448,7 @@ input[type='range'] {
 }
 
 .crop-label.selected {
-  background: #ef4444;
+  background: #b91c1c;
   color: #ffffff;
 }
 
@@ -1453,6 +1517,7 @@ input[type='range'] {
 
 .collapsible-header {
   width: 100%;
+  min-height: 26px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1503,6 +1568,7 @@ input[type='range'] {
 }
 
 .segmented-compact .seg-btn {
+  min-height: 24px;
   padding: 3px 8px;
   font-size: 11.5px;
 }
@@ -1635,6 +1701,8 @@ input[type='range'] {
 }
 
 .plates-panel-switcher .seg-btn {
+  min-height: 24px;
+  min-width: 24px;
   padding: 4px 9px;
 }
 
@@ -1723,7 +1791,7 @@ input[type='range'] {
   font-weight: 600;
   letter-spacing: 0.01em;
   color: #fff;
-  background: rgba(220, 38, 38, 0.92);
+  background: rgba(185, 28, 28, 0.95);
   border: 1px solid rgba(254, 202, 202, 0.55);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
   pointer-events: none;
@@ -1879,8 +1947,8 @@ input[type='range'] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: none;
   border-radius: 999px;
@@ -1898,7 +1966,7 @@ input[type='range'] {
 }
 
 .help-tip-btn:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
   color: var(--text-light);
 }
@@ -2092,6 +2160,7 @@ input[type='range'] {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: 24px;
   margin-left: 4px;
   padding: 2px 7px;
   border-radius: 999px;
