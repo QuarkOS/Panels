@@ -78,7 +78,7 @@ export function InspectorPrintTab({
         </Field>
 
         <label className="checkbox-row">
-          <span>Add mid-gray filament (Slot 3)</span>
+          <span>Mid-gray filament (Slot 3)</span>
           <input
             type="checkbox"
             checked={usesGray}
@@ -90,7 +90,7 @@ export function InspectorPrintTab({
 
         {usesGray && (
           <div className="field-row" style={{ marginTop: 6, fontSize: 12, color: 'var(--text-muted)' }}>
-            <span className="tabular">{palette.length} combined tones · 3-color palette</span>
+            <span className="tabular">{palette.length} tones · 3-color</span>
             <button type="button" className="link-inline" onClick={onOpenCalibration}>
               Calibrate gray
             </button>
@@ -154,7 +154,7 @@ export function InspectorPrintTab({
                   <span>Variable layer heights</span>
                   <HelpTip
                     label="Variable layer heights"
-                    text="Uses finer layers near the front face for smoother shading and thicker layers for faster backing."
+                    text="Thinner front layers for smoother shading, thicker backing for speed."
                   />
                 </span>
                 <input
@@ -171,7 +171,7 @@ export function InspectorPrintTab({
                     help={
                       <HelpTip
                         label="Early layers (L2–4)"
-                        text="Uses thinner layers near the front face (layers 2 to 4) for smoother dark-to-light shade transitions where filament translucency changes fastest."
+                        text="Thinner layers near the front (L2–4) for smoother tone transitions."
                       />
                     }
                     className=""
@@ -291,7 +291,7 @@ export function InspectorPrintTab({
               help={
                 <HelpTip
                   label="White translucency (TD)"
-                  text="Transmission Distance (TD) is how far light passes through white filament before it looks solid. Higher values mean more translucent filament and softer shading."
+                  text="Transmission Distance (TD): how far light passes through white filament. Higher = softer shading."
                 />
               }
               value={`${filament.whiteTDMm.toFixed(1)} mm`}
@@ -450,7 +450,7 @@ export function InspectorPrintTab({
               help={
                 <HelpTip
                   label="Dithering"
-                  text="Clean steps keep crisp flat bands between layers. Ordered pattern dither mixes neighboring layer steps in a fine grid to smooth gradual shading."
+                  text="Clean steps keep crisp bands; ordered dither blends gradual shading."
                 />
               }
             >
@@ -475,11 +475,11 @@ export function InspectorPrintTab({
       <div className="summary-box tabular">
         <div className="summary-line">
           <span>AMS Slot 1</span>
-          <strong>Black (backing / ink)</strong>
+          <strong>Black (backing)</strong>
         </div>
         <div className="summary-line">
           <span>AMS Slot 2</span>
-          <strong>White (detail bleed)</strong>
+          <strong>White (detail)</strong>
         </div>
         {usesGray && (
           <div className="summary-line">

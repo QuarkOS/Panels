@@ -170,7 +170,7 @@ export function Preview3D({
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     } catch {
-      setWebglError('WebGL is unavailable in this browser context.');
+      setWebglError('WebGL unavailable in this browser.');
       return;
     }
 
@@ -238,7 +238,7 @@ export function Preview3D({
       e.preventDefault();
       runtime.contextLost = true;
       cancelAnimationFrame(rafId);
-      setWebglError('WebGL context was lost. Waiting for graphics context to recover…');
+      setWebglError('WebGL context lost — recovering…');
     };
     const onContextRestored = () => {
       runtime.contextLost = false;
@@ -666,7 +666,7 @@ export function Preview3D({
               onClick={() => setShowBack((v) => !v)}
             >
               <RotateCcw size={12} aria-hidden="true" />
-              <span>{showBack ? 'Showing back (pockets)' : 'Flip to back'}</span>
+              <span>{showBack ? 'Back (pockets)' : 'Flip to back'}</span>
             </button>
           )}
           <button

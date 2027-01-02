@@ -478,8 +478,7 @@ export function CalibrationModal({
       URL.revokeObjectURL(url);
       setStatusNotice({
         severity: 'error',
-        message:
-          'Could not load that photo. Please upload or paste a valid PNG, JPEG, WebP, or GIF image.',
+        message: 'Could not load photo. Use PNG, JPEG, WebP, or GIF.',
       });
     };
     img.src = url;
@@ -542,7 +541,7 @@ export function CalibrationModal({
       setActiveDraft(res.curve, true);
       setStatusNotice({
         severity: 'success',
-        message: `A4-calibrated ${fgLabel} on ${bgLabel}! Compensated ${res.lightingDriftPct}% drift · Max: ${res.maxReflectancePct}%.`,
+        message: `A4-calibrated ${fgLabel} on ${bgLabel} (${res.lightingDriftPct}% drift · ${res.maxReflectancePct}% max).`,
       });
     } else {
       const sampled = samplePhotoAlongLine(
@@ -557,7 +556,7 @@ export function CalibrationModal({
       setActiveDraft(sampled, true);
       setStatusNotice({
         severity: 'success',
-        message: `Sampled ${fgLabel} on ${bgLabel}. Click Save & apply when ready.`,
+        message: `Sampled ${fgLabel} on ${bgLabel}. Click Save & apply.`,
       });
     }
   };
@@ -666,7 +665,7 @@ export function CalibrationModal({
     setConfirmResetArmed(false);
     setStatusNotice({
       severity: 'success',
-      message: `Loaded palette "${profile.name}" into draft. Click Save & apply to use it on your panels.`,
+      message: `Loaded "${profile.name}". Click Save & apply to use.`,
     });
   };
 
@@ -804,7 +803,7 @@ export function CalibrationModal({
           <div>
             <h2 id={titleId}>Calibrate filament</h2>
             <p>
-              Pick foreground and background colors, print the swatch flat on white A4 paper, then paste (<code>Ctrl+V</code>) a photo to auto-calibrate.
+              1. Pick colors &amp; download swatch · 2. Place on white A4 paper &amp; paste (<code>Ctrl+V</code>) photo · 3. Auto-calibrate &amp; save.
             </p>
           </div>
           <button type="button" className="btn" onClick={requestClose} aria-label="Close calibration">
@@ -816,7 +815,7 @@ export function CalibrationModal({
           <div className="modal-guard-banner" role="alert">
             <div className="modal-guard-text">
               <AlertTriangle size={15} />
-              <span>You have unsaved calibration edits. Discard changes and close?</span>
+              <span>Unsaved calibration edits. Discard and close?</span>
             </div>
             <div className="modal-guard-actions">
               <button
@@ -841,8 +840,8 @@ export function CalibrationModal({
         <div className="cal-setup-bar">
           {(
             [
-              { id: 'fg', label: 'Foreground (front)', value: foreground, onSelect: selectForeground },
-              { id: 'bg', label: 'Background (backing)', value: background, onSelect: selectBackground },
+              { id: 'fg', label: 'Foreground', value: foreground, onSelect: selectForeground },
+              { id: 'bg', label: 'Background', value: background, onSelect: selectBackground },
             ] as const
           ).map((group) => {
             const groupLabelId = `${setupIdPrefix}-${group.id}`;
@@ -906,7 +905,7 @@ export function CalibrationModal({
               </span>
             </div>
             <p>
-              {stepCount} steps ({fgMeta.label} Slot {fgMeta.slot} over {bgMeta.label} Slot {bgMeta.slot}). Opens centered on Plate 1 in Bambu Studio.
+              {stepCount} steps · {fgMeta.label} (Slot {fgMeta.slot}) on {bgMeta.label} (Slot {bgMeta.slot})
             </p>
             <div className="wedge-preview">
               {draftSteps.map((v, i) => {
@@ -931,7 +930,7 @@ export function CalibrationModal({
 
             <div style={{ marginTop: 14 }}>
               <div className="field-row" style={{ marginBottom: 6 }}>
-                <span className="field-label">Active palettes (nearest color picked)</span>
+                <span className="field-label">Active palettes</span>
                 <span className="field-value tabular">{combinedPalette.length} tones</span>
               </div>
               <div className="cal-ramp-grid">
@@ -1023,20 +1022,15 @@ export function CalibrationModal({
 
             {photoImg && useA4Ref && (
               <Field
-                label="White paper sample offset"
+                label="A4 sample offset"
                 help={
                   <HelpTip
-                    label="White paper sample offset"
-                    text="Controls how far outside the printed swatch the sampler reads the white paper background to balance photo brightness."
+                    label="A4 sample offset"
+                    text="How far outside the swatch to sample white A4 paper for lighting balance."
                   />
                 }
                 value={`${Math.round(a4OffsetFrac * 100)}%`}
                 style={{ marginBottom: 10 }}
-                footer={
-                  <div style={{ marginTop: 3, fontSize: 11.5, color: 'var(--text-muted)' }}>
-                    Distance outside the swatch where white background paper is sampled for lighting balance.
-                  </div>
-                }
               >
                 {(id) => (
                   <input
@@ -1115,7 +1109,7 @@ export function CalibrationModal({
               >
                 {step1Dropped && (
                   <div>
-                    <strong>Step 1 matches Step 0:</strong> First layer may have been sliced too thick. Re-download the swatch — first layer is locked to {schedule.initialLayerHeightMm.toFixed(2)} mm.
+                    <strong>Step 1 = Step 0:</strong> First layer may be too thick. Re-download swatch (locked to {schedule.initialLayerHeightMm.toFixed(2)} mm).
                   </div>
                 )}
                 {saturatesEarly && (

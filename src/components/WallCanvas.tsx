@@ -642,7 +642,7 @@ export function WallCanvas({
           <div className="sample-notice">
             {usingSampleArt ? (
               <div className="sample-pill">
-                <span>Sample artwork · Drop an image or press Ctrl+V</span>
+                <span>Sample · Drop image or Ctrl+V</span>
                 <button
                   type="button"
                   className="sample-upload-btn"
@@ -673,7 +673,7 @@ export function WallCanvas({
                 )}
               </div>
             ) : (
-              <span>Drag panels vertically to stagger</span>
+              <span>Drag panels to stagger</span>
             )}
           </div>
           <div className="stage-hint tabular">

@@ -210,8 +210,8 @@ export function CropCanvas({
       {showModeBanner && (
         <div className="crop-mode-banner" role="status" aria-live="polite">
           <span>
-            Crop boxes edited while <strong>{activeModeLabel}</strong> mode is active. Switch to{' '}
-            <strong>Custom character boxes</strong> to apply these frames?
+            Edited while <strong>{activeModeLabel}</strong> is active. Switch to{' '}
+            <strong>Custom boxes</strong>?
           </span>
           <div className="crop-mode-banner-actions">
             <button
@@ -219,7 +219,7 @@ export function CropCanvas({
               className="btn btn-primary"
               onClick={onApplyBoxesMode}
             >
-              Apply Custom character boxes
+              Use Custom boxes
             </button>
             <button
               type="button"
@@ -377,11 +377,11 @@ export function CropCanvas({
 
       <div className="crop-action-bar">
         <span className="crop-hint">
-          Drag or use arrow keys to move boxes. Drag corners or press + / − to resize (aspect ratio locked).
+          Drag or arrows to move · Corners or +/− to resize
         </span>
         <div className="crop-actions">
           <button type="button" className="btn" onClick={onMatchAllSizes}>
-            Match all sizes to P{selectedIndex}
+            Match P{selectedIndex} size
           </button>
           <button type="button" className="btn" onClick={onSyncWallStagger}>
             Sync wall stagger

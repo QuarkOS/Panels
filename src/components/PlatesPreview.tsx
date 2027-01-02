@@ -218,8 +218,8 @@ export function PlatesPreview({
             <div className="segmented" role="tablist" aria-label="Plate view orientation">
               {(
                 [
-                  { value: false, label: 'Front view' },
-                  { value: true, label: 'Print bed (mirrored)' },
+                  { value: false, label: 'Front' },
+                  { value: true, label: 'Mirrored bed' },
                 ] as const
               ).map((tab, idx) => {
                 const isSelected = mirrorView === tab.value;
@@ -263,7 +263,7 @@ export function PlatesPreview({
             const rightSeam = showMirrored ? seg.hasLeft : seg.hasRight;
 
             const plateTitle = seg.overflowsPlate
-              ? `Segment ${Math.round(seg.widthMm)}×${Math.round(seg.heightMm)} mm exceeds ${layout.plateWidthMm}×${layout.plateHeightMm} mm build plate (scaled uniformly to fit preview)`
+              ? `Segment ${Math.round(seg.widthMm)}×${Math.round(seg.heightMm)} mm exceeds ${layout.plateWidthMm}×${layout.plateHeightMm} mm plate`
               : `${layout.plateWidthMm}×${layout.plateHeightMm} mm build plate`;
 
             return (
